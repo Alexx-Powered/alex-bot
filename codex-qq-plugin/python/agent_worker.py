@@ -48,7 +48,7 @@ MAX_TURNS = 8
 MAX_CHAT_CHARS = 600
 MAX_REQUEST_CHARS = 320
 MEMBER_PATTERN = re.compile(r"^member-[0-9a-f]{1,64}$")
-RPC_NAMES = frozenset({"satellite_video","cloud_video","pm25_video","precipitation_video","temperature_video","weather_image", "air_quality_image", "radar_image", "radar_catalog"})
+RPC_NAMES = frozenset({"satellite_video","cloud_video","pm25_video","precipitation_video","temperature_video","wind_video","weather_image", "air_quality_image", "radar_image", "radar_catalog"})
 EXECUTE_NAMES = RPC_NAMES | {"local_weather_briefing", "convert_units", "deepseek_account_balance"}
 ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,100}$")
@@ -486,6 +486,11 @@ class Runner:
             """生成地点、气象大区或省区未来24或48小时的降水预报视频，标注小时累计区间。city保留用户给的区域名。"""
             return remote('precipitation_video', {'city':city, **({'day':day} if day else {}), **({'hours':48} if hours==48 else {})})
         @tool(args_schema=ForecastVideoArgs, return_direct=True)
+        def wind_video(city: str, hours: int = 24, day: str | None = None) -> str:
+            """生成指定地点或省区的10米动态风力图，以连续风迹和风速色带展示未来24或48小时。day可填today、tomorrow或北京时间日期。"""
+            return remote('wind_video', {'city':city, **({'hours':hours} if hours!=24 else {}), **({'day':day} if day else {})})
+
+        @tool(args_schema=ForecastVideoArgs, return_direct=True)
         def temperature_video(city: str, hours: int = 24,day:str|None=None) -> str:
             """生成地点、气象大区或省区未来24或48小时的气温预报视频。city保留用户给的区域名，如新疆，不改为省会。"""
             return remote('temperature_video', {'city':city, **({'day':day} if day else {}), **({'hours':48} if hours==48 else {})})
@@ -582,7 +587,7 @@ class Runner:
             return clarify(reason)
 
         from internet_trends import lookup_current_slang
-        tools = [convert_units,convert_previous_result,clarify_or_ignore] if gray else [satellite_video,cloud_video,pm25_video,precipitation_video,temperature_video,weather_image, air_quality_image, radar_image, radar_catalog, convert_units, convert_previous_result, living_cost_budget, openai_service_status, clarify_or_ignore]
+        tools = [convert_units,convert_previous_result,clarify_or_ignore] if gray else [satellite_video,cloud_video,pm25_video,precipitation_video,temperature_video,wind_video,weather_image, air_quality_image, radar_image, radar_catalog, convert_units, convert_previous_result, living_cost_budget, openai_service_status, clarify_or_ignore]
         if policy.get('enabled') and isinstance(packet.get('context'),dict) and packet['context'].get('social'):tools.append(lookup_current_slang)
         if full:
             @tool(args_schema=ProviderStatusArgs,return_direct=True)

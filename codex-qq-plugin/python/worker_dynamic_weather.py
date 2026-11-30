@@ -15,7 +15,7 @@ from weather_video_worker import generate
 from worker_artifacts import publish, render_canvas
 
 LAYERS = {"satellite_video": "cloud", "cloud_video": "cloud_cover", "pm25_video": "pm25",
-          "precipitation_video": "precipitation", "temperature_video": "temperature"}
+          "precipitation_video": "precipitation", "temperature_video": "temperature", "wind_video": "wind"}
 ERRORS = {
     "VIDEO_NO_COVERAGE": "该地点不在当前葵花卫星云图覆盖内（主要为东亚及西太平洋）。",
     "VIDEO_SOURCE_STALE": "卫星云图更新时间过旧，暂不发送。",

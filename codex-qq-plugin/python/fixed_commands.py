@@ -13,7 +13,7 @@ JOIN = r"(?:等于|兑换成|换算成|是多少|换成|折合|转成|兑换|换
 PROVIDERS = {"openai":"openai","deepseek":"deepseek","深度求索":"deepseek","ds":"deepseek","大肥鱼":"deepseek",
              "gemini":"gemini","anthropic":"claude","克劳德":"claude","claude":"claude","kimi":"kimi","月之暗面":"kimi"}
 LAYERS = {"云图":"cloud_video","雾霾":"pm25_video","pm2.5":"pm25_video","pm25":"pm25_video",
-          "降水":"precipitation_video","温度":"temperature_video"}
+          "降水":"precipitation_video","温度":"temperature_video","风力图":"wind_video","风力":"wind_video","风场图":"wind_video"}
 DATE = r"(?<!上)(?:这|本|下)?(?:周|星期)(?:[一二三四五六日]|天(?!气))|后天|明天|今天|\d{4}-\d{2}-\d{2}"
 PLACE = r"[\w ·（）(),，.'’\-]{1,60}"
 
@@ -87,8 +87,8 @@ def parse(text, today, previous_city=None):
         text=re.sub(r"^(发(?:一下)?)?\s*的",r"\1",text)
     text=re.sub(r"^发一下","发",text)
     text=re.sub(r"pm2\.?5\s*/\s*雾霾|雾霾\s*/\s*pm2\.?5","PM2.5",text,flags=re.I)
-    m = re.fullmatch(r"(?:发\s*)?(?:(\d+)\s*(?:小时|h)\s*)?(?:动态|预报)\s*(云图|pm2\.?5|雾霾|降水|温度)\s*(.*)",text,re.I)
-    m = m or re.fullmatch(r"发\s*()(云图|pm2\.?5|降水|温度)\s+(.+)",text,re.I)
+    m = re.fullmatch(r"(?:发\s*)?(?:(\d+)\s*(?:小时|h)\s*)?(?:动态|预报)\s*(云图|pm2\.?5|雾霾|降水|温度|风力图|风力|风场图)\s*(.*)",text,re.I)
+    m = m or re.fullmatch(r"发\s*()(云图|pm2\.?5|降水|温度|风力图|风力|风场图)\s+(.+)",text,re.I)
     if m:
         first, layer, rest=m.groups()
         windows=re.findall(r"(\d+)\s*(?:小时|h)",rest,re.I)

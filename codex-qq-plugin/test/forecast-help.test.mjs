@@ -17,7 +17,7 @@ test('the forecast examples in /help execute under the same group switches',()=>
   const layers = features => prepareHelpContent({features,privateChat:true}).weather
     .map(row=>parseWeatherCommand(row.command)).filter(cmd=>cmd?.type==='video')
     .map(cmd=>[cmd.layer,cmd.hours ?? 24]);
-  assert.deepEqual(layers({weather:true}),[['cloud_cover',24],['cloud',24],['temperature',48],['precipitation',24]]);
+  assert.deepEqual(layers({weather:true}),[['cloud_cover',24],['cloud',24],['wind',24],['temperature',48],['precipitation',24]]);
   assert.deepEqual(layers({air:true}),[['pm25',24]]);
   assert.deepEqual(layers({radar:true}),[]);
   const group=prepareHelpContent({features:{weather:true,air:true},words:['小瘦鱼']});

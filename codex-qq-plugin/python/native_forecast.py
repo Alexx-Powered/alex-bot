@@ -19,7 +19,9 @@ from video_trace import sample
 from weather_video_codec import VideoFailure
 
 STORE = 'https://openmeteo.s3.amazonaws.com/data_run'
-FIELDS = {'temperature': ('temperature_2m', '°C', -100, 70),
+FIELDS = {'wind_u': ('wind_u_component_10m', 'm/s', -150, 150),
+          'wind_v': ('wind_v_component_10m', 'm/s', -150, 150),
+          'temperature': ('temperature_2m', '°C', -100, 70),
           'precipitation': ('precipitation', 'mm', 0, 1000),
           'snow_water': ('snowfall_water_equivalent', 'mm', 0, 1000),
           'cloud_cover': ('cloud_cover', '%', 0, 100),
@@ -373,3 +375,29 @@ def native_forecast(layer, view, times, now, deadline, cache_dir=None, *, domain
         return frames, source, updated_at
     except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, httpx.HTTPError) as err:
         raise VideoFailure('VIDEO_NATIVE_UNAVAILABLE') from err
+
+
+def native_wind(layer, view, times, now, deadline, cache_dir=None, *, domain=None):
+    # The first read pins the model run. Never combine components across model runs or fallbacks.
+    manifests = {}
+    grids = []
+    updated = []
+    try:
+        for component in ('wind_u','wind_v'):
+            frames, source, stamp = native_forecast(component, view, times, now, deadline, cache_dir,
+                                                    domain=domain, manifests=manifests)
+            grids.append(frames)
+            updated.append(stamp)
+        np, _ = libraries()
+        vectors = []
+        for east,north in zip(*grids):
+            if east.size != north.size:
+                raise VideoFailure('VIDEO_NATIVE_UNAVAILABLE')
+            vectors.append((np.asarray(east),np.asarray(north)))
+        if not vectors:
+            raise VideoFailure('VIDEO_DATA_MISSING')
+        return vectors, source, max(updated) if all(updated) else None
+    finally:
+        for frames in grids:
+            for frame in frames:
+                frame.close()

@@ -28,7 +28,7 @@ export function milkyTimeline(){
       trace[key]=new Date(fields[key]).toISOString();
   };
 }
-const OPERATIONS=new Set(['video.cloud_forecast','video.satellite','video.temperature','video.precipitation','video.pm25','weather.report','weather.air','weather.radar','campus.query','service.status','tools.convert','agent.request','knowledge.query','hiking.trip',...MORNING_OPERATIONS,...MILKY_EVENTS]);
+const OPERATIONS=new Set(['video.cloud_forecast','video.satellite','video.temperature','video.wind','video.precipitation','video.pm25','weather.report','weather.air','weather.radar','campus.query','service.status','tools.convert','agent.request','knowledge.query','hiking.trip',...MORNING_OPERATIONS,...MILKY_EVENTS]);
 const modelStages=new Set(['router_model','chat_model','fuzzy_qa']);
 const STAGES=new Set(['core_queue','agent','worker_queue','worker_startup','worker_total','router_setup','chat_setup',...modelStages,'fuzzy_source_lookup','memory','tool','qq_send','qq_group_permission']);
 export const videoWorkerStages=Object.freeze(['video_prepare_worker','video_fetch_gdps','video_fetch_ifs','video_fetch_gfs','video_fetch_cams','video_fetch_forecast','video_fetch_satellite','video_render_frames','video_encode_h264']);
@@ -56,7 +56,7 @@ export function setTraceParameters({city,layer,hours,day,provider}={}){
   if(!trace||trace.closed)return;
   const fields={};
   if(typeof city==='string'&&city.length<=60&&/^[\p{L}\p{N} ·（）()_.,'’-]+$/u.test(city)&&traceMessage(city)===city)fields.city=city;
-  if(['cloud','cloud_cover','pm25','temperature','precipitation'].includes(layer))fields.layer=layer;
+  if(['cloud','cloud_cover','pm25','temperature','precipitation','wind'].includes(layer))fields.layer=layer;
   if([6,24,48].includes(hours))fields.hours=hours;
   if(['today','tomorrow'].includes(day))fields.day=day;
   if(['openai','deepseek','claude','gemini','kimi','liang'].includes(provider))fields.provider=provider;

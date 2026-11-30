@@ -39,13 +39,13 @@ export function parseWeatherCommand(text, now=Date.now()) {
     const body=normalized.replace(token,'').replace(/^(发)?\s*的/u,'$1').trim();
     const report=/^(?:请|发|查一下|看看)?\s*(.+?)(?:的)?天气(?:预报|图)?(?:咋样|怎么样|如何)?[?？。]?$/u.exec(body);
     if(report&&isCityQuery(report[1]))return {type:'weather',city:cityQuery(report[1]),day};
-    if(/动态|预报(?:云图|PM|雾霾|降水|温度)/iu.test(body))normalized=body;
+    if(/动态|预报(?:云图|PM|雾霾|降水|温度|风力图|风力|风场图)/iu.test(body))normalized=body;
   }
-  const forecast=/^(?:发\s*)?(?:(?<hours>\d+)\s*(?:h|小时)\s*)?(?:动态|预报)\s*(?<kind>云图|PM2\.?5|雾霾|降水|温度)(?<rest>.*)$/iu.exec(normalized)
-    ?? /^发\s*(?<kind>云图|PM2\.?5|降水|温度)\s+(?<rest>.+)$/iu.exec(normalized);
+  const forecast=/^(?:发\s*)?(?:(?<hours>\d+)\s*(?:h|小时)\s*)?(?:动态|预报)\s*(?<kind>云图|PM2\.?5|雾霾|降水|温度|风力图|风力|风场图)(?<rest>.*)$/iu.exec(normalized)
+    ?? /^发\s*(?<kind>云图|PM2\.?5|降水|温度|风力图|风力|风场图)\s+(?<rest>.+)$/iu.exec(normalized);
   if(forecast){
     const {kind,hours,rest}=forecast.groups;
-    const layer=({云图:'cloud_cover',降水:'precipitation',温度:'temperature'})[kind]??'pm25';
+    const layer=({云图:'cloud_cover',降水:'precipitation',温度:'temperature',风力图:'wind',风力:'wind',风场图:'wind'})[kind]??'pm25';
     let city=rest.trim();
     const afterKind=/^(\d+)\s*(?:h(?=\s|$|\p{Script=Han})|小时(?=\s|$))/iu.exec(city);
     if(afterKind)city=city.slice(afterKind[0].length).trim();

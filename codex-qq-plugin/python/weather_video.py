@@ -12,22 +12,22 @@ from PIL import Image,ImageDraw,ImageFont
 from render_fonts import font_path
 from weather_map import overlay as map_overlay
 from weather_regions import REGIONS,regional_area
-from native_forecast import native_forecast, domain_for, DOMAINS, valid_update_time
+from native_forecast import native_forecast, native_wind, domain_for, DOMAINS, valid_update_time
 from video_download import pooled_downloads, request
 from video_trace import stage, sample
 
 TZ=timezone(timedelta(hours=8));N=15;SIZE=640
 from weather_video_codec import OUTPUT_SIZE, FPS, VideoFailure, output_directory, finish_video, FrameFiles, frame_folder
 ENDPOINTS={'cloud_cover':'https://api.open-meteo.com/v1/forecast','cloud':'https://www.jma.go.jp/bosai/himawari/data/satimg/targetTimes_fd.json','pm25':'https://air-quality-api.open-meteo.com/v1/air-quality','temperature':'https://api.open-meteo.com/v1/forecast','precipitation':'https://api.open-meteo.com/v1/forecast'}
-LABELS={'cloud_cover':'云量预报','cloud':'动态云图','pm25':'动态 PM2.5','temperature':'动态温度','precipitation':'动态降水'}
+LABELS={'wind':'动态风力图','cloud_cover':'云量预报','cloud':'动态云图','pm25':'动态 PM2.5','temperature':'动态温度','precipitation':'动态降水'}
 VARIABLES={'cloud_cover':'cloud_cover','pm25':'pm2_5','temperature':'temperature_2m','precipitation':'precipitation'}
 # Independently chosen meteorological ramps inspired by Windy's visual language.
 # Values and units remain our CAMS/ECMWF sources; this does not use Windy tiles.
-SCALES={'cloud_cover':[(0,'#927a40'),(25,'#8a7f63'),(50,'#898987'),(75,'#a1a5a6'),(100,'#dadcda')],'pm25':[(0,'#293c61'),(10,'#3769a0'),(25,'#398f99'),(35,'#75ad68'),(50,'#c8c654'),(75,'#e4a23b'),(100,'#dc6c37'),(150,'#b93846'),(250,'#713453')],'temperature':[(-20,'#a17ac2'),(-10,'#5273bd'),(0,'#359bb4'),(10,'#719b41'),(20,'#e4cf24'),(25,'#f4a51d'),(30,'#e65b1b'),(35,'#b82632'),(40,'#672046')],'precipitation':[(0,'#293d4f'),(.1,'#374c83'),(.5,'#416bd6'),(1,'#4084c7'),(2.5,'#49a4a1'),(5,'#b9c745'),(10,'#e69b32'),(20,'#d25635'),(40,'#994d8c')]}
-UNITS={'cloud_cover':'%','pm25':'μg/m³','temperature':'°C','precipitation':'mm / 小时'}
+SCALES={'wind':[(0,'#263953'),(2,'#315e83'),(4,'#287b91'),(6,'#369890'),(9,'#84b16b'),(12,'#d7ba5a'),(16,'#da894e'),(21,'#bd5667'),(28,'#815278'),(38,'#65486d')],'cloud_cover':[(0,'#927a40'),(25,'#8a7f63'),(50,'#898987'),(75,'#a1a5a6'),(100,'#dadcda')],'pm25':[(0,'#293c61'),(10,'#3769a0'),(25,'#398f99'),(35,'#75ad68'),(50,'#c8c654'),(75,'#e4a23b'),(100,'#dc6c37'),(150,'#b93846'),(250,'#713453')],'temperature':[(-20,'#a17ac2'),(-10,'#5273bd'),(0,'#359bb4'),(10,'#719b41'),(20,'#e4cf24'),(25,'#f4a51d'),(30,'#e65b1b'),(35,'#b82632'),(40,'#672046')],'precipitation':[(0,'#293d4f'),(.1,'#374c83'),(.5,'#416bd6'),(1,'#4084c7'),(2.5,'#49a4a1'),(5,'#b9c745'),(10,'#e69b32'),(20,'#d25635'),(40,'#994d8c')]}
+UNITS={'wind':'m/s','cloud_cover':'%','pm25':'μg/m³','temperature':'°C','precipitation':'mm / 小时'}
 class Args(BaseModel):
     model_config=ConfigDict(extra='forbid',strict=True)
-    layer:Literal['cloud','cloud_cover','pm25','precipitation','temperature']
+    layer:Literal['cloud','cloud_cover','pm25','precipitation','temperature','wind']
     name:str=Field(min_length=1,max_length=100)
     latitude:float|None=Field(default=None,ge=-80,le=80,allow_inf_nan=False)
     longitude:float|None=Field(default=None,ge=-180,le=180,allow_inf_nan=False)
@@ -260,8 +260,9 @@ def static_overlay(layer, name, area, times):
     title_size=30
     while title_size>18 and draw.textlength(title,font=ImageFont.truetype(font_path(True),round(title_size*ratio)))>size*.94:title_size-=1
     put(24,20,title,title_size,True,outline=True)
-    subtitle='近6小时·历史卫星云图' if layer=='cloud' else f'{len(times)}小时·'+{'temperature':'温度预报','precipitation':'降水预报','pm25':'PM2.5预报','cloud_cover':'云量预报'}[layer]
+    subtitle='近6小时·历史卫星云图' if layer=='cloud' else f'{len(times)}小时·'+{'wind':'10 米风场','temperature':'温度预报','precipitation':'降水预报','pm25':'PM2.5预报','cloud_cover':'云量预报'}[layer]
     if layer=='cloud' and len(times)<37:subtitle+=' · 缺测跳时'
+    if layer=='wind':subtitle+=' · 流迹随风，颜色表示风速'
     if area.get('forecast_detail')=='sampled':subtitle+=' · 简略版'
     if layer=='precipitation':subtitle+=(' · 雪花标记含雪区' if area.get('snow_available') else ' · 降水相态暂无数据')
     put(25,64,subtitle,16,outline=True)
@@ -348,6 +349,15 @@ def render_sequence(spool, layer, name, area, times, sources, deadline, snow=Non
             spool.append(frame)
     previous=following=None; count=0
     try:
+        if layer=='wind':
+            from wind_animation import wind_sequence
+            steps=3 if area.get('requested_hours',len(times))==48 else 6
+            for field, animation, instant in wind_sequence(SIZE,area,times,sources,steps):
+                with field, forecast_map('wind',field) as image:
+                    animation.paint(image)
+                    write(image,clock_text('wind',instant,None),instant)
+                count+=1
+            return count
         previous=load(0)
         for i,(start,end) in enumerate(zip(times,times[1:])):
             following=load(i+1);steps=3 if layer!='cloud' and area.get('requested_hours',len(times))==48 else transition_steps(layer,start,end)
@@ -399,18 +409,19 @@ def prepare_video(args,spool,now=None,fetch=None):
             times=[start+i*3600 for i in range(args.get('hours',24))]
             detail='native'
             domain=domain_for(layer,region)
+            read_forecast=native_wind if layer=='wind' else native_forecast
             pinned={'manifests':{}} if layer=='precipitation' else {}
             try:
                 with stage('video_fetch_cams' if layer=='pm25' else 'video_fetch_ifs',fallback_on=VideoFailure):
                     cache_dir=spool.directory.parent if isinstance(spool,FrameFiles) else None
-                    frames,source,updated_at=native_forecast(layer,region,times,now,started+25,cache_dir,**pinned)
+                    frames,source,updated_at=read_forecast(layer,region,times,now,started+25,cache_dir,**pinned)
                 times=times[:len(frames)]
             except VideoFailure as error:
-                if layer in ('cloud_cover','precipitation'):
+                if layer in ('cloud_cover','precipitation','wind'):
                     try:
                         with stage('video_fetch_gfs'):
                             domain='ncep_gfs013'
-                            frames,source,updated_at=native_forecast(layer,region,times,now,time.monotonic()+40,cache_dir,
+                            frames,source,updated_at=read_forecast(layer,region,times,now,time.monotonic()+40,cache_dir,
                                                                      domain=domain,**pinned)
                     except VideoFailure as backup_error:
                         if backup_error.code=='VIDEO_OUTSIDE_WINDOW':

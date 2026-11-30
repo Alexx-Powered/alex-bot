@@ -3,6 +3,7 @@
 export const WEATHER_TOOLS = Object.freeze([
   ...[
     {tool:'cloud_video',title:'云量预报',feature:'weather',command:'发 云图 南京'},
+    {tool:'wind_video',title:'10 米风力预报',feature:'weather',command:'发 动态风力图 桦皮岭'},
     {tool:'temperature_video',title:'温度预报',feature:'weather',command:'发 48h动态温度 新疆'},
     {tool:'precipitation_video',title:'降水预报',feature:'weather',command:'发 动态降水 华东'},
     {tool:'pm25_video',title:'PM2.5 预报',feature:'air',command:'发 动态PM2.5 北京'},

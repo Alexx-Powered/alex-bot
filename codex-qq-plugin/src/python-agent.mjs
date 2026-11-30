@@ -18,7 +18,7 @@ const RAG_ERRORS=new Set(['RAG_DISABLED','RAG_VECTOR_NOT_CONFIGURED','RAG_VECTOR
 const workerOperations=Object.freeze({
   weather_image:'weather.report',air_quality_image:'weather.air',radar_image:'weather.radar',radar_catalog:'weather.radar',
   cloud_video:'video.cloud_forecast',satellite_video:'video.satellite',pm25_video:'video.pm25',
-  precipitation_video:'video.precipitation',temperature_video:'video.temperature',hiking_trip_card:'hiking.trip',
+  precipitation_video:'video.precipitation',temperature_video:'video.temperature',wind_video:'video.wind',hiking_trip_card:'hiking.trip',
   ai_service_status:'service.status',liang_status:'service.status',deepseek_service_status:'service.status',
   buaa_classroom_query:'campus.query',buaa_classroom_recommend:'campus.query',buaa_classroom_data:'campus.query',
   deepseek_account_balance:'agent.request',

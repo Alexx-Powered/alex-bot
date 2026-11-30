@@ -155,7 +155,7 @@ class VideoTests(unittest.TestCase):
   from test_agent_worker import ScriptedModel,packet,call
   from agent_worker import build_runner
   from group_features import FEATURE_KEYS
-  for name in ['cloud_video','pm25_video','precipitation_video','temperature_video']:
+  for name in ['cloud_video','pm25_video','precipitation_video','temperature_video','wind_video']:
    model=ScriptedModel();model.responses.append(call(name,{'city':'广州'}));calls=[]
    runner=build_runner(model_factory=lambda _:model,rpc_callback=lambda _r,_c,n,a:calls.append((n,a)) or '本机视频已生成')
    r=runner.run(packet(text='看广州的天气变化视频'));self.assertEqual(r['kind'],'tool');self.assertEqual(calls,[(name,{'city':'广州'})])

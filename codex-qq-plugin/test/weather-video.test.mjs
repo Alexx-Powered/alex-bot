@@ -48,9 +48,9 @@ test('HD source times are distinct from encoded frames, missing observations cut
  assert.equal(validVideoTimeline(forecast,'temperature'),true);assert.equal(validVideoTimeline({...forecast,frames:24},'temperature'),false);
  assert.equal(validVideoTimeline({width:720,height:720,frames:13,start:end-21600,end},'cloud'),true);
 });
-test('four video commands parse without stealing existing weather commands',()=>{
+test('forecast video commands parse without stealing existing weather commands',()=>{
  assert.deepEqual(parseWeatherCommand('发 历史云图 南京'),{type:'video',layer:'cloud',city:'南京'});
- for(const [kind,layer] of [['云图','cloud_cover'],['PM2.5','pm25'],['降水','precipitation'],['温度','temperature']]){
+ for(const [kind,layer] of [['云图','cloud_cover'],['PM2.5','pm25'],['降水','precipitation'],['温度','temperature'],['风力图','wind']]){
   assert.deepEqual(parseWeatherCommand('发 动态'+kind+' 广州'),{type:'video',layer,city:'广州'});
   assert.equal(parseWeatherCommand('发 '+kind+' 珠峰').type,'video');
  }
@@ -78,7 +78,7 @@ test('the group commands in the screenshots keep the duration out of both city a
    assert.ok(wake.addressed);assert.equal((await toolbox.handle(wake.command)).video,video);
  }
  assert.deepEqual(calls,[['cloud_cover','beijing',48],['cloud_cover','cn-north',48]]);
- for(const [kind,layer] of [['云图','cloud_cover'],['PM2.5','pm25'],['降水','precipitation'],['温度','temperature']]){
+ for(const [kind,layer] of [['云图','cloud_cover'],['PM2.5','pm25'],['降水','precipitation'],['温度','temperature'],['风力图','wind']]){
    for(const t of ['发 48h动态'+kind+' 北京','发 动态'+kind+' ４８Ｈ 北京','发 动态'+kind+'48h北京','发 动态'+kind+'48小时 北京','发 动态'+kind+' 北京 48h']){
      assert.deepEqual(parseWeatherCommand(t),{type:'video',layer,city:'北京',hours:48});
    }
@@ -120,7 +120,7 @@ test('PM2.5 obeys air switch; other video layers obey weather switch before gene
    generated++;return finish({kind:'attachment',tool:selected,reply:{text:'',video}});
  }};
  const a=new ConversationAgent({worker,modelBudget:{acquire:()=>assert.fail()},configStore:{read:async()=>({enabled:false})}});
- for(const [cmd,tool] of [['发 动态云图 广州','cloud_video'],['发 动态云图48h 华北','cloud_video'],['发 动态温度 广州','temperature_video'],['发 动态降水 广州','precipitation_video'],['发 动态PM2.5 广州','pm25_video']]){
+ for(const [cmd,tool] of [['发 动态云图 广州','cloud_video'],['发 动态云图48h 华北','cloud_video'],['发 动态温度 广州','temperature_video'],['发 动态风力图 桦皮岭','wind_video'],['发 动态降水 广州','precipitation_video'],['发 动态PM2.5 广州','pm25_video']]){
   selected=tool;
   const r=await a.handle(cmd,{scope:'group',access:'white',features:{...defaultGroupFeatures('white'),weather:false,air:false}});assert.equal(r.video,undefined);
  }

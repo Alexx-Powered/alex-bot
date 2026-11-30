@@ -8,6 +8,7 @@ const day=z.union([z.enum(['today','tomorrow']),z.string().regex(/^\d{4}-\d{2}-\
 const schemas={
   satellite_video:z.object({city:location}).strict(),
   cloud_video:z.object({city:location,day,hours:z.union([z.literal(24),z.literal(48)]).optional()}).strict(),pm25_video:z.object({city:location,day,hours:z.union([z.literal(24),z.literal(48)]).optional()}).strict(),precipitation_video:z.object({city:location,day,hours:z.union([z.literal(24),z.literal(48)]).optional()}).strict(),temperature_video:z.object({city:location,day,hours:z.union([z.literal(24),z.literal(48)]).optional()}).strict(),
+  wind_video:z.object({city:location,day,hours:z.union([z.literal(24),z.literal(48)]).optional()}).strict(),
   weather_image:z.object({city:location,day}).strict(),air_quality_image:z.object({city:location}).strict(),
   radar_image:z.object({target,source:z.enum(['auto','global']).optional()}).strict(),radar_catalog:z.object({query:z.string().max(40).regex(/^[\p{Script=Han}\p{Script=Latin}0-9·（）() _.,'’-]*$/u)}).strict(),
   local_weather_briefing:z.object({cities:z.array(location).min(1).max(2),renderImage:z.boolean().default(true)}).strict(),
@@ -31,7 +32,7 @@ export class WeatherToolbox{
         return {text:timeoutNotice(error)||'预报数据暂不可用，请稍后查询。'};
       }
     }
-    const layers={cloud_video:'cloud_cover',satellite_video:'cloud',pm25_video:'pm25',precipitation_video:'precipitation',temperature_video:'temperature'};
+    const layers={cloud_video:'cloud_cover',satellite_video:'cloud',pm25_video:'pm25',precipitation_video:'precipitation',temperature_video:'temperature',wind_video:'wind'};
     if(Object.hasOwn(layers,name))return this.commands.execute({type:'video',layer:layers[name],...a});
     if(name==='radar_catalog')return this.commands.execute({type:'radar-list',query:a.query});
     if(name==='radar_image')return this.commands.execute({type:'radar',city:a.target,...(a.source==='global'?{source:'global'}:{})});

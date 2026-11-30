@@ -46,7 +46,7 @@ export class WeatherVideoService{
   constructor({home=process.env.QQ_BRIDGE_HOME||APP_ROOT,worker,now=Date.now}={}){Object.assign(this,{home,now});this.worker=worker||new PythonAgentWorker({home,workerPath:path.join(APP_ROOT,'python/weather_video_worker.py'),timeoutMs:180000,idleMs:1000});}
   async get(layer,place,hours=24,start){
     if(![24,48].includes(hours)||(layer==='cloud'&&hours===48))throw Error('INVALID_VIDEO_WINDOW');
-    if(!['cloud','cloud_cover','pm25','precipitation','temperature'].includes(layer))throw Error('INVALID_VIDEO_LAYER');
+    if(!['cloud','cloud_cover','pm25','precipitation','temperature','wind'].includes(layer))throw Error('INVALID_VIDEO_LAYER');
     if(start!==undefined&&(!Number.isSafeInteger(start)||start%3600!==0||layer==='cloud'))throw Error('INVALID_VIDEO_START');
     const key=[layer,place.id,hours,start].join(':');
     setTraceOperation(videoOperation(layer));

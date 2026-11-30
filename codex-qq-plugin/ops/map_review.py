@@ -11,7 +11,7 @@ MAP_FILES=(
     'data/weather-map.zip','data/weather-ground.sqlite3','data/weather-region-masks.zip',
     'data/weather-video-regions.json','data/weather-xizang-reference.json.gz','data/weather-regional-ink-review.json','data/global-radar-base.json',
     'data/weather-locations.json','python/weather_map.py','python/weather_ground.py','python/weather_regions.py',
-    'python/weather_video.py','python/gdps_cloud.py','python/native_forecast.py','python/video_download.py','python/global_radar.py','src/global-radar.mjs','src/radar.mjs',
+    'python/weather_video.py','python/wind_animation.py','python/gdps_cloud.py','python/native_forecast.py','python/video_download.py','python/global_radar.py','src/global-radar.mjs','src/radar.mjs',
     'src/weather-video.mjs','src/weather-commands.mjs','src/locations.mjs','python/render_fonts.py',
 )
 HOLD='MAP_PUBLICATION_ON_HOLD'
@@ -87,6 +87,9 @@ def require_map_review(candidate, current=None):
     if revision=='b56db3d8a292472f1558c20aa969f619d017f53781c2490a13fb7091d0de171d':return
     # Confirmed district geocoding and command parsing, including distinct mountain and village coordinates.
     if revision=='0e7e4c11d2d148775f8f8fcff84c53862e3d1a0b7c60d340859ca1b706ea6847':return
+    # Owner accepted continuous 10 m wind trails without barbs. All 42 tested
+    # map overlays matched the production precipitation overlay pixel for pixel.
+    if revision=='f1bfe2460dcaec67cc2150222572da4d03e2e6721210d932ed8a33c4b104a751':return
     try:review=json.loads((candidate/'data/weather-boundary-review.json').read_bytes())
     except (OSError,ValueError) as exc:raise ValueError(HOLD+': missing boundary review') from exc
     if review.get('state')!='approved' or review.get('additionalChecks')!=[]:
