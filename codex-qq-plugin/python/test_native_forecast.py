@@ -8,12 +8,47 @@ from pathlib import Path
 
 import httpx
 from PIL import Image
-from native_forecast import (RangeFile, cached_frames, coordinate_axes, domain_for,
+from native_forecast import (RangeFile, cached_frames, coordinate_axes, domain_for, forecast_run,
                              gaussian_row, libraries, projected_frames, store_frames)
+from weather_video_codec import VideoFailure
 from weather_video import area
 
 
 class NativeForecastTests(unittest.TestCase):
+    def test_calendar_midnight_selects_the_newest_run_with_both_wind_components(self):
+        from datetime import datetime
+        ts=lambda s: int(datetime.fromisoformat(s+'+00:00').timestamp())
+        midnight=ts('2026-11-29T16:00')
+        now=ts('2026-11-30T07:14')
+        fields={'wind_u_component_10m','wind_v_component_10m'}
+        calls=[]
+        def serve(request):
+            path=request.url.path
+            calls.append(path)
+            if path.endswith('/latest.json'):
+                return httpx.Response(200,json={'reference_time':'2026-11-30T00:00:00Z'})
+            if path.endswith('/1200Z/meta.json'):
+                return httpx.Response(200,json={'reference_time':'2026-11-29T12:00:00Z',
+                    'valid_times':['2026-11-29T16:00Z'],'variables':['wind_u_component_10m']})
+            if path.endswith('/0600Z/meta.json'):
+                return httpx.Response(404)
+            if path.endswith('/0000Z/meta.json'):
+                return httpx.Response(200,json={'reference_time':'2026-11-29T00:00:00Z',
+                    'valid_times':['2026-11-29T16:00Z'],'variables':list(fields)})
+            return httpx.Response(404)
+        with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+            selected=forecast_run(client,'https://test.invalid',midnight,now,time.monotonic()+6,86400,fields)
+            self.assertEqual(selected['reference_time'],'2026-11-29T00:00:00Z')
+            self.assertEqual(len(calls),4)
+            calls.clear()
+            latest=forecast_run(client,'https://test.invalid',now+3600,now,time.monotonic()+6,86400,fields)
+            self.assertEqual(latest['reference_time'],'2026-11-30T00:00:00Z')
+            self.assertEqual(calls,['/latest.json'])
+            with self.assertRaisesRegex(VideoFailure,'VIDEO_START_UNAVAILABLE'):
+                forecast_run(client,'https://test.invalid',midnight,now,time.monotonic()+6,86400,{'other'})
+            with self.assertRaisesRegex(ValueError,'run not available'):
+                forecast_run(client,'https://test.invalid',now,now+86401,time.monotonic()+6,86400,fields)
+
     def test_gaussian_row_continuity_and_both_poles(self):
         next_point = 0
         for y in range(2560):

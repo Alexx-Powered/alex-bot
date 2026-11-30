@@ -63,6 +63,7 @@ export class WeatherVideoService{
       if(data?.code==='VIDEO_BOTH_OUTSIDE_WINDOW')return {text:'ECMWF IFS、NOAA GFS 数据源无当日预报'};
       if(data?.code==='VIDEO_GFS_OUTSIDE_WINDOW')return {text:'ECMWF IFS 暂不可用，NOAA GFS 数据源无当日预报'};
       if(data?.code==='VIDEO_OUTSIDE_WINDOW')return {text:(layer==='pm25'?'CAMS':'ECMWF IFS')+'数据源无当日预报'};
+      if(data?.code==='VIDEO_START_UNAVAILABLE')return {text:'现有预报未覆盖指定的起始时刻，可查询从现在开始的动态预报。'};
       if(!data?.ok)throw Object.assign(Error(messages[data?.code]||'动态天气数据源暂不可用，请稍后重试。'),{code:data?.code||'VIDEO_SOURCE_UNAVAILABLE'});
       if(!/^[a-f0-9]{32}$/.test(data.artifact_id)||data.layer!==layer||!Number.isSafeInteger(data.generated_at)||Math.abs(this.now()-data.generated_at*1000)>300000||!validVideoTimeline(data,layer,hours,start)||!matchesTarget(data,place))throw Error('VIDEO_RESULT_INVALID');
       const file=path.join(this.home,'.private/weather-video',data.artifact_id+'.mp4');

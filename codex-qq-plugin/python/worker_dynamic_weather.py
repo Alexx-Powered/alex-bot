@@ -17,6 +17,7 @@ from worker_artifacts import publish, render_canvas
 LAYERS = {"satellite_video": "cloud", "cloud_video": "cloud_cover", "pm25_video": "pm25",
           "precipitation_video": "precipitation", "temperature_video": "temperature", "wind_video": "wind"}
 ERRORS = {
+    "VIDEO_START_UNAVAILABLE": "现有预报未覆盖指定的起始时刻，可查询从现在开始的动态预报。",
     "VIDEO_NO_COVERAGE": "该地点不在当前葵花卫星云图覆盖内（主要为东亚及西太平洋）。",
     "VIDEO_SOURCE_STALE": "卫星云图更新时间过旧，暂不发送。",
     "VIDEO_DATA_MISSING": "时间轴或区域数据有缺测，暂时无法生成完整视频。",

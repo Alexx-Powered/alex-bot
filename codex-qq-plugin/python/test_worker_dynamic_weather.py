@@ -84,6 +84,7 @@ class WorkerVideoTests(unittest.TestCase):
 
     def test_error_is_user_text_and_has_no_attachment(self):
         for name,code,reply in [
+            ("wind_video","VIDEO_START_UNAVAILABLE",weather.ERRORS["VIDEO_START_UNAVAILABLE"]),
             ("precipitation_video","VIDEO_BOTH_OUTSIDE_WINDOW","ECMWF IFS、NOAA GFS 数据源无当日预报"),
             ("pm25_video","VIDEO_OUTSIDE_WINDOW","CAMS数据源无当日预报"),
             ("satellite_video","VIDEO_NO_COVERAGE",weather.ERRORS["VIDEO_NO_COVERAGE"]),

@@ -79,7 +79,9 @@ ForecastDay = Annotated[str, Field(pattern=r"^(?:today|tomorrow|\d{4}-\d{2}-\d{2
 
 
 class ForecastVideoArgs(CityArgs):
-    day: ForecastDay | None = None
+    day: ForecastDay | None = Field(default=None, description=(
+        "仅在用户明确指定日期时填写，从该日北京时间零点起算。只说地名、动态风力等图层或未来24/48小时，"
+        "请省略 day，从下一个整点起算。"))
     hours: Literal[24,48] = 24
 
 
@@ -487,7 +489,7 @@ class Runner:
             return remote('precipitation_video', {'city':city, **({'day':day} if day else {}), **({'hours':48} if hours==48 else {})})
         @tool(args_schema=ForecastVideoArgs, return_direct=True)
         def wind_video(city: str, hours: int = 24, day: str | None = None) -> str:
-            """生成指定地点或省区的10米动态风力图，以连续风迹和风速色带展示未来24或48小时。day可填today、tomorrow或北京时间日期。"""
+            """生成指定地点或省区的10米动态风力图，以连续风迹和风速色带展示未来24或48小时。"""
             return remote('wind_video', {'city':city, **({'hours':hours} if hours!=24 else {}), **({'day':day} if day else {})})
 
         @tool(args_schema=ForecastVideoArgs, return_direct=True)

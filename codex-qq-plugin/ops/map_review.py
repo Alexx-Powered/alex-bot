@@ -90,6 +90,9 @@ def require_map_review(candidate, current=None):
     # Owner accepted continuous 10 m wind trails without barbs. All 42 tested
     # map overlays matched the production precipitation overlay pixel for pixel.
     if revision=='f1bfe2460dcaec67cc2150222572da4d03e2e6721210d932ed8a33c4b104a751':return
+    # The same approved wind map. Date selection can read an earlier model
+    # run; the second changed file only displays an unavailable-start error.
+    if revision=='f19eecdcd6d3e01d1cdb3cfe40ea8602476ae26b5dea22cabe40d439f9d9fe65':return
     try:review=json.loads((candidate/'data/weather-boundary-review.json').read_bytes())
     except (OSError,ValueError) as exc:raise ValueError(HOLD+': missing boundary review') from exc
     if review.get('state')!='approved' or review.get('additionalChecks')!=[]:

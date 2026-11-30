@@ -306,6 +306,44 @@ def store_frames(prefix, frames, updated_at):
                 pass
 
 
+def forecast_run(client, base, start, now, deadline, max_age, fields):
+    def read(path):
+        remaining = deadline-time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('forecast metadata deadline')
+        with sample('video_download_slowest'):
+            response = client.get(f'{base}/{path}', timeout=min(6,remaining))
+            response.raise_for_status()
+            return response.json()
+
+    latest = read('latest.json')
+    reference = datetime.strptime(latest['reference_time'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+    if not 0 <= now-reference.timestamp() <= max_age:
+        raise ValueError('run not available')
+    if start >= reference.timestamp():
+        return latest
+
+    # A calendar-day clip may start before the newest run (Beijing midnight is 16 UTC).
+    # Check real run manifests, newest first; keep one run for the entire clip.
+    if now-start > 24*3600:
+        raise VideoFailure('VIDEO_START_UNAVAILABLE')
+    cycle = 6*3600
+    newest = start//cycle*cycle
+    wanted = datetime.fromtimestamp(start,timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+    for offset in range(0,24*3600,cycle):
+        run = datetime.fromtimestamp(newest-offset,timezone.utc)
+        try:
+            archived = read(run.strftime('%Y/%m/%d/%H%MZ/meta.json'))
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code == 404:
+                continue
+            raise
+        if (archived['reference_time'] == run.strftime('%Y-%m-%dT%H:%M:%SZ')
+                and fields.issubset(archived['variables']) and wanted in archived['valid_times']):
+            return archived
+    raise VideoFailure('VIDEO_START_UNAVAILABLE')
+
+
 def native_forecast(layer, view, times, now, deadline, cache_dir=None, *, domain=None, manifests=None):
     name, unit, low, high = FIELDS[layer]
     domain = domain or domain_for(layer, view)
@@ -317,19 +355,17 @@ def native_forecast(layer, view, times, now, deadline, cache_dir=None, *, domain
         with httpx.Client(headers={'Accept-Encoding':'identity'}, limits=httpx.Limits(
                 max_connections=workers, max_keepalive_connections=workers), timeout=6) as client:
             base = f'{STORE}/{domain}'
+            max_age = {'ecmwf_ifs':24, 'ncep_gfs013':24, 'cams_global':36, 'cams_europe':48}[domain]*3600
             manifest = manifests.get(domain) if manifests is not None else None
             if manifest is None:
-                with sample('video_download_slowest'):
-                    response = client.get(base+'/latest.json')
-                    response.raise_for_status()
-                    manifest = response.json()
+                fields = {FIELDS['wind_u'][0], FIELDS['wind_v'][0]} if layer in ('wind_u','wind_v') else {name}
+                manifest = forecast_run(client,base,times[0],now,deadline,max_age,fields)
                 if manifests is not None:
                     manifests[domain] = manifest
             run = datetime.strptime(manifest['reference_time'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
             run_at = int(run.timestamp())
             source = DOMAINS[domain]+' · Open-Meteo'
-            max_age = {'ecmwf_ifs':24, 'ncep_gfs013':24, 'cams_global':36, 'cams_europe':48}[domain]*3600
-            if not (0 <= now-run_at <= max_age) or name not in manifest['variables']:
+            if name not in manifest['variables']:
                 raise ValueError('run not available')
             verify_grid(domain, manifest['crs_wkt'])
             url = f"{base}/{run.strftime('%Y/%m/%d/%H%MZ')}/{name}.om"
