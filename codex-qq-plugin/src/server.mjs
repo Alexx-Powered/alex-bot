@@ -239,7 +239,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
         if(data.morningSchedule!==undefined){
           const schedule=data.morningSchedule;
           if(!validMorningInput(schedule)||(schedule.location&&!isCityQuery(schedule.location))||Object.keys(schedule).some(key=>!['location','time'].includes(key)))throw Error('INVALID_INPUT');
-          const status=core.status(),group=[...status.allowedGroups,...status.grayGroups].find(g=>g.groupKey===data.groupKey);
+          const status=core.status(),group=[...status.allowedGroups,...status.grayGroups,...core.discoveredOrdinaryGroups()].find(g=>g.groupKey===data.groupKey);
           if(!group)return json(res,200,{ok:false,code:'GROUP_NOT_FOUND'});
           const previous=group.morningSchedule;
           try {

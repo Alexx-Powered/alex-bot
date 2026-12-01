@@ -94,27 +94,34 @@ window.createGroupConsole = ({api,action}) => {
   let selectionVersion=0;
   function navigation() {
     const nav=get('groupNavigation');
-    const previousFocus=nav.contains(document.activeElement)?document.activeElement.dataset.navId:null;
+    const restorePanel=get('removedOrdinaryGroups');
+    const previousFocus=nav.contains(document.activeElement)||restorePanel.contains(document.activeElement)?document.activeElement.dataset.navId:null;
     nav.replaceChildren();
-    function add(id,title,description,pressed,onClick){
+    function add(id,title,description,pressed,onClick,container=nav){
       const button=document.createElement('button');button.type='button';button.className='group-nav-item';
       button.dataset.navId=id;button.setAttribute('aria-pressed',String(pressed));
       const name=document.createElement('strong');name.textContent=title;
       const info=document.createElement('span');info.textContent=description;
-      button.append(name,info);button.onclick=onClick;nav.append(button);
+      button.append(name,info);button.onclick=onClick;container.append(button);
       if(id===previousFocus)button.focus({preventScroll:true});
     }
     for (const group of groups) {
       const route=routeFor(group);
       const both=route?.official==='present'&&route?.milky==='present';
-      const info=(route?.active==='milky'?'普通 QQ':'官方 Bot')+'处理'+(both?' · 双端在群':'')+
-        (group.enabled===false?' · 已停用':'');
+      const number=route?.number??group.number;
+      const info=[route?.active==='milky'||group.discovered?'普通 QQ':'官方 Bot',number,
+        both?'双端在群':null,group.enabled===false?'已停用':null].filter(Boolean).join(' · ');
       add(group.groupKey,group.name,info,selected===group.groupKey,()=>select(group.groupKey));
     }
-    const discovered=connections.directory.filter(row=>!row.managed);
+    // Older servers return only directory rows. Current servers expose editable
+    // discoveries keyed by account + number; names never identify a row.
+    const discovered=connections.discoveredGroups===undefined?connections.directory.filter(row=>!row.managed&&!row.removed):[];
+    const removed=connections.directory.filter(row=>row.removed);
+    const restoreList=restorePanel.querySelector('div');
+    restoreList.replaceChildren();restorePanel.hidden=!removed.length;
     const rosterKey=connections.rosterKey;
-    for(const {name,number} of discovered){
-      add('roster-'+number,name||'QQ 群 '+number,'普通 QQ · '+number+' · 打开设置',false,async event=>{
+    for(const {name,number,removed:isRemoved} of [...discovered,...removed]){
+      add('roster-'+number,name||'QQ 群 '+number,'普通 QQ · '+number+(isRemoved?' · 恢复到我的群':' · 打开设置'),false,async event=>{
         const version=++selectionVersion;
         const button=event.currentTarget;button.disabled=true;
         try{
@@ -124,12 +131,12 @@ window.createGroupConsole = ({api,action}) => {
             nav.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
           }
         }finally{button.disabled=false;}
-      });
+      },isRemoved?restoreList:nav);
     }
     get('groupCount').textContent=String(groups.length+discovered.length);
   }
   const presenceLabel={present:'已在群内',absent:'不在群内',offline:'账号离线',unknown:'暂未核实',
-    candidate:'发现同名群',unverified:'待核对群号',unlinked:'未关联',otherAccount:'当前登录了其他账号'};
+    candidate:'同名待核实',unverified:'尚未核实',unlinked:'未关联',otherAccount:'当前登录了其他账号'};
   function renderConnection(group) {
     const panel=get('groupConnection');
     if(!panel||!group)return;
@@ -201,17 +208,19 @@ window.createGroupConsole = ({api,action}) => {
         if(pair.matched)box.append(button('groupConfirm','确认群号并关联',()=>action('group/connection/confirm',{groupKey:group.groupKey,command:pair.command})));
         if(pair.ambiguous||(pair.official&&pair.milky&&!pair.matched))box.append(button('groupRetry','重新生成口令',()=>action('group/connection/verify',{groupKey:group.groupKey,number:''})));
         panel.append(box);
-      }else if(connections.online&&connections.directory.length){
-        const candidates=route.candidates||[];
-        if(candidates.length)panel.append(element('p','同名候选：'+candidates.map(g=>g.name+'（'+g.number+'）').join('、'),'help'));
-        if(route.canProbe)panel.append(button('groupProbe','向本群发送一条核验消息',()=>action('group/connection/probe',{groupKey:group.groupKey}),!!pair));
-        const details=element('details'),summary=element('summary','使用群内口令核对群号');
+      }else if(connections.online&&connections.directory.some(g=>!g.removed)){
+        const available=connections.directory.filter(g=>!g.removed);
+        const details=element('details'),summary=element('summary','关联同群的普通 QQ（可选）');
+        details.append(summary);
+        const candidates=(route.candidates||[]).filter(c=>available.some(g=>g.number===c.number));
+        if(candidates.length)details.append(element('p','同名待核实：'+candidates.map(g=>g.name+'（'+g.number+'）').join('、'),'help'));
+        if(route.canProbe)details.append(button('groupProbe','向本群发送一条核验消息',()=>action('group/connection/probe',{groupKey:group.groupKey}),!!pair));
         const select=element('select'),caption=element('label','目标普通 QQ 群');
         select.id='groupConnectionNumber';caption.htmlFor=select.id;
         select.add(new Option('自动识别群号',''));
-        for(const {name,number} of connections.directory)select.add(new Option(name+' · '+number,number));
-        if(connections.directory.some(g=>g.number===previousNumber))select.value=previousNumber;
-        details.append(summary,caption,select,button('groupVerify','生成匹配指令',()=>action('group/connection/verify',{groupKey:group.groupKey,number:select.value}),
+        for(const {name,number} of available)select.add(new Option(name+' · '+number,number));
+        if(available.some(g=>g.number===previousNumber))select.value=previousNumber;
+        details.append(caption,select,button('groupVerify','生成匹配指令',()=>action('group/connection/verify',{groupKey:group.groupKey,number:select.value}),
           !!pair||['offline','absent'].includes(route.official)));
         details.open=!!expanded;panel.append(details);
       }
@@ -264,7 +273,10 @@ window.createGroupConsole = ({api,action}) => {
     get('groupList').replaceChildren();
     wakeEditor=null;
     const group=groups.find(g=>g.groupKey===selected);
-    if (!group) return;
+    if (!group) {
+      if(selected)get('groupList').append(element('p','当前群已移除或暂时不在群目录中。请从「我的群」选择要管理的群。','help'));
+      return;
+    }
     const form=document.createElement('form');form.className='group-card';form.dataset.groupKey=group.groupKey;
     const header=document.createElement('div');header.className='group-editor-heading';
     const heading=document.createElement('h3');heading.textContent=group.name;
@@ -309,6 +321,7 @@ window.createGroupConsole = ({api,action}) => {
     controls.append(basic,all,remove,save);
     const note=document.createElement('p');note.className='help settings-note';note.textContent='更改后点击保存。两项定时推送独立开关；全部开启包含 DeepSeek 余额与两项定时推送。';
     const alertLink=document.createElement('button');alertLink.type='button';alertLink.className='secondary';alertLink.textContent='管理本群实时气象预警';
+    if(group.discovered){alertLink.disabled=true;alertLink.textContent='保存群设置后可管理实时气象预警';}
     alertLink.onclick=()=>document.dispatchEvent(new CustomEvent('weather-alerts-select',{detail:group.groupKey}));
     form.append(enabledRow,features,alertLink,helpNoteLabel,helpNoteHint,note,controls);
     form.onsubmit=async event=>{
@@ -373,15 +386,18 @@ window.createGroupConsole = ({api,action}) => {
         '天气按各群时间发送（'+(schedule.weatherGroups||0)+' 群） · 自习 '+schedule.time+'（'+(schedule.campusGroups||0)+' 群） · 北京时间':'调度当前未运行';
       catalog=core.groupFeatureCatalog||[];defaults=core.groupDefaultFeatures||{};
       if (!initialized&&catalog.length) {grid(get('groupNewFeatures'),defaults);initialized=true;}
-      const next=[...(core.allowedGroups||[]),...(core.grayGroups||[])];
+      const saved=[...(core.allowedGroups||[]),...(core.grayGroups||[])];
+      const savedKeys=new Set(saved.map(g=>g.groupKey));
+      const next=[...saved,...(connections.discoveredGroups||[]).filter(g=>!savedKeys.has(g.groupKey))];
       const previous=groups.find(g=>g.groupKey===selected);
       const current=next.find(g=>g.groupKey===selected);
       const nextSignature=JSON.stringify(next.map(settingsSignature));
       groups=next;
       if (signature!==nextSignature) {
         signature=nextSignature;
-        if (selected===undefined||(selected!==null&&!current)) {select(groups[0]?.groupKey||null);return;}
+        if (selected===undefined) {select(groups[0]?.groupKey||null);return;}
         navigation();
+        if (previous&&!current) {renderEditor();return;}
         if (current&&(!previous||settingsSignature(current)!==settingsSignature(previous))) {renderEditor();return;}
       }
       if(changed||previous?.name!==current?.name){

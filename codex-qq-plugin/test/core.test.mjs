@@ -30,6 +30,94 @@ async function pair(f) {
   assert.equal((await f.core.confirmPairing()).code, 'PAIRED');
 }
 
+test('ordinary roster discovers every group without granting access, writing state or sending messages',async()=>{
+  const f=fixture();await pair(f);
+  const before=structuredClone(f.persisted.value),count=CORE_LIMITS.allowedGroups+2;
+  const peers=new Map(Array.from({length:count},(_,i)=>[String(101+i),'同名群']));
+  await f.core.reconcileOrdinaryDirectory('111',peers,()=>true);
+  const discovered=f.core.discoveredOrdinaryGroups();
+  assert.equal(discovered.length,count);
+  assert.equal(new Set(discovered.map(g=>g.groupKey)).size,count);
+  assert.ok(discovered.every(g=>!g.enabled&&Object.values(g.features).every(v=>!v)));
+  assert.equal(f.core.groupRoutes().length,0);
+  assert.deepEqual(f.persisted.value,before);
+  assert.deepEqual(f.sent,[]);
+  for(const g of discovered.slice(0,CORE_LIMITS.allowedGroups)){
+    assert.equal((await f.core.setGroupFeatures({...g,enabled:true})).ok,true);
+  }
+  const overflow=discovered.at(-1);
+  assert.equal(f.core.discoveredOrdinaryGroups().length,2);
+  assert.equal((await f.core.setGroupFeatures({...overflow,enabled:true})).code,'GROUP_LIMIT_REACHED');
+  assert.equal((await f.core.setGroupAccess({groupKey:overflow.groupKey,access:'gray'})).ok,true);
+  assert.equal(f.core.status().grayGroups[0].enabled,false);
+});
+
+test('ordinary identity follows account and number across repeated rosters, renames, restart and explicit removal',async()=>{
+  const f=fixture();await pair(f);
+  const refresh=(core,account,name)=>core.reconcileOrdinaryDirectory(account,new Map([['222',name]]),()=>true);
+  await refresh(f.core,'111','初名');
+  const [first]=f.core.discoveredOrdinaryGroups();
+  assert.deepEqual(f.core.groupDeliveryLog(first.groupKey).entries,[]);
+  await refresh(f.core,'111','新名');
+  assert.deepEqual(f.core.discoveredOrdinaryGroups().map(g=>[g.groupKey,g.name]),[[first.groupKey,'新名']]);
+  await f.core.removeAllowedGroup(first);
+  await refresh(f.core,'111','再次更新');
+  const recovered=new BridgeCore(f.deps);await recovered.init();
+  await refresh(recovered,'111','再次更新');
+  assert.equal(recovered.ordinaryGroupRemoved('111','222'),true);
+  assert.deepEqual(recovered.discoveredOrdinaryGroups(),[]);
+  await refresh(recovered,'333','再次更新');
+  const [other]=recovered.discoveredOrdinaryGroups();
+  assert.notEqual(other.groupKey,first.groupKey);
+  await recovered.setGroupFeatures({...other,enabled:true});
+  await refresh(recovered,'333','另一群的新名');
+  assert.equal(recovered.status().allowedGroups[0].name,'另一群的新名');
+  await refresh(recovered,'111','再次更新');
+  const opened=await recovered.openOrdinaryGroup('111','222','再次更新',()=>true);
+  assert.equal(opened.groupKey,first.groupKey);
+  assert.equal(recovered.ordinaryGroupRemoved('111','222'),false);
+  assert.equal(recovered.groupRoutes().length,1);
+  assert.deepEqual(recovered.discoveredOrdinaryGroups().map(g=>g.groupKey),[first.groupKey]);
+  recovered.clearOrdinaryDirectory();
+  assert.deepEqual(recovered.discoveredOrdinaryGroups(),[]);
+  assert.equal(recovered.status().allowedGroups.find(g=>g.groupKey===other.groupKey).enabled,true);
+});
+
+test('a queued configuration for an expired ordinary roster cannot grant access',async()=>{
+  const f=fixture();await pair(f);
+  let current=true;
+  await f.core.reconcileOrdinaryDirectory('111',new Map([['222','同名群']]),()=>current);
+  const [g]=f.core.discoveredOrdinaryGroups();
+  const save=f.core.setGroupFeatures({...g,enabled:true});
+  current=false;
+  assert.equal((await save).code,'GROUP_NOT_FOUND');
+  assert.deepEqual(f.core.groupRoutes(),[]);
+});
+
+test('a legacy removal marker does not hide a group the owner later reopened',async()=>{
+  const f=fixture();await pair(f);
+  const {groupKey}=await f.core.openOrdinaryGroup('111','222','已恢复',()=>true);
+  const state=structuredClone(f.persisted.value);
+  state.removedOfficialGroups=[{key:groupKey,at:f.clock.value}];
+  const restored=fixture({state});await restored.core.init();
+  assert.equal(restored.core.ordinaryGroupRemoved('111','222'),false);
+  await restored.core.removeAllowedGroup({groupKey});
+  assert.equal(restored.core.ordinaryGroupRemoved('111','222'),true);
+});
+
+test('a verified link supersedes discovery and removing the linked record suppresses both identities',async()=>{
+  const f=fixture();await pair(f);
+  await f.core.recordOfficialGroupJoin({groupId:'OPENID',joinedAt:f.clock.value,isCurrent:()=>true});
+  const [route]=f.core.groupRoutes(),roster=new Map([['222','同名群'],['333','同名群']]);
+  await f.core.reconcileOrdinaryDirectory('111',roster,()=>true);
+  assert.equal((await f.core.linkGroupRoute(route.key,'111','222','同名群',()=>false)).code,'GROUP_ROUTE_UNVERIFIED');
+  assert.equal((await f.core.linkGroupRoute(route.key,'111','222','同名群',()=>true)).ok,true);
+  assert.deepEqual(f.core.discoveredOrdinaryGroups().map(g=>g.number),['333']);
+  await f.core.removeAllowedGroup({groupKey:route.key});
+  assert.equal(f.core.ordinaryGroupRemoved('111','222'),true);
+  assert.deepEqual(f.core.discoveredOrdinaryGroups().map(g=>g.number),['333']);
+});
+
 test('empty owner fails closed, no send, and groups never pair', async () => {
   const f = fixture();
   await f.core.init();

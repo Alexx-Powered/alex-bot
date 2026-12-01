@@ -133,7 +133,6 @@ test('dual group proof, persisted selection, actual reply routing, media, scoped
   assert.equal(router.startPair({groupKey:key,number:'222'}).ok,true);
   const {command}=router.summary().pairing;
   router.observeOfficial(f.officialEvent(command),Date.now()+300000);
-  f.milkyEvent(command,{peer:'333'});
   assert.equal((await router.confirm({groupKey:key,command})).code,'GROUP_ROUTE_UNVERIFIED');
   f.milkyEvent(command);
   assert.equal((await router.confirm({groupKey:key,command})).ok,true);
@@ -219,6 +218,84 @@ test('automatic group identification requires one peer, preserves remarks, and r
   await store.saveState(saved);
   const restored=new BridgeCore({...store,send:async()=>{}});await restored.init();
   assert.equal(restored.status().allowedGroups[0].name,'官方识别名');
+});
+
+test('an explicit number cannot hide conflicting evidence in another ordinary or official group',async()=>{
+  const {core,router,key,wire,officialEvent,milkyEvent}=await fixture();
+  for(const otherSide of ['ordinary','official']){
+    assert.equal(router.startPair({groupKey:key,number:'222'}).ok,true);
+    const {command}=router.summary().pairing;
+    assert.deepEqual(wire.at(-1).verification,{peer:'',command,probe:false});
+    router.observeOfficial(officialEvent(command),Date.now()+300000);
+    milkyEvent(command);
+    if(otherSide==='ordinary')milkyEvent(command,{peer:'333'});
+    else router.observeOfficial({...officialEvent(command),groupId:'OPENID_B'},Date.now()+300000);
+    assert.equal(router.summary().pairing.ambiguous,true);
+    assert.equal((await router.confirm({groupKey:key,command})).code,'GROUP_ROUTE_UNVERIFIED');
+    assert.equal(core.groupRoutes().find(r=>r.key===key).peer,undefined);
+  }
+});
+
+test('a connection loss invalidates both observations even if both accounts reconnect promptly',async()=>{
+  const {core,router,key,roster,officialEvent,milkyEvent}=await fixture();
+  for(const disconnect of [()=>router.receive({type:'offline'}),()=>router.officialDisconnected(),()=>router.receive({type:'roster_error'})]){
+    assert.equal(router.startPair({groupKey:key,number:''}).ok,true);
+    const {command}=router.summary().pairing;
+    router.observeOfficial(officialEvent(command),Date.now()+300000);
+    milkyEvent(command);
+    assert.equal(router.summary().pairing.matched,true);
+    disconnect();roster();
+    assert.equal((await router.confirm({groupKey:key,command})).code,'GROUP_ROUTE_UNVERIFIED');
+    assert.equal(core.groupRoutes().find(r=>r.key===key).peer,undefined);
+  }
+});
+
+test('a queued confirmation rechecks both endpoints and a hidden number needs explicit restoration',async()=>{
+  const {core,router,key,roster,officialEvent,milkyEvent}=await fixture();
+  const link=core.linkGroupRoute.bind(core);
+  let entered,release;
+  const queued=new Promise(resolve=>{entered=resolve;});
+  const wait=new Promise(resolve=>{release=resolve;});
+  core.linkGroupRoute=async(...args)=>{entered();await wait;return link(...args);};
+  function proof(number){
+    assert.equal(router.startPair({groupKey:key,number}).ok,true);
+    const {command}=router.summary().pairing;
+    router.observeOfficial(officialEvent(command),Date.now()+300000);
+    milkyEvent(command);
+    return command;
+  }
+  const command=proof('222');
+  const saving=router.confirm({groupKey:key,command});
+  await queued;
+  router.receive({type:'offline'});roster();release();
+  assert.equal((await saving).code,'GROUP_ROUTE_UNVERIFIED');
+  assert.equal(core.groupRoutes().find(r=>r.key===key).peer,undefined);
+  const {groupKey}=await router.open({number:'222',rosterKey:router.summary().rosterKey});
+  assert.equal((await core.removeAllowedGroup({groupKey})).ok,true);
+  assert.equal(router.startPair({groupKey:key,number:'222'}).ok,false);
+  const wildcard=proof('');
+  assert.equal((await router.confirm({groupKey:key,command:wildcard})).ok,false);
+  assert.equal(core.groupRoutes().find(r=>r.key===key).peer,undefined);
+});
+
+test('official join evidence survives directory registration but never outranks a newer departure or disconnect',async()=>{
+  const {core,router}=await fixture();
+  const now=Date.now();
+  router.now=()=>now;
+  async function register(id){
+    const outcome=await core.recordOfficialGroupJoin({groupId:id,joinedAt:now-1000,isCurrent:()=>true});
+    assert.equal(outcome.code,'GROUP_JOIN_RECORDED');
+    return core.groupRoutes().find(r=>r.id===id);
+  }
+  router.observePresence('JOIN_A','present',now-1000);
+  router.observePresence('JOIN_B','present',now-1000);
+  router.observePresence('JOIN_B','absent',now);
+  router.observePresence('JOIN_B','present',now-1);
+  assert.equal(router.officialPresence(await register('JOIN_A')),'present');
+  assert.equal(router.officialPresence(await register('JOIN_B')),'absent');
+  router.observePresence('JOIN_C','present',now-1000);
+  router.officialDisconnected();
+  assert.equal(router.officialPresence(await register('JOIN_C')),'unknown');
 });
 
 test('per-group membership follows genuine events, rejects stale checks and never treats a name as a binding',async()=>{

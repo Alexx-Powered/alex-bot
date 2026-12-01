@@ -51,6 +51,8 @@ input[type="checkbox"].ios-switch:checked{background:#34c759}input[type="checkbo
 .presence-status{color:#575c64}
 .presence-status[data-state="present"]{color:#146442}
 .presence-status[data-state="candidate"]{color:#805615}
+#removedOrdinaryGroups{font-size:13px;overflow-wrap:anywhere}
+#removedOrdinaryGroups summary{min-height:44px;padding:10px 4px;align-content:center;cursor:pointer}
 .connection-choice{border:0;padding:0;margin:0;min-inline-size:0}
 .connection-choice legend{padding:0;margin:0 0 6px;font-size:13px;font-weight:600}
 .connection-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:#eceef2;padding:4px;border-radius:10px;max-width:420px}

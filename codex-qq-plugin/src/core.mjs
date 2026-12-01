@@ -58,6 +58,17 @@ const discoveredName = id => '新加入群 · ' + groupKeyFor(id).slice(0,8);
 const validQQNumber = value => typeof value==='string' && /^[1-9]\d{0,18}$/.test(value) && BigInt(value)<=9223372036854775807n;
 const ordinaryGroupId = (account,peer) => 'milky-'+hash(account+'/'+peer);
 export const isOrdinaryGroupId = id => typeof id==='string' && /^milky-[a-f0-9]{64}$/.test(id);
+function ordinaryEntry(account,peer,name){
+  const id=ordinaryGroupId(account,peer);
+  return {id,key:groupKeyFor(id),account,peer,name:validGroupName(name)?name:'QQ 群 '+peer};
+}
+function stageOrdinaryGroup(state,entry,list='allowedGroups'){
+  const {id,key,account,peer,name}=entry,group=disabledGroup(id);
+  state[list].push(group);
+  state.groupLinks={...state.groupLinks,[key]:{account,peer,active:'milky',revision:1,unconfigured:true}};
+  state.groupNames={...state.groupNames,[key]:{milky:name}};
+  return group;
+}
 function disabledGroup(id) {
   return {id,name:discoveredName(id),enabled:false,features:Object.fromEntries(GROUP_FEATURES.map(({key})=>[key,false]))};
 }
@@ -293,6 +304,9 @@ export class BridgeCore {
   #groupRevisions = new Map();
   #morningRevisions = new Map();
   #qqRateLimitUntil = new Map();
+  #ordinaryDirectory;
+  #removedEntries;
+  #removedKeys=new Set();
 
   constructor({ loadState, saveState, send, now = Date.now, commandHandler = null, observeMessage = null, limits = {} }) {
     if (![loadState, saveState, send, now].every((fn) => typeof fn === 'function')) {
@@ -421,9 +435,74 @@ export class BridgeCore {
     });
   }
 
-  async rememberGroupNames(rows,source) {
+  clearOrdinaryDirectory() { this.#ordinaryDirectory=undefined; }
+
+  async reconcileOrdinaryDirectory(account,directory,isCurrent) {
+    if(!validQQNumber(account)||!(directory instanceof Map)||directory.size>5000||typeof isCurrent!=='function'||!isCurrent())return;
+    const entries=new Map();
+    for(const [peer,name] of directory){
+      if(!validQQNumber(peer))return;
+      const row=ordinaryEntry(account,peer,name);
+      entries.set(row.key,row);
+    }
+    this.#ordinaryDirectory={entries,isCurrent};
+    const updates=this.groupRoutes().filter(r=>r.account===account&&directory.has(r.peer)&&r.names.milky!==directory.get(r.peer));
+    if(updates.length)await this.rememberGroupNames(updates.map(r=>({...r,name:directory.get(r.peer)})),'milky',isCurrent);
+  }
+
+  #removedGroupKeys() {
+    if(this.#removedEntries!==this.#state.removedOfficialGroups){
+      this.#removedEntries=this.#state.removedOfficialGroups;
+      this.#removedKeys=new Set(this.#removedEntries?.map(row=>row.key));
+    }
+    return this.#removedKeys;
+  }
+
+  ordinaryGroupRemoved(account,peer) {
+    if(!this.#removedGroupKeys().has(groupKeyFor(ordinaryGroupId(account,peer))))return false;
+    // Older releases kept the removal marker when the owner reopened the group.
+    return !this.groupRoutes().some(route=>route.account===account&&route.peer===peer);
+  }
+
+  discoveredOrdinaryGroups() {
+    const directory=this.#ordinaryDirectory;
+    if(!this.#state.ownerId||!directory?.isCurrent())return [];
+    const linked=new Set(this.groupRoutes().filter(r=>r.peer).map(r=>r.account+'/'+r.peer));
+    const removed=this.#removedGroupKeys(),groups=[];
+    for(const row of directory.entries.values()){
+      if(removed.has(row.key)||linked.has(row.account+'/'+row.peer))continue;
+      groups.push({...describeGroup({...disabledGroup(row.id),name:row.name}),number:row.peer,discovered:true});
+    }
+    return groups;
+  }
+
+  #discoveredEntry(key) {
+    const directory=this.#ordinaryDirectory,row=directory?.entries.get(key);
+    if(!row||!this.#state.ownerId||!directory.isCurrent()||this.#removedGroupKeys().has(key))return;
+    if(!this.groupRoutes().some(r=>r.account===row.account&&r.peer===row.peer))return row;
+  }
+
+  #editableGroup(key) {
+    const stored=[...this.#state.allowedGroups,...this.#state.grayGroups].find(g=>groupKeyFor(g.id)===key);
+    if(stored)return stored;
+    const row=this.#discoveredEntry(key);
+    if(row)return disabledGroup(row.id);
+  }
+
+  #groupForSave(next,key,list='allowedGroups'){
+    const stored=[...next.allowedGroups,...next.grayGroups].find(g=>groupKeyFor(g.id)===key);
+    if(stored)return {group:stored};
+    // Recheck the active account and roster under the same lock as the first permission write.
+    const row=this.#discoveredEntry(key);
+    if(!row)return {code:'GROUP_NOT_FOUND'};
+    if(next[list].length>=CORE_LIMITS[list])return {code:'GROUP_LIMIT_REACHED'};
+    return {group:stageOrdinaryGroup(next,row,list)};
+  }
+
+  async rememberGroupNames(rows,source,isCurrent=()=>true) {
     if(!['milky','official'].includes(source)||!rows.length)return;
     await this.#enqueue(async()=>{
+      if(!isCurrent())return;
       const names={...this.#state.groupNames};
       let changed=false;
       for(const {key,account,peer} of this.groupRoutes()){
@@ -449,21 +528,24 @@ export class BridgeCore {
       if(!isCurrent())return result(false,'GROUP_ROUTE_OFFLINE');
       const existing=this.groupRoutes().find(r=>r.account===account&&r.peer===peer);
       if(existing)return result(true,'GROUP_OPENED',{groupKey:existing.key});
-      if(this.#state.allowedGroups.length>=CORE_LIMITS.allowedGroups)return result(false,'GROUP_LIMIT_REACHED');
-      const id=ordinaryGroupId(account,peer),key=groupKeyFor(id);
+      const entry=ordinaryEntry(account,peer,groupName),key=entry.key;
       const next=structuredClone(this.#state);
-      next.allowedGroups.push(disabledGroup(id));
-      next.groupLinks={...next.groupLinks,[key]:{account,peer,active:'milky',revision:1,unconfigured:true}};
-      next.groupNames={...next.groupNames,[key]:{milky:validGroupName(groupName)?groupName:'QQ 群 '+peer}};
+      if(this.#removedGroupKeys().has(key)){
+        next.removedOfficialGroups=next.removedOfficialGroups.filter(r=>r.key!==key);
+      }else if(this.#state.allowedGroups.length>=CORE_LIMITS.allowedGroups){
+        if(this.#discoveredEntry(key))return result(true,'GROUP_OPENED',{groupKey:key});
+        return result(false,'GROUP_LIMIT_REACHED');
+      }else stageOrdinaryGroup(next,entry);
       try{await this.#persist(next);}catch{return this.#storageFailed();}
       return result(true,'GROUP_OPENED',{groupKey:key});
     });
   }
 
-  async linkGroupRoute(groupKey,account,peer,groupName) {
+  async linkGroupRoute(groupKey,account,peer,groupName,isCurrent=()=>true) {
     if(!validGroupKey(groupKey)||!validQQNumber(account)||!validQQNumber(peer))return result(false,'INVALID_INPUT');
     return this.#enqueue(async()=>{
       if(!this.#ready||!this.#state.ownerId)return result(false,'NOT_PAIRED');
+      if(!isCurrent())return result(false,'GROUP_ROUTE_UNVERIFIED');
       const routes=this.groupRoutes(), route=routes.find(r=>r.key===groupKey);
       if(!route)return result(false,'GROUP_NOT_FOUND');
       const existing=routes.find(r=>r.account===account&&r.peer===peer);
@@ -710,8 +792,7 @@ export class BridgeCore {
 
   groupDeliveryLog(groupKey) {
     if (!validGroupKey(groupKey)) return result(false, 'INVALID_INPUT');
-    const registered = [...this.#state.allowedGroups, ...this.#state.grayGroups].some(g => groupKeyFor(g.id) === groupKey);
-    if (!registered) return result(false, 'GROUP_NOT_FOUND');
+    if (!this.#editableGroup(groupKey)) return result(false, 'GROUP_NOT_FOUND');
     return result(true, 'OK', {entries: groupFailureHistory(this.#state.deliveries, groupKey)});
   }
 
@@ -869,16 +950,17 @@ export class BridgeCore {
   async setGroupWakeWords({groupKey,disabledWakeWords,revision}={}) {
     if (!validGroupKey(groupKey)||!validDisabledWakeWords(disabledWakeWords)||!Number.isSafeInteger(revision)||revision<0) return result(false,'INVALID_INPUT');
     if (revision!==this.#state.wakeWordRevision) return result(false,'WAKE_WORDS_CHANGED');
-    const group=[...this.#state.allowedGroups,...this.#state.grayGroups].find(g=>groupKeyFor(g.id)===groupKey);
+    const group=this.#editableGroup(groupKey);
     if (!group) return result(false,'GROUP_NOT_FOUND');
     const ticket=this.#restrictGroup(group.id,null);
     try {
       return await this.#enqueue(async()=>{
         if (revision!==this.#state.wakeWordRevision) return result(false,'WAKE_WORDS_CHANGED');
         if (disabledWakeWords.some(id=>!this.#state.wakeWords.some(word=>word.id===id))) return result(false,'INVALID_INPUT');
-        const next=structuredClone(this.#state),current=[...next.allowedGroups,...next.grayGroups].find(g=>g.id===group.id);
-        if (!current) return result(false,'GROUP_NOT_FOUND');
+        const next=structuredClone(this.#state),{group:current,code}=this.#groupForSave(next,groupKey);
+        if (!current) return result(false,code);
         current.disabledWakeWords=[...disabledWakeWords];
+        if(next.groupLinks?.[groupKey]?.unconfigured)delete next.groupLinks[groupKey].unconfigured;
         try {await this.#persist(next);} catch {return this.#storageFailed();}
         return result(true,'GROUP_WAKE_WORDS_SAVED',{status:this.status()});
       });
@@ -890,10 +972,10 @@ export class BridgeCore {
     if (!validGroupKey(groupKey) || !validGroupFeatures(features) || typeof enabled!=='boolean') return result(false,'INVALID_INPUT');
     const normalizedNote=helpNote===undefined?undefined:normalizeGroupHelpNote(helpNote);
     if (normalizedNote===null) return result(false,'GROUP_HELP_NOTE_INVALID');
-    const group=[...this.#state.allowedGroups,...this.#state.grayGroups].find(g=>groupKeyFor(g.id)===groupKey);
+    const group=this.#editableGroup(groupKey);
     if (!group) return result(false,'GROUP_NOT_FOUND');
     // Block admission and ongoing work before waiting for the serial queue.
-    const normalized=normalizeGroupFeatures(features),previous=this.groupFeatures(group.id);
+    const normalized=normalizeGroupFeatures(features),previous=group.features??this.groupFeatures(group.id);
     const changedMorning=enabled!==(group.enabled!==false)?MORNING_FEATURE_KEYS:
       MORNING_FEATURE_KEYS.filter(key=>previous[key]!==normalized[key] || (key==='morningWeather' && morningSchedule!==undefined &&
         morningScheduleKey(morningSchedule)!==morningScheduleKey(this.#state.groupMorningSchedules?.[groupKey])));
@@ -901,8 +983,8 @@ export class BridgeCore {
     try {
       return await this.#enqueue(async()=>{
         const next=structuredClone(this.#state);
-        const current=[...next.allowedGroups,...next.grayGroups].find(g=>g.id===group.id);
-        if (!current) return result(false,'GROUP_NOT_FOUND');
+        const {group:current,code}=this.#groupForSave(next,groupKey);
+        if (!current) return result(false,code);
         current.enabled=enabled;current.features=normalized;
         if(morningSchedule!==undefined){
           if(morningScheduleKey(morningSchedule)) next.groupMorningSchedules={...next.groupMorningSchedules,[groupKey]:structuredClone(morningSchedule)};
@@ -917,23 +999,26 @@ export class BridgeCore {
   }
 
   async removeAllowedGroup({ groupKey } = {}) {
-    const group=[...this.#state.allowedGroups,...this.#state.grayGroups].find(g=>groupKeyFor(g.id)===groupKey);
+    const group=this.#editableGroup(groupKey);
     const ticket=group?this.#restrictGroup(group.id,null):null;
     try{
     return await this.#enqueue(async () => {
       if (!this.#ready) return result(false, 'NOT_READY');
       if (!this.#state.ownerId) return result(false, 'NOT_PAIRED');
       if (!validGroupKey(groupKey)) return result(false, 'INVALID_INPUT');
-      if (![...this.#state.allowedGroups,...this.#state.grayGroups].some(group => groupKeyFor(group.id) === groupKey)) return result(false, 'GROUP_NOT_FOUND');
+      if (!this.#editableGroup(groupKey)) return result(false, 'GROUP_NOT_FOUND');
       const next = structuredClone(this.#state);
+      const removed=new Set([groupKey]),link=next.groupLinks?.[groupKey];
+      if(link)removed.add(groupKeyFor(ordinaryGroupId(link.account,link.peer)));
       next.allowedGroups = next.allowedGroups.filter(group => groupKeyFor(group.id) !== groupKey);
       next.grayGroups = next.grayGroups.filter(group => groupKeyFor(group.id) !== groupKey);
       if (next.groupMorningSchedules) delete next.groupMorningSchedules[groupKey];
       if (next.groupHelpNotes) delete next.groupHelpNotes[groupKey];
       if (next.groupLinks) delete next.groupLinks[groupKey];
       if (next.groupNames) delete next.groupNames[groupKey];
-      next.removedOfficialGroups=[...(next.removedOfficialGroups??[]).filter(entry=>entry.key!==groupKey),
-        {key:groupKey,at:this.#time()}].slice(-CORE_LIMITS.historySize);
+      const at=this.#time();
+      next.removedOfficialGroups=[...(next.removedOfficialGroups??[]).filter(entry=>!removed.has(entry.key)),
+        ...[...removed].map(key=>({key,at}))].slice(-CORE_LIMITS.historySize);
       try { await this.#persist(next); } catch { return this.#storageFailed(); }
       for (const id of this.#groupContexts.keys()) if (groupKeyFor(id) === groupKey) this.#groupContexts.delete(id);
       return result(true, 'GROUP_REMOVED', { status: this.status() });
@@ -943,21 +1028,22 @@ export class BridgeCore {
 
   async setGroupAccess({groupKey,access}={}){
     if(!validGroupKey(groupKey)||!['white','gray'].includes(access))return result(false,'INVALID_INPUT');
-    const group=[...this.#state.allowedGroups,...this.#state.grayGroups].find(g=>groupKeyFor(g.id)===groupKey);
+    const group=this.#editableGroup(groupKey);
     if(!group)return result(false,'GROUP_NOT_FOUND');
     const ticket=this.#restrictGroup(group.id,access);
     try{return await this.#enqueue(async()=>{
       if(!this.#ready)return result(false,'NOT_READY');
       if(!this.#state.ownerId)return result(false,'NOT_PAIRED');
-      const current=[...this.#state.allowedGroups,...this.#state.grayGroups].find(g=>g.id===group.id);
-      if(!current)return result(false,'GROUP_NOT_FOUND');
       const key=access==='gray'?'grayGroups':'allowedGroups';
+      const next=structuredClone(this.#state);
+      const {group:current,code}=this.#groupForSave(next,groupKey,key);
+      if(!current)return result(false,code);
       if(this.#state[key].some(g=>g.id===group.id) && current.features===undefined)return result(true,'GROUP_ACCESS_CHANGED',{status:this.status()});
       if(this.#state[key].length>=(access==='gray'?CORE_LIMITS.grayGroups:CORE_LIMITS.allowedGroups))return result(false,'GROUP_LIMIT_REACHED');
-      const next=structuredClone(this.#state);
       next.allowedGroups=next.allowedGroups.filter(g=>g.id!==group.id);next.grayGroups=next.grayGroups.filter(g=>g.id!==group.id);
       const {features,...legacy}=current;
       next[key].push(legacy);
+      if(next.groupLinks?.[groupKey]?.unconfigured)delete next.groupLinks[groupKey].unconfigured;
       try{await this.#persist(next);}catch{return this.#storageFailed();}
       this.#groupContexts.delete(group.id);
       return result(true,'GROUP_ACCESS_CHANGED',{status:this.status()});

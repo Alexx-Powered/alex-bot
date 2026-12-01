@@ -22,6 +22,8 @@ export class GroupConnections {
     this.directory=new Map(); this.pending=new Map(); this.observed=new Map();
     this.profileChecks=new Map();
     this.memberships=new Map();
+    // The official SDK emits presence before its asynchronous group registration.
+    this.pendingMemberships=new Map();
     this.generation=0;
   }
   start() {
@@ -34,7 +36,8 @@ export class GroupConnections {
     if(!this.socketPath)return;
     const connect=()=>{
       if(this.closed)return;
-      const ws=new WebSocket('ws://localhost/groups',{perMessageDeflate:false,maxPayload:512*1024,
+      // A full 5,000-group roster can contain JSON-escaped Unicode names.
+      const ws=new WebSocket('ws://localhost/groups',{perMessageDeflate:false,maxPayload:8*1024*1024,
         createConnection:()=>createConnection(this.socketPath),handshakeTimeout:4000});
       this.socket=ws;
       ws.on('error',()=>{});
@@ -52,9 +55,10 @@ export class GroupConnections {
     connect();
   }
   reset({socketClosed=true}={}) {
+    this.core.clearOrdinaryDirectory();
     this.account=null;this.directory.clear();this.observed.clear();this.configSignature=null;
     this.directoryUnavailable=false;
-    if(this.pair?.mode==='probe'&&!this.pair.ticket)this.finishProbe(this.pair,'GROUP_ROUTE_OFFLINE');
+    this.invalidatePair();
     // HTTP sends already accepted by the gateway can finish across event-stream reconnects.
     if(socketClosed)for(const request of [...this.pending.values()])request.finish(error('QQ_SERVICE_UNAVAILABLE',true));
   }
@@ -79,20 +83,39 @@ export class GroupConnections {
   officialDisconnected() {
     this.generation++;
     this.memberships.clear();
+    this.pendingMemberships.clear();
+    this.invalidatePair();
+  }
+  invalidatePair() {
+    if(this.pair?.mode==='probe')this.finishProbe(this.pair,'GROUP_ROUTE_OFFLINE');
+    else if(this.pair){this.pair=null;this.sync();}
+  }
+  membership(id) {
+    const pending=this.pendingMemberships.get(id);
+    if(pending){
+      this.pendingMemberships.delete(id);
+      if(this.now()-pending.at<300000)this.memberships.set(id,pending);
+    }
+    return this.memberships.get(id);
   }
   observePresence(id,state,at) {
-    const now=this.now(),previous=this.memberships.get(id);
-    if(!this.core.groupRoutes().some(r=>r.id===id&&!r.ordinaryOnly)||!Number.isSafeInteger(at)||at<now-300000||at>now+60000)return;
+    const now=this.now();
+    if(isOrdinaryGroupId(id)||!['present','absent'].includes(state)||!Number.isSafeInteger(at)||at<now-300000||at>now+60000)return;
+    const known=this.core.groupAccess(id)!==null;
+    const previous=known?this.membership(id):this.pendingMemberships.get(id);
     at=Math.min(at,now);
     if(previous&&(at<previous.at||(at===previous.at&&previous.state==='absent')))return;
-    this.memberships.set(id,{state,at,source:'event',next:previous?.next??0,
+    const records=known?this.memberships:this.pendingMemberships;
+    if(!known&&!previous&&records.size>=128)records.delete(records.keys().next().value);
+    records.set(id,{state,at,source:'event',next:previous?.next??0,
       proactive:state==='present'&&previous?.proactive===true});
+    if(state==='absent'&&this.pair?.id===id)this.invalidatePair();
   }
   async refreshMembership() {
     if(this.closed||this.readingMembership||!this.official.groupMembership||this.official.status().state!=='connected')return;
     const routes=this.core.groupRoutes().filter(r=>!r.ordinaryOnly);
     for(const id of this.memberships.keys())if(!routes.some(r=>r.id===id))this.memberships.delete(id);
-    const route=routes.find(r=>(this.memberships.get(r.id)?.next??0)<=this.now());
+    const route=routes.find(r=>(this.membership(r.id)?.next??0)<=this.now());
     if(!route)return;
     const previous=this.memberships.get(route.id),generation=this.generation;
     this.readingMembership=true;
@@ -110,7 +133,7 @@ export class GroupConnections {
   officialPresence(route) {
     if(route.ordinaryOnly)return 'unlinked';
     if(this.official.status().state!=='connected')return 'offline';
-    const record=this.memberships.get(route.id);
+    const record=this.membership(route.id);
     return record&&this.now()-record.at<officialPollMs*2?record.state:'unknown';
   }
   available(route,channel) {
@@ -119,8 +142,8 @@ export class GroupConnections {
   }
   detect({groupKey}) {
     const route=this.core.groupRoutes().find(r=>r.key===groupKey);
-    if(!route)return {ok:false,code:'GROUP_NOT_FOUND'};
-    const now=this.now(),entry=this.memberships.get(route.id);
+    if(!route&&!this.core.discoveredOrdinaryGroups().some(g=>g.groupKey===groupKey))return {ok:false,code:'GROUP_NOT_FOUND'};
+    const now=this.now(),entry=route&&this.memberships.get(route.id);
     if(entry&&(!this.lastDetection||now-this.lastDetection>=10000))entry.next=0;
     if(!this.lastDetection||now-this.lastDetection>=10000){
       this.lastDetection=now;
@@ -140,7 +163,9 @@ export class GroupConnections {
     const peers=this.core.sendingEnabled()?this.core.groupRoutes().filter(r=>r.active==='milky'&&this.available(r,'milky')&&this.core.groupEnabled(r.id)).map(r=>r.peer):[];
     const pair=this.activePair();
     const frame=JSON.stringify({type:'subscriptions',account:this.account,peers,
-      verification:pair&&pair.account===this.account?{peer:pair.peer,command:pair.command,probe:pair.mode==='probe'}:null});
+      // Observe this one nonce across the directory so a copied command cannot
+      // appear to prove the selected number while another group also saw it.
+      verification:pair&&pair.account===this.account?{peer:'',command:pair.command,probe:pair.mode==='probe'}:null});
     if(frame!==this.configSignature){this.socket.send(frame);this.configSignature=frame;}
   }
   rosterKey() {
@@ -159,21 +184,26 @@ export class GroupConnections {
     const directory=[];
     if(online&&!this.directoryUnavailable)for(const [number,name] of this.directory){
       const known=byNumber.get(number);
-      if(!known||known.ordinaryOnly)directory.push({number,name,...(known?{managed:true}:{})});
+      if(!known||known.ordinaryOnly)directory.push({number,name,...(known?{managed:true}:{}),
+        ...(this.core.ordinaryGroupRemoved(this.account,number)?{removed:true}:{})});
     }
+    const linkable=directory.filter(g=>!g.removed);
+    const discoveredGroups=online&&!this.directoryUnavailable?this.core.discoveredOrdinaryGroups():[];
     return {online,officialOnline:this.official.status().state==='connected',
       groups:routes.map(r=>{
         const official=this.officialPresence(r);
-        const candidates=r.peer?[]:directory.filter(g=>r.names.official&&g.name===r.names.official);
+        const candidates=r.peer?[]:linkable.filter(g=>r.names.official&&g.name===r.names.official);
         const milky=this.directoryUnavailable?'unknown':!online?'offline':r.account&&r.account!==this.account?'otherAccount':
           r.peer?(this.directory.has(r.peer)?'present':'absent'):candidates.length?'candidate':directory.length?'unverified':'absent';
         return {groupKey:r.key,active:r.active,revision:r.revision,names:r.names,official,milky,candidates,
-        canProbe:!r.peer&&directory.length>0&&official==='present'&&this.memberships.get(r.id)?.proactive===true&&
+        canProbe:!r.peer&&linkable.length>0&&official==='present'&&this.memberships.get(r.id)?.proactive===true&&
           this.core.sendingEnabled()&&this.core.groupEnabled(r.id)&&this.core.groupAccess(r.id)==='white',
         profileState:this.profileChecks.get(r.key)?.state,
         profileCode:this.profileChecks.get(r.key)?.bizCode,profileHttp:this.profileChecks.get(r.key)?.httpStatus,
-        ...(r.peer?{number:r.peer,milkyOnline:this.available(r,'milky')}:{})};}),
-      directory,rosterKey:this.rosterKey(),probeResult:this.probeResult,
+        ...(r.peer?{number:r.peer,milkyOnline:this.available(r,'milky')}:{})};}).concat(discoveredGroups.map(g=>({
+          groupKey:g.groupKey,active:'milky',revision:0,names:{milky:g.name},number:g.number,
+          official:'unlinked',milky:'present',milkyOnline:true,candidates:[],canProbe:false}))),
+      discoveredGroups,directory,rosterKey:this.rosterKey(),probeResult:this.probeResult,
       pairing:pair?.mode==='probe'?{mode:'probe',groupKey:pair.key,matched:!!pair.ticket,
         ...(pair.ticket?{number:pair.observedPeer,name:this.directory.get(pair.observedPeer),command:pair.ticket}:{})}:pair?{groupKey:pair.key,number:pair.peer||pair.observedPeer,name:this.directory.get(pair.peer||pair.observedPeer),
         ambiguous:Boolean(pair.ambiguous),command:pair.command,official:pair.officialAt!=null,milky:pair.milkyAt!=null,
@@ -184,7 +214,7 @@ export class GroupConnections {
     const route=this.core.groupRoutes().find(r=>r.key===groupKey);
     if(!route||(number!==''&&!decimal(number)))return {ok:false,code:'INVALID_INPUT'};
     if(route.peer||this.core.groupRoutes().some(r=>!r.ordinaryOnly&&r.account===this.account&&r.peer===number))return {ok:false,code:'GROUP_ROUTE_ALREADY_LINKED'};
-    if(!this.live()||this.directoryUnavailable||!this.directory.size||(number&&!this.directory.has(number))||
+    if(!this.live()||this.directoryUnavailable||!this.directory.size||(number&&(!this.directory.has(number)||this.core.ordinaryGroupRemoved(this.account,number)))||
       ['offline','absent'].includes(this.officialPresence(route)))return {ok:false,code:'GROUP_ROUTE_OFFLINE'};
     this.pair={key:groupKey,id:route.id,peer:number,account:this.account,command:'/group-link '+randomBytes(16).toString('hex'),
       expires:this.now()+pairingTTL};
@@ -227,7 +257,7 @@ export class GroupConnections {
     pair.settle=setTimeout(()=>{
       if(this.activePair()!==pair)return;
       const peer=pair.observedPeer;
-      if(!this.available({...pair,peer},'milky')||!this.available(pair,'official'))return this.finishProbe(pair,'GROUP_ROUTE_OFFLINE');
+      if(!this.available({...pair,peer},'milky')||this.core.ordinaryGroupRemoved(pair.account,peer)||!this.available(pair,'official'))return this.finishProbe(pair,'GROUP_ROUTE_OFFLINE');
       pair.ticket=randomUUID();
       clearTimeout(pair.timeout);
       pair.expires=this.now()+pairingTTL;
@@ -235,23 +265,32 @@ export class GroupConnections {
     },2500).unref();
   }
   proofMatches(pair) {
-    return !pair.ambiguous&&Number.isFinite(pair.officialAt)&&Number.isFinite(pair.milkyAt)&&Math.abs(pair.officialAt-pair.milkyAt)<=5000;
+    return !pair.ambiguous&&(!pair.peer||pair.peer===pair.observedPeer)&&Number.isFinite(pair.officialAt)&&Number.isFinite(pair.milkyAt)&&Math.abs(pair.officialAt-pair.milkyAt)<=5000;
   }
   observeOfficial(message,expires) {
     if(message?.kind!=='group'||!pairCommand.test(message.text))return false;
     const p=this.activePair();
-    if(p&&p.id===message.groupId&&message.mentioned&&message.text===p.command&&Number.isFinite(expires))
-      {p.officialAt??=expires-pairingTTL;this.observePresence(p.id,'present',p.officialAt);}
+    if(p&&message.mentioned&&message.text===p.command&&Number.isFinite(expires)){
+      if(p.id!==message.groupId)p.ambiguous=true;
+      else {p.officialAt??=expires-pairingTTL;this.observePresence(p.id,'present',p.officialAt);}
+    }
     return true;
   }
   async confirm({groupKey,command}) {
     const p=this.activePair();
-    if(!p||p.key!==groupKey||typeof command!=='string'||(p.mode==='probe'?
-      !p.ticket||p.ticket!==command||p.ambiguous:p.command!==command||!this.proofMatches(p)))return {ok:false,code:'GROUP_ROUTE_UNVERIFIED'};
+    if(!p||p.confirming||p.key!==groupKey||typeof command!=='string')return {ok:false,code:'GROUP_ROUTE_UNVERIFIED'};
+    const verified=()=>this.activePair()===p&&!p.ambiguous&&(p.mode==='probe'?
+      p.ticket===command:p.command===command&&this.proofMatches(p));
+    if(!verified())return {ok:false,code:'GROUP_ROUTE_UNVERIFIED'};
     const peer=p.peer||p.observedPeer;
-    if(!this.available({...p,peer},'milky')||!this.available(p,'official'))return {ok:false,code:'GROUP_ROUTE_OFFLINE'};
-    clearTimeout(p.timeout);clearTimeout(p.settle);
-    this.pair=null;this.sync();return this.core.linkGroupRoute(groupKey,p.account,peer,this.directory.get(peer));
+    const available=()=>this.available({...p,peer},'milky')&&!this.core.ordinaryGroupRemoved(p.account,peer)&&this.available(p,'official');
+    if(!available())return {ok:false,code:'GROUP_ROUTE_OFFLINE'};
+    p.confirming=true;
+    try{return await this.core.linkGroupRoute(groupKey,p.account,peer,this.directory.get(peer),()=>verified()&&available());}
+    finally{
+      clearTimeout(p.timeout);clearTimeout(p.settle);
+      if(this.pair===p){this.pair=null;this.sync();}
+    }
   }
   sendOfflineNotice() {
     clearTimeout(this.noticeRetry);
@@ -281,8 +320,9 @@ export class GroupConnections {
     if(frame.type==='roster_error'){
       if(!this.directoryUnavailable)this.onState?.('milky.roster_error',this.now());
       this.directoryUnavailable=true;
+      this.core.clearOrdinaryDirectory();
       this.configSignature=null;
-      if(this.pair?.mode==='probe'&&!this.pair.ticket)this.finishProbe(this.pair,'GROUP_ROUTE_OFFLINE');
+      this.invalidatePair();
       return;
     }
     if(frame.type==='offline'){if(this.account)this.onState?.('milky.channel_offline',this.now());this.reset({socketClosed:false});return;}
@@ -301,8 +341,8 @@ export class GroupConnections {
       if(frame.account!==this.account||this.directoryUnavailable)this.onState?.('milky.roster_ready',this.now());
       if(frame.account!==this.account)this.reset({socketClosed:false});
       this.account=frame.account;this.directory=directory;this.lastRoster=this.now();this.directoryUnavailable=false;this.sync();
-      const updates=this.core.groupRoutes().filter(r=>r.account===this.account&&directory.has(r.peer)&&r.names.milky!==directory.get(r.peer));
-      if(updates.length)void this.core.rememberGroupNames(updates.map(r=>({...r,name:directory.get(r.peer)})),'milky').catch(()=>{});
+      const current=()=>this.account===frame.account&&this.directory===directory&&this.live()&&!this.directoryUnavailable;
+      void this.core.reconcileOrdinaryDirectory(frame.account,directory,current).catch(()=>console.warn('ORDINARY_DIRECTORY_SYNC_FAILED'));
       return;
     }
     if(frame.type==='receipt'){
@@ -327,8 +367,8 @@ export class GroupConnections {
       this.settleProbe(p);return;
     }
     if(pairCommand.test(frame.text)){
-      if(p&&p.account===this.account&&(!p.peer||p.peer===frame.peer)&&p.command===frame.text){
-        if(p.observedPeer&&p.observedPeer!==frame.peer)p.ambiguous=true;
+      if(p&&p.account===this.account&&p.command===frame.text){
+        if((p.observedPeer&&p.observedPeer!==frame.peer)||(p.peer&&p.peer!==frame.peer))p.ambiguous=true;
         p.observedPeer??=frame.peer;
         p.milkyAt??=frame.at;
       }
