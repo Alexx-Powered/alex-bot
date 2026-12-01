@@ -21,9 +21,10 @@ from weather_video_codec import OUTPUT_SIZE, FPS, VideoFailure, output_directory
 ENDPOINTS={'cloud_cover':'https://api.open-meteo.com/v1/forecast','cloud':'https://www.jma.go.jp/bosai/himawari/data/satimg/targetTimes_fd.json','pm25':'https://air-quality-api.open-meteo.com/v1/air-quality','temperature':'https://api.open-meteo.com/v1/forecast','precipitation':'https://api.open-meteo.com/v1/forecast'}
 LABELS={'wind':'动态风力图','cloud_cover':'云量预报','cloud':'动态云图','pm25':'动态 PM2.5','temperature':'动态温度','precipitation':'动态降水'}
 VARIABLES={'cloud_cover':'cloud_cover','pm25':'pm2_5','temperature':'temperature_2m','precipitation':'precipitation'}
-# Independently chosen meteorological ramps inspired by Windy's visual language.
-# Values and units remain our CAMS/ECMWF sources; this does not use Windy tiles.
-SCALES={'wind':[(0,'#263953'),(2,'#315e83'),(4,'#287b91'),(6,'#369890'),(9,'#84b16b'),(12,'#d7ba5a'),(16,'#da894e'),(21,'#bd5667'),(28,'#815278'),(38,'#65486d')],'cloud_cover':[(0,'#927a40'),(25,'#8a7f63'),(50,'#898987'),(75,'#a1a5a6'),(100,'#dadcda')],'pm25':[(0,'#293c61'),(10,'#3769a0'),(25,'#398f99'),(35,'#75ad68'),(50,'#c8c654'),(75,'#e4a23b'),(100,'#dc6c37'),(150,'#b93846'),(250,'#713453')],'temperature':[(-20,'#a17ac2'),(-10,'#5273bd'),(0,'#359bb4'),(10,'#719b41'),(20,'#e4cf24'),(25,'#f4a51d'),(30,'#e65b1b'),(35,'#b82632'),(40,'#672046')],'precipitation':[(0,'#293d4f'),(.1,'#374c83'),(.5,'#416bd6'),(1,'#4084c7'),(2.5,'#49a4a1'),(5,'#b9c745'),(10,'#e69b32'),(20,'#d25635'),(40,'#994d8c')]}
+# One-hour precipitation depth retains its own scale in millimetres.
+PRECIPITATION_SCALE=[(0,'#293d4f'),(.1,'#374c83'),(.5,'#416bd6'),(1,'#4084c7'),(2.5,'#49a4a1'),(5,'#b9c745'),(10,'#e69b32'),(20,'#d25635'),(40,'#994d8c')]
+FORECAST_TICKS={'wind':(0,3,5,10,15,20,30), 'temperature':(-20,-10,0,10,20,30,40),
+                'pm25':(0,10,20,100,1000), 'cloud_cover':(0,25,50,75,100)}
 UNITS={'wind':'m/s','cloud_cover':'%','pm25':'μg/m³','temperature':'°C','precipitation':'mm / 小时'}
 class Args(BaseModel):
     model_config=ConfigDict(extra='forbid',strict=True)
@@ -200,35 +201,59 @@ def color(v,scale):
     return getrgb(scale[-1][1])
 
 @lru_cache(maxsize=1)
-def color_tables(layer):
-    scale=SCALES[layer];low=scale[0][0];high=scale[-1][0]
+def precipitation_color_tables():
+    scale=PRECIPITATION_SCALE;low=scale[0][0];high=scale[-1][0]
     tables=[bytearray(),bytearray(),bytearray()]
     for i in range(65536):
         for table,value in zip(tables,color(low+(high-low)*i/65535,scale)):
             table.append(value)
     return tables
 
+def forecast_rgb(layer,values):
+    import numpy as np
+    from weather_palette import WIND, TEMPERATURE, PM25, CLOUD_COVER
+    if layer=='temperature':
+        return TEMPERATURE.rgba(np.asarray(values,dtype=np.float64)+273.15)[...,:3]
+    return {'wind':WIND,'pm25':PM25,'cloud_cover':CLOUD_COVER}[layer].rgba(values)[...,:3]
+
 def forecast_map(layer,grid):
     # Interpolate the physical field before applying the color ramp. RGB blending
     # across unrelated scale bands would invent colors unrelated to the value.
-    scale=SCALES[layer];low=scale[0][0];high=scale[-1][0]
     raster=isinstance(grid,Image.Image)
     if raster:
         # GeoTIFF pixels fill the viewport edge to edge; legacy point samples sit on its edges.
         with grid.convert('F') as small:field=small.resize((SIZE,SIZE),Image.Resampling.BILINEAR)
     else:
         with Image.new('F',(N,N)) as small:
-            small.putdata([low if v is None else v for v in grid])
+            small.putdata([0 if v is None else v for v in grid])
             field=small.resize((SIZE,SIZE),Image.Resampling.BILINEAR,box=(.5,.5,N-.5,N-.5))
-    indexes=field.point(lambda v:(v-low)*(65535/(high-low))).convert('I');field.close()
-    channels=[indexes.point(table,'L') for table in color_tables(layer)];indexes.close()
-    result=Image.merge('RGB',channels)
-    for channel in channels:channel.close()
+    with field:
+        if layer in FORECAST_TICKS:
+            result=Image.fromarray(forecast_rgb(layer,field))
+        else:
+            low,high=PRECIPITATION_SCALE[0][0],PRECIPITATION_SCALE[-1][0]
+            indexes=field.point(lambda v:(v-low)*(65535/(high-low))).convert('I')
+            channels=[indexes.point(table,'L') for table in precipitation_color_tables()];indexes.close()
+            result=Image.merge('RGB',channels)
+            for channel in channels:channel.close()
     if not raster and any(v is None for v in grid):
         mask=Image.new('L',(N,N));mask.putdata([255 if v is None else 0 for v in grid])
         expanded=mask.resize((SIZE,SIZE),Image.Resampling.BILINEAR,box=(.5,.5,N-.5,N-.5)).point(lambda v:255 if v else 0)
         result.paste('#9ba1a3',(0,0),expanded);mask.close();expanded.close()
     return result
+
+def interpolate_forecast_map(layer,first,second,fraction):
+    # Interpolate the forecast value in time before applying its nonlinear palette.
+    if isinstance(first,Image.Image):
+        import numpy as np
+        if first.size!=second.size:
+            with second.resize(first.size,Image.Resampling.BILINEAR) as aligned:
+                return interpolate_forecast_map(layer,first,aligned,fraction)
+        values=np.asarray(first,dtype=np.float32)*(1-fraction)+np.asarray(second,dtype=np.float32)*fraction
+        with Image.fromarray(values) as field:
+            return forecast_map(layer,field)
+    values=[None if a is None or b is None else a*(1-fraction)+b*fraction for a,b in zip(first,second)]
+    return forecast_map(layer,values)
 
 def mark_snow(image, precipitation, snow):
     # Stagger small six-armed crystals beneath the cartographic overlay. The
@@ -275,12 +300,18 @@ def static_overlay(layer, name, area, times):
         draw.text((center+round(11*ratio),center-round(13*ratio)),focus,font=ImageFont.truetype(font_path(True),round(18*ratio)),
                   fill='white',stroke_fill='#152637',stroke_width=round(2*ratio))
     if layer!='cloud':
-        scale=SCALES[layer];width=round(530*ratio);step=width/(len(scale)-1)
+        if layer in FORECAST_TICKS:
+            ticks=FORECAST_TICKS[layer]
+            def legend_color(value):return tuple(forecast_rgb(layer,value))
+        else:
+            ticks=[value for value,_ in PRECIPITATION_SCALE]
+            def legend_color(value):return color(value,PRECIPITATION_SCALE)
+        width=round(530*ratio);step=width/(len(ticks)-1)
         for pixel in range(width+1):
-            position=pixel/step;k=min(len(scale)-2,int(position));f=position-k
-            value=scale[k][0]*(1-f)+scale[k+1][0]*f
-            draw.line((round(24*ratio)+pixel,round(572*ratio),round(24*ratio)+pixel,round(580*ratio)),fill=color(value,scale))
-        for i,(value,_) in enumerate(scale):put(24+i*step/ratio-(6 if i else 0),587,str(value),13)
+            position=pixel/step;k=min(len(ticks)-2,int(position));f=position-k
+            value=ticks[k]*(1-f)+ticks[k+1]*f
+            draw.line((round(24*ratio)+pixel,round(572*ratio),round(24*ratio)+pixel,round(580*ratio)),fill=legend_color(value))
+        for i,value in enumerate(ticks):put(24+i*step/ratio-(6 if i else 0),587,str(value),13)
         put(584,568,UNITS[layer],16)
     put(24,674,stamp(times[0]),13,ink='#e4eeee');put(604,674,stamp(times[-1]),13,ink='#e4eeee')
     source='JMA Himawari（裁切）' if layer=='cloud' else ('CAMS / ECMWF' if layer=='pm25' else 'ECMWF IFS')+' · Open-Meteo'
@@ -366,7 +397,9 @@ def render_sequence(spool, layer, name, area, times, sources, deadline, snow=Non
                 fraction=j/steps
                 if j==0:write(previous,caption,start)
                 else:
-                    with Image.blend(previous,following,fraction) as blended:write(blended,caption,start+(end-start)*fraction)
+                    blended=(interpolate_forecast_map(layer,sources[i],sources[i+1],fraction) if layer in FORECAST_TICKS
+                             else Image.blend(previous,following,fraction))
+                    with blended:write(blended,caption,start+(end-start)*fraction)
                 count+=1
             previous.close();previous=following;following=None
         write(previous,clock_text(layer,times[-1],None),times[-1])

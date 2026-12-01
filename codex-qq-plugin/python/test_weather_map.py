@@ -3,7 +3,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from weather_map import DATA,viewport_data,label_layout,project,overlay
-from weather_video import area,forecast_map,SCALES,color,N
+from weather_video import area,forecast_map,interpolate_forecast_map,N
 from weather_ground import DATABASE,Viewport,ground_layer,relief_image
 from weather_regions import REGIONS,regional_area
 
@@ -133,8 +133,21 @@ class WeatherMapTests(unittest.TestCase):
     def test_interpolate_values_before_nonlinear_palette(self):
         grid=[j*40/(N-1) for i in range(N) for j in range(N)]
         with forecast_map('temperature',grid) as im:
-            actual=im.getpixel((320,320));expected=color(20,SCALES['temperature'])
+            actual=im.getpixel((320,320));expected=(236,181,5)
             self.assertLess(max(abs(a-b) for a,b in zip(actual,expected)),3)
         grid[N*N//2]=None
         with forecast_map('temperature',grid) as im:self.assertEqual(im.getpixel((320,320)),(155,161,163))
+
+    def test_intermediate_forecast_frame_uses_physical_units_before_lookup(self):
+        from PIL import Image
+        for layer,low,high,expected in [('temperature',-10,10,(93,134,199)),
+                                        ('cloud_cover',0,100,(117,117,117)),('pm25',0,200,(221,127,61))]:
+            with self.subTest(layer=layer), Image.new('F',(4,4),low) as a, Image.new('F',(4,4),high) as b:
+                with interpolate_forecast_map(layer,a,b,.5) as image:
+                    self.assertEqual(image.getpixel((320,320)),expected)
+        low,high=[0]*(N*N),[200]*(N*N)
+        low[N*N//2]=None
+        with interpolate_forecast_map('pm25',low,high,.5) as image:
+            self.assertEqual(image.getpixel((0,0)),(221,127,61))
+            self.assertEqual(image.getpixel((320,320)),(155,161,163))
 if __name__=='__main__':unittest.main()

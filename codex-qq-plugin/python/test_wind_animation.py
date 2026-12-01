@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 from unittest.mock import patch
 
@@ -7,9 +8,31 @@ from PIL import Image
 from native_forecast import native_wind
 from weather_video_codec import VideoFailure
 from wind_animation import wind_sequence
+from weather_palette import WIND
 
 
 class WindTests(unittest.TestCase):
+    def test_surface_wind_matches_default_windy_rgb_table(self):
+        from weather_video import forecast_map
+        # Independent RGB output of the public Windy.com 51.4.4 default wind palette.
+        table = WIND.table()[:,:3]
+        self.assertEqual(table.shape, (2048, 3))
+        self.assertEqual(hashlib.sha256(table.tobytes()).hexdigest(),
+                         'f87e39783ae48ab4790555f49165c64d400cd659a40f5f11a6017b83dd2e6ba0')
+        samples = {0:(98,113,184), .5:(79,106,173), 10:(103,164,54), 30:(91,136,161),
+                   40:(168,127,186), 51:(220,213,136), 104:(129,129,129), 110:(129,129,129)}
+        for speed, expected in samples.items():
+            with self.subTest(speed=speed), Image.new('F',(2,2),speed) as field, forecast_map('wind',field) as image:
+                self.assertEqual(image.getpixel((0,0)), expected)
+
+    def test_wind_legend_uses_the_map_colors_at_its_speed_labels(self):
+        from weather_video import FORECAST_TICKS,static_overlay
+        self.assertEqual(FORECAST_TICKS['wind'],(0,3,5,10,15,20,30))
+        with patch('weather_video.OUTPUT_SIZE',720), patch('weather_video.map_overlay',return_value=Image.new('RGBA',(720,720))):
+            with static_overlay('wind','桦皮岭',{},[0,3600]) as legend:
+                for x,rgb in [(24,(98,113,184)),(289,(103,164,54)),(554,(91,136,161))]:
+                    self.assertEqual(legend.getpixel((x,576))[:3],rgb)
+
     def test_particles_keep_position_through_turn_at_hour_boundary(self):
         grid = np.full((4,4), 4, dtype=np.float32)
         zero = np.zeros_like(grid)

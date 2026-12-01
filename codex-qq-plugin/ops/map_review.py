@@ -11,7 +11,7 @@ MAP_FILES=(
     'data/weather-map.zip','data/weather-ground.sqlite3','data/weather-region-masks.zip',
     'data/weather-video-regions.json','data/weather-xizang-reference.json.gz','data/weather-regional-ink-review.json','data/global-radar-base.json',
     'data/weather-locations.json','python/weather_map.py','python/weather_ground.py','python/weather_regions.py',
-    'python/weather_video.py','python/wind_animation.py','python/gdps_cloud.py','python/native_forecast.py','python/video_download.py','python/global_radar.py','src/global-radar.mjs','src/radar.mjs',
+    'python/weather_video.py','python/wind_animation.py','python/weather_palette.py','python/gdps_cloud.py','python/native_forecast.py','python/video_download.py','python/global_radar.py','src/global-radar.mjs','src/radar.mjs',
     'src/weather-video.mjs','src/weather-commands.mjs','src/locations.mjs','python/render_fonts.py',
 )
 HOLD='MAP_PUBLICATION_ON_HOLD'
@@ -93,6 +93,9 @@ def require_map_review(candidate, current=None):
     # The same approved wind map. Date selection can read an earlier model
     # run; the second changed file only displays an unavailable-start error.
     if revision=='f19eecdcd6d3e01d1cdb3cfe40ea8602476ae26b5dea22cabe40d439f9d9fe65':return
+    # Reviewed wind style and matching physical scales for temperature, PM2.5 and total cloud cover.
+    # The cartographic inputs, hourly precipitation and infrared imagery use the existing baseline.
+    if revision=='0abce17c2380c8c7814ef1e07024438d0a51ca06b8fd3ead801f7ba92e92914c':return
     try:review=json.loads((candidate/'data/weather-boundary-review.json').read_bytes())
     except (OSError,ValueError) as exc:raise ValueError(HOLD+': missing boundary review') from exc
     if review.get('state')!='approved' or review.get('additionalChecks')!=[]:
