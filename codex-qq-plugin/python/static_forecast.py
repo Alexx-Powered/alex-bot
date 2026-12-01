@@ -107,6 +107,10 @@ def resolve_place(query):
         if exact := next((place for place in matches if place["id"] == ident), None):
             return exact
     if re.fullmatch(r"(?:landmark|qweather|amap|geonames|osm)-[A-Za-z0-9-]+", ident):
+        if ident.startswith("amap-"):
+            from weather_place_search import selected_request_place
+            if (place := selected_request_place(ident)) is not None:
+                return place
         with _place_lock:
             for expires, places in _place_cache.values():
                 if expires > time.monotonic():
@@ -125,9 +129,11 @@ def resolve_place(query):
         return best(rows, query)
     poi = bool(re.search(r"村|峰|山|岭|峡|沟|湖|岛|景区|公园|古道|步道|寺|车站|机场|大学|博物馆|trail|peak|mount", query, re.I))
     def outdoor():
+        nonlocal amap_miss
         result = search_outdoor_places.invoke({"query": query, "expanded": True})
         if result.get("error"):
             raise ValueError(result["error"])
+        amap_miss = result.get("amap_miss") is True
         return result["places"]
 
     def gazetteer():
@@ -156,7 +162,7 @@ def resolve_place(query):
             matches.append(dict(id=f"geonames-{item['id']}", name=name, latitude=item["latitude"], longitude=item["longitude"]))
         return matches
 
-    failed = False
+    failed = amap_miss = False
     cache_key = key(query)
     with _place_lock:
         cached = _place_cache.get(cache_key)
@@ -174,7 +180,7 @@ def resolve_place(query):
                 return best(found, query)
         except (ValueError, OSError, KeyError, TypeError):
             failed = True
-    raise ValueError("LOCATION_SOURCE_UNAVAILABLE" if failed else "LOCATION_NOT_FOUND")
+    raise ValueError("LOCATION_SOURCE_UNAVAILABLE" if failed and not amap_miss else "LOCATION_NOT_FOUND")
 
 
 def hourly_source(endpoint, meta_url, place, start, now, fields, max_age, params, *, air=False):

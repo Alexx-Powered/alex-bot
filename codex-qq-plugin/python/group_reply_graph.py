@@ -9,16 +9,27 @@ from langgraph.graph import END, START, StateGraph
 
 class ReplyState(TypedDict, total=False):
     evidence: dict | None
+    location_miss: bool
     reply: dict
 
 
-def build_reply_graph(route_and_tools, fuzzy_qa):
+def build_reply_graph(route_and_tools, fuzzy_qa, recover_weather_place=None):
     graph = StateGraph(ReplyState)
     graph.add_node('route_and_tools', route_and_tools)
     graph.add_node('fuzzy_qa', fuzzy_qa)
     graph.add_edge(START, 'route_and_tools')
-    graph.add_conditional_edges('route_and_tools', lambda state: 'evidence' if state.get('evidence') is not None else 'done',
-                                {'evidence': 'fuzzy_qa', 'done': END})
+    destinations = {'fuzzy_qa': 'fuzzy_qa', 'done': END}
+    if recover_weather_place is not None:
+        graph.add_node('recover_weather_place', recover_weather_place)
+        graph.add_edge('recover_weather_place', END)
+        destinations['recover_weather_place'] = 'recover_weather_place'
+
+    def after_tool(state):
+        if state.get('location_miss') and recover_weather_place is not None:
+            return 'recover_weather_place'
+        return 'fuzzy_qa' if state.get('evidence') is not None else 'done'
+
+    graph.add_conditional_edges('route_and_tools', after_tool, destinations)
     graph.add_edge('fuzzy_qa', END)
     return graph.compile(name='group_reply')
 

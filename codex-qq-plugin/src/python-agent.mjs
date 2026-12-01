@@ -158,9 +158,34 @@ export class PythonAgentWorker{
       this.#write({type:'authorization',id:task.id,allowed:Boolean(allowed),...(allowed&&grant!==true?{grant}:{})});
       return;
     }
+    if(value.type==='weather_place_recovery'||value.type==='weather_place_continue'){
+      const tool=task.authorizedTool;
+      const operation=workerOperations[tool];
+      if(!task.attachmentReply||!['request','fixed_request'].includes(task.requestType)||value.tool!==tool||
+        !(operation==='weather.report'||operation==='weather.air'||operation?.startsWith('video.')))throw failure();
+      const feature=toolFeature(tool);
+      if(value.type==='weather_place_recovery'){
+        if(task.placeRecovery)throw failure();
+        task.placeRecovery='pending';
+        const grant=await task.events.recoverWeatherPlace?.(feature);
+        if(this.#current!==task)return;
+        const fixed=task.requestType==='fixed_request';
+        const allowed=fixed?Boolean(grant?.config?.enabled&&grant.config.apiKey):grant===true;
+        task.placeRecovery=allowed?'granted':'denied';
+        this.#write({type:'authorization',id:task.id,allowed,...(allowed&&fixed?{config:grant.config}:{})});
+      }else{
+        if(task.placeRecovery!=='granted')throw failure();
+        task.placeRecovery='checking';
+        const allowed=await task.events.continueWeatherPlace?.(feature)===true;
+        if(this.#current!==task)return;
+        task.placeRecovery=allowed?'continued':'denied';
+        this.#write({type:'authorization',id:task.id,allowed});
+      }
+      return;
+    }
     if(value.type==='campus_continue'){
       if(toolFeature(task.authorizedTool)!=='campus'||task.campusGrant?.code!=='OK')throw failure();
-      const allowed=await task.campusEvents.allowed?.();
+      const allowed=await task.events.allowed?.();
       if(this.#current===task)this.#write({type:'authorization',id:task.id,allowed:allowed===true});
       return;
     }
@@ -168,8 +193,8 @@ export class PythonAgentWorker{
       const collecting=task.authorizedTool==='buaa_classroom_query'||(value.type==='campus_session'&&task.authorizedTool==='buaa_classroom_data');
       if(!collecting||task.campusGrant?.code!=='OK')throw failure();
       const allowed=value.type==='campus_session'
-        ?await task.campusEvents.saveSession?.(task.campusGrant,value.state)
-        :['campus-fetch','campus-fetch-current'].includes(value.stage)&&await task.campusEvents.progress?.(value.stage);
+        ?await task.events.saveSession?.(task.campusGrant,value.state)
+        :['campus-fetch','campus-fetch-current'].includes(value.stage)&&await task.events.progress?.(value.stage);
       if(this.#current===task)this.#write({type:'authorization',id:task.id,allowed:allowed===true});
       return;
     }
@@ -228,11 +253,14 @@ export class PythonAgentWorker{
       if(task.called||!task.authorizedTool||task.authorizedTool!==value.tool||task.authorizedTool==='deepseek_account_balance'||workerOperations[value.tool]==='knowledge.query')throw failure();
       value.reply=await readWorkerReply(this.home,task.id,value);
       if(this.#current!==task)return;
+      if(value.weatherPlaceClarified===true&&task.placeRecovery==='granted'&&!value.media&&value.reply.text?.trim()){
+        value.reply.weatherPlaceClarified=true;
+      }
     }
     const output=value.kind==='tool'?task.artifact:task.finish(value);
     clearTimeout(task.timer);this.#current=null;task.resolve(output);
   }
-  run(payload,execute,finish=()=>null,authorizeFeature=()=>false,campusEvents={}){
+  run(payload,execute,finish=()=>null,authorizeFeature=()=>false,events={}){
     if(payload.type==='campus')setTraceOperation('campus.query',true);
     if(payload.type==='public_status')setTraceOperation('service.status',true);
     if(payload.type==='execute'&&payload.name==='convert_units')setTraceOperation('tools.convert',true);
@@ -251,7 +279,7 @@ export class PythonAgentWorker{
           begin:AsyncLocalStorage.bind(beginSpan),traceTool:AsyncLocalStorage.bind((tool,params={})=>{
             setTraceOperation(workerOperations[tool]);
             setTraceParameters({...params,city:params.city??params.target});
-          }),authorizeFeature:AsyncLocalStorage.bind(authorizeFeature),campusEvents,
+          }),authorizeFeature:AsyncLocalStorage.bind(authorizeFeature),events,
           acquireHeavy:AsyncLocalStorage.bind(acquireHeavyWork),
           attachmentReply:payload.replyFormat==='attachment-v1',requestType:payload.type,requestName:payload.name,execute:AsyncLocalStorage.bind(execute),
           finish:AsyncLocalStorage.bind(finish),resolve:resolveTask,reject,called:false,completed:false,limitMs,stage:payload.name,timer:setTimeout(()=>this.#timeout(),limitMs)};

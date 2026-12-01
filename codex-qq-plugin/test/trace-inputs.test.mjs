@@ -76,6 +76,32 @@ test('fallback and partial success keep specific child diagnostics while success
   assert.doesNotMatch(JSON.stringify(f.runs),/secret-url|private-body/);
 });
 
+test('asking for a place clarification preserves the miss on its child and leaves data and send failures at root',async t=>{
+  const f=await fixture(t);
+  for(const scenario of ['clarified','unresolved','data failure','send failure']){
+    await f.tracing.run({scope:'group'},async()=>{
+      setTraceMessage(scenario);setTraceOperation('video.temperature');
+      await measureSpan('agent',async()=>{
+        recordTiming('resolve_location',4,{status:'error',errorCode:'LOCATION_NOT_FOUND'});
+        recordTiming('weather_video',4,{status:'error',errorCode:'LOCATION_NOT_FOUND'});
+        if(scenario==='data failure')recordTiming('weather_fetch',12,{status:'error',errorCode:'FORECAST_DATA_MISSING'});
+        return {text:'地点需要确认',weatherPlaceClarified:scenario!=='unresolved'};
+      });
+      if(scenario==='send failure')await measureSpan('qq_send',async()=>{throw Object.assign(Error(),{code:'ECONNRESET'});}).catch(()=>{});
+    });
+  }
+  await f.settle();
+  const root=message=>f.runs.find(r=>!r.parent_run_id&&r.inputs.message===message);
+  const clarified=root('clarified');
+  assert.equal(clarified.error,undefined);
+  for(const name of ['resolve_location','weather_video'])
+    assert.match(f.runs.find(r=>r.trace_id===clarified.id&&r.name===name).error,/LOCATION_NOT_FOUND/);
+  assert.equal(f.runs.find(r=>r.trace_id===clarified.id&&r.name==='agent').error,undefined);
+  assert.match(root('unresolved').error,/LOCATION_NOT_FOUND/);
+  assert.match(root('data failure').error,/weather_fetch.*FORECAST_DATA_MISSING/);
+  assert.match(root('send failure').error,/qq_send.*ECONNRESET/);
+});
+
 test('real LangChain tool round trip retains the user question and the handled location failure',async t=>{
   const f=await fixture(t),worker=new PythonAgentWorker({home:process.cwd(),workerPath:fileURLToPath(new URL('./fixtures/model-weather-worker.py',import.meta.url))});
   t.after(()=>worker.close());

@@ -38,8 +38,8 @@ export function recordDeliveryTransport(transport){
   if(span&&(transport==='milky'||transport==='official'))span.transport=transport;
 }
 const OPERATIONS=new Set(['video.cloud_forecast','video.satellite','video.temperature','video.wind','video.precipitation','video.pm25','weather.report','weather.air','weather.radar','campus.query','service.status','tools.convert','agent.request','knowledge.query','hiking.trip',...MORNING_OPERATIONS,...MILKY_EVENTS]);
-const modelStages=new Set(['router_model','chat_model','fuzzy_qa']);
-const STAGES=new Set(['core_queue','agent','worker_queue','worker_startup','worker_total','router_setup','chat_setup',...modelStages,'fuzzy_source_lookup','memory','tool','qq_send','qq_group_permission']);
+const modelStages=new Set(['router_model','chat_model','fuzzy_qa','weather_place_model']);
+const STAGES=new Set(['core_queue','agent','worker_queue','worker_startup','worker_total','router_setup','chat_setup',...modelStages,'fuzzy_source_lookup','weather_place_search','memory','tool','qq_send','qq_group_permission']);
 export const videoWorkerStages=Object.freeze(['video_prepare_worker','video_fetch_gdps','video_fetch_ifs','video_fetch_gfs','video_fetch_cams','video_fetch_forecast','video_fetch_satellite','video_render_frames','video_encode_h264']);
 export const campusWorkerStages=Object.freeze(['campus_browser_start','campus_navigation','campus_login_form','campus_login_fill_account',
   'campus_login_fill_password','campus_login_click','campus_login_result','campus_classroom_fetch','campus_render']);
@@ -161,7 +161,13 @@ export async function measureSpan(name,fn,failureFromResult){
     if(name==='agent'&&result?.text&&!result.image&&!result.video&&/^(?:video\.|weather\.)/.test(trace.operation||'')){
       // Weather can legitimately return a partial chart after a source fails.
       // A text-only reply after a failed media stage is the handled failure.
-      const stage=trace.spans.findLast(s=>s.status==='error'&&['resolve_location','weather_video','radar_query','weather_render','weather_fetch','air_fetch'].includes(s.name));
+      const stage=trace.spans.findLast(s=>{
+        if(s.status!=='error'||!['resolve_location','weather_video','radar_query','weather_render','weather_fetch','air_fetch'].includes(s.name))return false;
+        // A completed place clarification handled this specific miss, including its video wrapper.
+        const code=remoteDetails.get(s)?.failure?.code;
+        return !(result.weatherPlaceClarified===true&&['resolve_location','weather_video'].includes(s.name)&&
+          ['LOCATION_NOT_FOUND','LOCATION_INPUT_INVALID'].includes(code));
+      });
       if(stage)trace.failure??=remoteDetails.get(stage)?.failure;
     }
     return result;

@@ -9,7 +9,12 @@ def execute(name, args, packet, performance, grant):
     if name == "weather_image":
         from static_weather_card import static_weather_card
         now = datetime.fromisoformat(packet["now"].replace("Z","+00:00")) if packet.get("now") else datetime.now(timezone.utc)
-        return static_weather_card(args["city"], args.get("day","today"), packet["id"], now, performance)
+        try:
+            return static_weather_card(args["city"], args.get("day","today"), packet["id"], now, performance)
+        except ValueError as error:
+            if str(error) in {"LOCATION_NOT_FOUND","LOCATION_INPUT_INVALID"}:
+                return {"text": error_reply(name, error), "location_error": str(error)}
+            raise
     if feature == "status":
         from worker_status import status_reply
         return status_reply(name, args, packet["id"])

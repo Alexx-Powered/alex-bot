@@ -16,8 +16,9 @@ from trace_errors import error_fields
 
 STAGES = frozenset({"router_setup", "router_model", "chat_setup", "chat_model", "fuzzy_qa", "memory", "tool", "resolve_location", "weather_fetch", "air_fetch",
                     "morning_air_gefs", "warning_fetch", "weather_render", "hiking_render", "radar_query", "weather_video",
-                    "video_cache_hit", "video_read_mp4", "heavy_queue", "fuzzy_source_lookup"})
-MODEL_PHASES = frozenset({"router_model", "chat_model", "fuzzy_qa"})
+                    "video_cache_hit", "video_read_mp4", "heavy_queue", "fuzzy_source_lookup",
+                    "weather_place_model", "weather_place_search"})
+MODEL_PHASES = frozenset({"router_model", "chat_model", "fuzzy_qa", "weather_place_model"})
 TOKEN_FIELDS = frozenset({"inputTokens", "outputTokens", "cachedInputTokens"})
 STATUSES = frozenset({"ok", "error", "fallback"})
 MAX_EVENTS = 32

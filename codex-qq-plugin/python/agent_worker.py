@@ -408,6 +408,64 @@ class Runner:
             return _bound_chat_reply(last.content, 600)
         return ''
 
+    def _remember_weather_place(self, packet, place):
+        if not packet.get('sessionKey'):
+            return
+        if isinstance(place, str) and place.startswith('amap-'):
+            from weather_place_search import selected_request_place
+            place = selected_request_place(place) or place
+        key = (packet['sessionKey'], (packet.get('context') or {}).get('currentSpeaker'))
+        self.weather_places[key] = (self.clock(), place)
+        self.weather_places.move_to_end(key)
+        if len(self.weather_places) > 256:
+            self.weather_places.popitem(last=False)
+
+    def _recover_weather_place(self, packet, selected):
+        failure = selected.pop('location_failure', None)
+        if not failure:
+            return
+        name, args, error, grant = failure
+        config = packet.get('config')
+        try:
+            if self.gateway:
+                access = self.gateway(packet['id'], 'weather_place_recovery', tool=name)
+                if access.get('allowed') is not True:
+                    return
+                if packet['type'] == 'fixed_request':
+                    config = access.get('config')
+            elif packet['type'] != 'request':
+                return
+            if not isinstance(config, dict) or config.get('enabled') is not True:
+                return
+            from weather_place_recovery import choose_weather_place
+            from weather_place_search import weather_place_scope
+            from worker_business import execute, error_reply
+            model = self.model_factory(_normalize_config(config))
+            places = {}
+            context = (packet.get('context') or {}).get('groupContext')
+            if not context:
+                prior = self.sessions.get(packet.get('sessionKey'))
+                context = prior.turns if prior else None
+            choice = choose_weather_place(model, packet['text'], name, args, error, places, self.performance, context)
+            if choice.get('id') in places:
+                if self.gateway and self.gateway(packet['id'], 'weather_place_continue', tool=name).get('allowed') is not True:
+                    return
+                place_id = choice['id']
+                with weather_place_scope(places):
+                    try:
+                        reply = execute(name, {**args, 'city': place_id}, packet, self.performance, grant)
+                    except Exception as exc:
+                        reply = {'text': error_reply(name, exc)}
+                reply.pop('location_error', None)
+                if reply.get('media'):
+                    self._remember_weather_place(packet, places[place_id])
+                selected.update(reply=reply, memory_text=(places[place_id]['name']+'，已生成' if reply.get('media') else reply['text']))
+            elif choice.get('text'):
+                selected.update(reply={'text': choice['text'], 'weatherPlaceClarified': True}, memory_text=choice['text'])
+        except Exception:
+            # Keep the original actionable place error when lookup/model is unavailable.
+            return
+
     def _tools(self, packet: dict, policy: dict, today: str, memory_tools=None):
         selected: dict[str, Any] = {}
         lock = threading.Lock()
@@ -451,16 +509,16 @@ class Runner:
                     reply = execute(name, args, packet, self.performance, grant)
                 except Exception as exc:
                     reply = {"text": error_reply(name, exc)}
+                error = reply.pop('location_error', None)
+                if (error in ('LOCATION_NOT_FOUND', 'LOCATION_INPUT_INVALID') and 'city' in args and
+                        packet.get('type') in ('request', 'fixed_request') and not reply.get('media')):
+                    selected['location_failure'] = (name, args, error, grant)
                 if 'evidence' in reply:
                     selected.update(kind='attachment', tool=name, evidence=reply['evidence'], still_allowed=reply['still_allowed'],
                                     source_tool=reply['source_tool'])
                     return '已委托课表问答。'
-                if reply.get("media") and args.get("city") and packet.get("sessionKey"):
-                    key = (packet["sessionKey"], context.get("currentSpeaker"))
-                    self.weather_places[key] = (self.clock(), args["city"])
-                    self.weather_places.move_to_end(key)
-                    if len(self.weather_places) > 256:
-                        self.weather_places.popitem(last=False)
+                if reply.get("media") and args.get("city"):
+                    self._remember_weather_place(packet, args['city'])
                 summary = f"{name} {json.dumps(args,ensure_ascii=False)}："+("已生成" if reply.get("media") else reply["text"])
                 selected.update(kind="attachment", tool=name, reply=reply, memory_text=summary[:MAX_REQUEST_CHARS])
                 return selected["memory_text"]
@@ -890,7 +948,12 @@ class Runner:
                 today = _now(packet["now"]).date()
                 prior = self.weather_places.get((session_key, context.get("currentSpeaker")))
                 place = prior[1] if prior and 0 <= self.clock() - prior[0] < 1800 else None
-                route = parse(text, today, place)
+                # Explicit locations always resolve normally. Only an omitted location
+                # may borrow this speaker's previously verified point for this call.
+                route = parse(text, today, place if isinstance(place, str) else None)
+                reuse_point = isinstance(place, dict) and route == ('clarify_or_ignore', {'reason':'missing_place'})
+                if reuse_point:
+                    route = parse(text, today, place['id'])
                 if route is None:
                     return {"type":"result", "id":request_id, "kind":"ignore"}
                 name, args = route
@@ -900,7 +963,14 @@ class Runner:
                     if name == "hiking_trip_card" and allows_feature(context, "weather") and context.get("access") != "gray":
                         return {"type":"result", "id":request_id, "kind":"rag", "text":"徒步资料服务暂未启用。", "requiredFeature":"weather"}
                     return {"type":"result", "id":request_id, "kind":"clarify", "reason":"restricted_access"}
-                chosen.invoke(args)
+                if reuse_point:
+                    from weather_place_search import weather_place_scope
+                    with weather_place_scope({place['id']: place}):
+                        chosen.invoke(args)
+                else:
+                    chosen.invoke(args)
+                if 'location_failure' in selected:
+                    self._recover_weather_place(packet, selected)
             elif packet.get("type") == "execute":
                 name, args = packet.get("name"), packet.get("args")
                 if name not in EXECUTE_NAMES or not isinstance(args, dict):
@@ -1016,7 +1086,7 @@ class Runner:
                 self.performance.record('router_setup',(time.perf_counter()-setup_at)*1000)
                 def route_and_tools(state):
                     agent.invoke({"messages": messages}, config={"recursion_limit": 6,'callbacks':[self.performance.callback('router_model')]})
-                    return {'evidence': selected.pop('evidence', None)}
+                    return {'evidence': selected.pop('evidence', None), 'location_miss': 'location_failure' in selected}
 
                 def fuzzy_qa(state):
                     if not selected['still_allowed']():
@@ -1029,7 +1099,11 @@ class Runner:
                         return {'reply': {'text': '', 'cancelled': True}}
                     return {'reply': {'text': answer or '这次未能完成课表核查。'}}
 
-                outcome = build_reply_graph(route_and_tools, fuzzy_qa).invoke({})
+                def recover_weather_place(state):
+                    self._recover_weather_place(packet, selected)
+                    return {}
+
+                outcome = build_reply_graph(route_and_tools, fuzzy_qa, recover_weather_place).invoke({})
                 if 'reply' in outcome:
                     selected.update(reply=outcome['reply'], memory_text=outcome['reply']['text'])
                 # An unstructured provider response must not bypass the required plan.

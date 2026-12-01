@@ -46,6 +46,8 @@ def _classify(error, model):
         name = type(error).__name__.lower()
         if isinstance(code, str) and code in VIDEO_CODES:
             reason = code
+        elif isinstance(error, ValueError) and str(error) in {'LOCATION_NOT_FOUND','LOCATION_INPUT_INVALID','LOCATION_SOURCE_UNAVAILABLE'}:
+            reason = str(error)
         elif isinstance(status, int) and 400 <= status <= 599:
             fields['httpStatus'] = status
             reason = _model_http_error(error, status) if model else 'HTTP_ERROR'

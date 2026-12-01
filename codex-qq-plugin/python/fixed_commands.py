@@ -63,6 +63,8 @@ def parse(text, today, previous_city=None):
     if m := re.fullmatch(r"(?:发\s+|/)?徒步\s+([\w·-]{2,24})(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(不露营|住店|露营))?",text):
         return "hiking_trip_card",dict(destination=m[1],**({"start_date":m[2]} if m[2] else {}),
                                        overnight={None:"auto","不露营":"inn","住店":"inn","露营":"tent"}[m[3]])
+    # The gateway sends explicit slash commands here even when a model is enabled.
+    text = text.removeprefix('/').lstrip()
     if m := re.fullmatch(rf"发\s*历史云图\s+({PLACE})",text):
         return "satellite_video",{"city":m[1].strip()}
     if m := re.fullmatch(r"(?:雷达目录|雷达站点|发\s*雷达\s*目录)\s*(.{0,40})",text):

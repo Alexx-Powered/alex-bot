@@ -237,6 +237,8 @@ def execute(name,args,packet,performance,grant):
         if str(error) == "unsupported_time":
             return {"text":"预报视频支持未来日期的24或48小时；历史云图展示最近6小时。"}
         message = LOCATION_ERRORS.get(str(error))
+        if str(error) in {"LOCATION_NOT_FOUND","LOCATION_INPUT_INVALID"}:
+            return {"text":message, "location_error":str(error)}
         if not message:
             message = "预报数据暂不可用，请稍后查询。" if name=="air_quality_image" else "动态天气视频暂不可用，请稍后查询。"
         return {"text":message}

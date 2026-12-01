@@ -85,17 +85,7 @@ def fetch(endpoint, **params):
     return json.loads(raw)
 
 
-def search(query):
-    key = credential('AMAP_WEB_KEY')
-    if not key:
-        return []
-    levels = {'县': ('区县',), '区': ('区县','开发区'), '旗': ('区县',), '镇': ('乡镇',),
-              '乡': ('乡镇',), '市': ('市','区县','省'), '省': ('省',), '村': ('村庄',)}
-    expected = levels.get(query[-1:])
-    if not expected or query.endswith('村'):
-        rows = candidates(fetch('v5/place/text',key=key,keywords=query,page_size=20,output='json'),query)
-        if rows or not expected:
-            return rows
+def administrative_places(query, key, expected):
     data = fetch('v3/geocode/geo',key=key,address=query,output='json')
     if data.get('status') != '1':
         raise ValueError('AMAP_UNAVAILABLE')
@@ -113,3 +103,33 @@ def search(query):
         ident=hashlib.sha256(address.encode()).hexdigest()[:24]
         return [dict(id='amap-geo'+ident,name=address,longitude=lon,latitude=lat)]
     return []
+
+
+def search(query, *, key=None):
+    if key is None:
+        key = credential('AMAP_WEB_KEY')
+    if not key:
+        return []
+
+    def pois():
+        data = fetch('v5/place/text', key=key, keywords=query, page_size=20, output='json')
+        return candidates(data, query)
+
+    levels = {'县': ('区县',), '区': ('区县','开发区'), '旗': ('区县',), '镇': ('乡镇',),
+              '乡': ('乡镇',), '市': ('市','区县','省'), '省': ('省',), '村': ('村庄',)}
+    expected = levels.get(query[-1:])
+    if not expected:
+        return pois()
+
+    def geocode():
+        return administrative_places(query, key, expected)
+
+    # A suffix sets lookup order only: scenic areas and districts both end in 区.
+    first, second = (pois, geocode) if query.endswith('村') else (geocode, pois)
+    try:
+        places = first()
+    except (OSError, ValueError):
+        if places := second():
+            return places
+        raise
+    return places or second()

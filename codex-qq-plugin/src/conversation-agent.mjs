@@ -89,6 +89,17 @@ export class ConversationAgent{
         if(toolFeature(tool)==='campus')return this.campusTools?.workerGrant?.(tool,context)??{code:'CAMPUS_NOT_CONFIGURED'};
         return true;
       };
+      const recoverWeatherPlace=async feature=>{
+        if(!fullAccess(context,feature)||!config?.enabled||!config.apiKey)return false;
+        if(fixed&&!checkChatInput(text,{media:Boolean(socialData.media)}).ok)return false;
+        try{
+          const current=await this.configStore.read();
+          if(!current?.enabled||!current.apiKey||!fullAccess(context,feature))return false;
+          if(!fixed)return true; // This request already acquired its model quota.
+          const budget=await this.modelBudget.acquire({userKey,scopeKey});
+          return budget?.ok&&fullAccess(context,feature)?{config:current}:false;
+        }catch{return false;}
+      };
       const result=await this.worker.run({
         type:fixed?'fixed_request':'request',replyFormat:'attachment-v1',text:requestText,
         sessionKey,context:packetContext,...(fixed?{}:{config,policy}),now:new Date().toISOString()
@@ -124,6 +135,8 @@ export class ConversationAgent{
         if(result.kind==='clarify')return result.reason==='restricted_access'?denied():result.reason==='missing_place'?decorate({text:'请告诉我地点。动态天气视频和雷达也支持区域名，例如华北。'},'chat'):result.reason==='unsupported_time'?decorate({text:'预报图可选今天或未来日期，预报视频可选24或48小时。空气单图展示未来48小时，雷达展示当前观测，历史云图展示最近6小时。'},'chat'):null;
         return null;
       },authorize,{
+        recoverWeatherPlace,
+        continueWeatherPlace:feature=>fullAccess(context,feature),
         allowed:()=>fullAccess(context,'campus'),
         progress:async stage=>fullAccess(context,'campus')&&(!context.progress||await context.progress(stage))&&fullAccess(context,'campus'),
         saveSession:(grant,state)=>this.campusTools?.saveWorkerSession(grant,state,context)

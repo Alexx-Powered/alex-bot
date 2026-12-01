@@ -66,14 +66,22 @@ def search_outdoor_places(query:str,expanded:bool=False)->dict:
     """Resolve named attractions, peaks, hiking paths and villages to representative WGS84 coordinates; ambiguity is preserved."""
     if query!=query.strip() or not NAME.fullmatch(query) or any(c in query for c in '\r\n\t'):
         return {'error':'LOCATION_INPUT_INVALID'}
+    amap_miss = False
     if expanded and re.search(r'[\u3400-\u9fff]',query):
         try:
-            places=amap_places.search(query)
-            if places:return {'places':places}
+            if key := amap_places.credential('AMAP_WEB_KEY'):
+                places=amap_places.search(query, key=key)
+                if places:return {'places':places}
+                amap_miss=True
         except (OSError,ValueError):
             pass
-    try:return {'places':parse(fetch(query,True) if expanded else fetch(query),query,expanded)}
-    except Exception:return {'error':'LOCATION_SOURCE_UNAVAILABLE'}
+    try:
+        places=parse(fetch(query,True) if expanded else fetch(query),query,expanded)
+    except Exception:
+        if not amap_miss:
+            return {'error':'LOCATION_SOURCE_UNAVAILABLE'}
+        places=[]
+    return {'places':places, **({'amap_miss':True} if amap_miss and not places else {})}
 
 if __name__=='__main__':
     try:print(json.dumps(search_outdoor_places.invoke(json.loads(sys.stdin.buffer.readline(4097))),ensure_ascii=False))
