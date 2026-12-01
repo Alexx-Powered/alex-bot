@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {Telemetry,measureSpan,recordTiming,milkyTimeline} from '../src/telemetry.mjs';
+import {Telemetry,measureSpan,recordTiming,milkyTimeline,recordDeliveryTransport} from '../src/telemetry.mjs';
 
 const config={enabled:true,apiKey:'test-only-langsmith-key',project:'alex-bot-test',endpoint:'https://api.smith.langchain.com',workspaceId:'abcdef12-1234-4567-8901-123456789012'};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -40,6 +40,63 @@ test('group permission diagnostics report the short console identifier and keep 
   const run=f.requests.map(r=>JSON.parse(r.body)).find(r=>r.name==='qq_group_permission');
   assert.match(run.error,/40034105.*sha256:012345abcdef/);
   assert.doesNotMatch(JSON.stringify(f.requests),/private-group-alias/);
+});
+
+test('mixed morning dispatch keeps a rejected official group and Milky receipts on separate sends',async t=>{
+  const f=await fixture(t),at=Date.now()-2000;
+  const counts={ok:true,code:'MORNING_GROUP_FAILURES',attempted:11,sent:10,groupFailures:1,skipped:1};
+  await f.telemetry.run({operation:'morning.dispatch'},async()=>{
+    for(let i=0;i<counts.attempted;i++){
+      const sending=measureSpan('qq_send',async()=>{
+        const channel=[0,6,7].includes(i)?'milky':'official';
+        recordDeliveryTransport(channel);
+        if(i===5)throw Object.assign(Error(),{code:'QQ_TARGET_PERMISSION_DENIED',bizCode:40034105});
+        if(channel==='milky')milkyTimeline()({nodeSubmittedAt:at+i,nodeReceiptAt:at+i+1});
+      });
+      if(i===5)await assert.rejects(sending,{code:'QQ_TARGET_PERMISSION_DENIED'});
+      else await sending;
+    }
+    return counts;
+  });
+  await f.settle();
+  const [batch,...sends]=f.requests.map(r=>JSON.parse(r.body));
+  assert.equal(batch.error,undefined);
+  assert.deepEqual(batch.outputs,counts);
+  assert.equal(batch.extra.metadata.transport,undefined);
+  assert.equal(sends[5].extra.metadata.transport,'official');
+  assert.match(sends[5].error,/QQ_TARGET_PERMISSION_DENIED/);
+  assert.equal(sends[5].extra.metadata.nodeReceiptAt,undefined);
+  const restored=new Telemetry({home:f.home});
+  const [event]=(await restored.status()).recent;
+  assert.equal(event.status,'ok');
+  assert.equal(event.transport,undefined);
+  assert.equal(event.nodeReceiptAt,undefined);
+  assert.deepEqual(event.spans.filter(s=>s.status==='error').map(s=>s.transport),['official']);
+  for(const i of [0,6,7]){
+    assert.equal(event.spans[i].transport,'milky');
+    assert.equal(event.spans[i].nodeReceiptAt,new Date(at+i+1).toISOString());
+    assert.equal(sends[i].extra.metadata.nodeReceiptAt,event.spans[i].nodeReceiptAt);
+  }
+});
+
+test('Milky send failure on an incoming request still marks the request as failed',async t=>{
+  const f=await fixture(t);
+  await f.telemetry.run({scope:'group'},async()=>{
+    milkyTimeline()({nodeReceivedAt:Date.now()});
+    await assert.rejects(measureSpan('qq_send',async()=>{
+      recordDeliveryTransport('milky');
+      milkyTimeline()({nodeSubmittedAt:Date.now()});
+      throw Object.assign(Error(),{code:'QQ_SERVICE_UNAVAILABLE'});
+    }),{code:'QQ_SERVICE_UNAVAILABLE'});
+    return {ok:false,code:'QQ_SERVICE_UNAVAILABLE'};
+  });
+  await f.settle();
+  const [event]=(await f.telemetry.status()).recent;
+  assert.equal(event.status,'error');
+  assert.equal(event.transport,'milky');
+  assert.ok(event.nodeSubmittedAt);
+  assert.equal(event.nodeReceiptAt,undefined);
+  assert.equal(event.spans[0].status,'error');
 });
 
 test('unadmitted content and arbitrary metrics, output, IDs and credentials never become remote inputs or errors',async t=>{

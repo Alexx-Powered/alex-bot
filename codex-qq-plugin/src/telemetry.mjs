@@ -21,12 +21,21 @@ const MILKY_TIMES=['qqEventAt','nonebotReceivedAt','nodeReceivedAt','nodeSubmitt
 // Receipt callbacks run on the socket listener. Capture the originating request here.
 export function milkyTimeline(){
   const trace=activeTrace.getStore();
+  const target=trace?.operation==='morning.dispatch'?currentSendSpan():trace;
   return fields=>{
-    if(!trace||trace.closed)return;
-    trace.transport='milky';
+    if(!target||trace.closed)return;
+    target.transport='milky';
     for(const key of MILKY_TIMES)if(Number.isSafeInteger(fields[key])&&fields[key]>0&&fields[key]<=Date.now()+60000)
-      trace[key]=new Date(fields[key]).toISOString();
+      target[key]=new Date(fields[key]).toISOString();
   };
+}
+function currentSendSpan(){
+  const scope=activeSpan.getStore();
+  if(scope?.trace===activeTrace.getStore()&&scope?.span?.name==='qq_send')return scope.span;
+}
+export function recordDeliveryTransport(transport){
+  const span=currentSendSpan();
+  if(span&&(transport==='milky'||transport==='official'))span.transport=transport;
 }
 const OPERATIONS=new Set(['video.cloud_forecast','video.satellite','video.temperature','video.wind','video.precipitation','video.pm25','weather.report','weather.air','weather.radar','campus.query','service.status','tools.convert','agent.request','knowledge.query','hiking.trip',...MORNING_OPERATIONS,...MILKY_EVENTS]);
 const modelStages=new Set(['router_model','chat_model','fuzzy_qa']);
@@ -84,13 +93,18 @@ const ISO=/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const MAX_RECENT=50,MAX_SPANS=64,MAX_PENDING=32;
 const numeric=(x,max=86_400_000)=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=max;
 const round=x=>Math.round(x*100)/100;
-function contextFields(context){
+function transportFields(context){
   const result={};
+  if(context?.transport==='official')return {transport:'official'};
+  if(context?.transport==='milky'){
+    result.transport='milky';
+    for(const key of MILKY_TIMES)if(typeof context[key]==='string'&&ISO.test(context[key]))result[key]=context[key];
+  }
+  return result;
+}
+function contextFields(context){
+  const result=transportFields(context);
   try{
-    if(context?.transport==='milky'){
-      result.transport='milky';
-      for(const key of MILKY_TIMES)if(typeof context[key]==='string'&&ISO.test(context[key]))result[key]=context[key];
-    }
     if(context?.scope==='c2c'||context?.scope==='group')result.scope=context.scope;
     if(result.scope==='group'&&(context.access==='white'||context.access==='gray'))result.access=context.access;
     if(context?.synthetic===true)result.synthetic=true;
@@ -112,7 +126,7 @@ function addSpan(trace,name,durationMs,metrics={},status='ok',startTime,endTime)
   if(!trace||trace.closed||!STAGES.has(name)||!numeric(durationMs)||trace.spans.length>=MAX_SPANS)return;
   const end=timeValue(trace.now);
   const scope=activeSpan.getStore();
-  const row={id:randomUUID(),...(scope?.trace===trace?{parentId:scope.id}:{}),name,startTime:startTime??new Date(Math.max(0,end-durationMs)).toISOString(),endTime:endTime??new Date(end).toISOString(),durationMs:round(durationMs),ms:round(durationMs),status,...tokenFields(metrics)};
+  const row={id:randomUUID(),...(scope?.trace===trace?{parentId:scope.span.id}:{}),name,startTime:startTime??new Date(Math.max(0,end-durationMs)).toISOString(),endTime:endTime??new Date(end).toISOString(),durationMs:round(durationMs),ms:round(durationMs),status,...tokenFields(metrics)};
   if(['video_download_slowest','video_decode_slowest'].includes(name)&&Number.isSafeInteger(metrics.calls)&&numeric(metrics.calls,4096)&&numeric(metrics.workMs)){
     row.calls=metrics.calls;row.workMs=round(metrics.workMs);
   }
@@ -128,7 +142,7 @@ export function beginSpan(name,startedAtMs){
   const wall=new Date(started).toISOString();
   const span=addSpan(trace,name,0,{},'ok',wall,wall);
   if(!span)return null;
-  return {run:fn=>activeTrace.run(trace,()=>activeSpan.run({trace,id:span.id},fn)),end(status='ok',ms,error,detail){
+  return {run:fn=>activeTrace.run(trace,()=>activeSpan.run({trace,span},fn)),end(status='ok',ms,error,detail){
     if(trace.closed)return;
     const end=timeValue(trace.now),reported=numeric(ms)&&started+ms<=end+100;
     span.status=status;span.durationMs=span.ms=round(reported?ms:Math.max(0,clockValue(trace.clock)-start));
@@ -155,7 +169,8 @@ export async function measureSpan(name,fn,failureFromResult){
   finally{
     if(name==='agent')failure??=trace.failure;
     span.end(failure?'error':'ok',undefined,undefined,failure);
-    if(failure&&(name==='agent'||name==='qq_send'))trace.failure=failure;
+    // Dispatch reports its aggregate outcome after handling per-group rejections.
+    if(failure&&(name==='agent'||(name==='qq_send'&&trace.operation!=='morning.dispatch')))trace.failure=failure;
   }
 }
 
@@ -180,6 +195,7 @@ function safeSavedTrace(value){
   for(const row of Array.isArray(value.spans)?value.spans.slice(0,MAX_SPANS):[]){
     if(!row||!UUID.test(row.id??'')||!STAGES.has(row.name)||!ISO.test(row.startTime??'')||!ISO.test(row.endTime??'')||!numeric(row.durationMs)||!['ok','error','fallback'].includes(row.status))continue;
     spans.push({id:row.id,...(spans.some(s=>s.id===row.parentId)?{parentId:row.parentId}:{}),name:row.name,startTime:row.startTime,endTime:row.endTime,durationMs:row.durationMs,ms:row.durationMs,status:row.status,...tokenFields(row),
+      ...(row.name==='qq_send'?transportFields(row):{}),
       ...(Number.isSafeInteger(row.calls)&&numeric(row.calls,4096)&&numeric(row.workMs)?{calls:row.calls,workMs:row.workMs}:{})});
   }
   return {id:value.id,startTime:value.startTime,endTime:value.endTime,durationMs:value.durationMs,totalMs:value.durationMs,status:value.status,...contextFields(value),...(OPERATIONS.has(value.operation)?{operation:value.operation}:{}),spans};
@@ -223,7 +239,7 @@ function morningOutputs(outcome, failure){
 function runPayload(trace,span,project,orders,request){
   const row=span??trace;
   const metrics=tokenFields(row);
-  const metadata={...contextFields(trace),duration_ms:row.durationMs,status:row.status,...metrics};
+  const metadata={...contextFields(trace),...(span?.name==='qq_send'?transportFields(span):{}),duration_ms:row.durationMs,status:row.status,...metrics};
   const segment=run=>run.startTime.replace(/[-:.]/g,'').replace(/Z$/,'000Z')+run.id;
   if(span?.calls!==undefined){metadata.calls=span.calls;metadata.total_work_ms=span.workMs;}
   const parent=span?.parentId??trace.id;

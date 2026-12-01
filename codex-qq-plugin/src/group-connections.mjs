@@ -1,4 +1,4 @@
-import {milkyTimeline} from './telemetry.mjs';
+import {milkyTimeline,recordDeliveryTransport} from './telemetry.mjs';
 import {createConnection} from 'node:net';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {isOrdinaryGroupId} from './core.mjs';
@@ -350,8 +350,10 @@ export class GroupConnections {
     const route=request.groupId&&this.core.groupRoutes().find(r=>r.id===request.groupId);
     if(!route){
       if(isOrdinaryGroupId(request.groupId))throw error('QQ_SEND_CANCELLED');
+      recordDeliveryTransport('official');
       return this.official.send(request);
     }
+    recordDeliveryTransport(route.active);
     if(route.active==='official'){
       try{return await this.official.send(request);}
       catch(failure){
