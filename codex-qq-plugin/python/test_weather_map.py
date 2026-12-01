@@ -1,13 +1,48 @@
 import hashlib,json,unittest
+import runpy
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from weather_map import DATA,viewport_data,label_layout,project,overlay
 from weather_video import area,forecast_map,interpolate_forecast_map,N
-from weather_ground import DATABASE,Viewport,ground_layer,relief_image
+from weather_ground import DATABASE,Viewport,ground_layer,relief_image,sea_label
 from weather_regions import REGIONS,regional_area
 
 class WeatherMapTests(unittest.TestCase):
+    def test_marine_import_uses_feature_identity_in_the_reviewed_area(self):
+        importer = DATABASE.parents[1]/'scripts/build-weather-ground.py'
+        marine_label = runpy.run_path(str(importer))['marine_label']
+        policy = json.loads(DATABASE.with_name('weather-marine-names.json').read_bytes())
+        taiwan = (120,20,125,25)
+        self.assertEqual(marine_label({'ne_id':1159116947,'name_zh':'另一译名'},taiwan,policy),'台湾海峡')
+        self.assertEqual(marine_label({'ne_id':999,'name_zh':'南海'},taiwan,policy),'')
+        self.assertEqual(marine_label({'ne_id':1159115197,'name_zh':'另一译名'},(145,20,150,25),policy),'')
+
+    def test_marine_names_in_local_ground_bundle(self):
+        with closing(sqlite3.connect(DATABASE.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+            names = {row[0] for row in db.execute("SELECT DISTINCT name FROM features WHERE kind='sea'")}
+        self.assertTrue({'渤海','黄海','东海','南海','台湾海峡','琼州海峡','北部湾','苏拉威西海'} <= names)
+        self.assertTrue({'菲律宾海','西菲律宾海','西里伯斯海'}.isdisjoint(names))
+
+    def test_legacy_sea_names_and_unreviewed_local_anchors(self):
+        for name in ('菲律宾海','西菲律宾海','West Philippine Sea','Philippine Sea'):
+            for lon, lat in [(123,24), (146,15)]:
+                self.assertEqual(sea_label(name,lon,lat),'')
+        self.assertEqual(sea_label('西里伯斯海',122.9,3.82),'苏拉威西海')
+        self.assertEqual(sea_label('待核海域',119,18),'')
+        self.assertEqual(sea_label('地中海',16,36),'地中海')
+
+    def test_taipei_and_sansha_include_the_ground_layer_in_final_layout(self):
+        for name, lat, lon, expected in [('台北',25.03,121.56,'台湾海峡'), ('三沙',16.83,112.34,'南海')]:
+            with self.subTest(name=name):
+                region = area(lat,lon)
+                ground,water = ground_layer(region,640,'temperature')
+                ground.close()
+                labels = label_layout(viewport_data(region)[1]+water,region,focus_name=name)
+                visible = {r['text'] for r in labels if r['kind']=='water'}
+                self.assertIn(expected,visible)
+                self.assertTrue({'菲律宾海','西菲律宾海'}.isdisjoint(visible))
+
     def test_registered_marks_keep_their_breaks_and_kashmir_symbols(self):
         import zipfile
         reference=json.loads(DATA.with_name('weather-regional-ink-review.json').read_bytes())

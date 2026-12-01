@@ -26,7 +26,7 @@ FIELDS = {'wind_u': ('wind_u_component_10m', 'm/s', -150, 150),
           'snow_water': ('snowfall_water_equivalent', 'mm', 0, 1000),
           'cloud_cover': ('cloud_cover', '%', 0, 100),
           'pm25': ('pm2_5', 'μg/m³', 0, 5000)}
-DOMAINS = {'ecmwf_ifs': 'ECMWF IFS', 'ncep_gfs013': 'NOAA GFS', 'cams_global': 'CAMS 全球', 'cams_europe': 'CAMS 欧洲'}
+DOMAINS = {'ecmwf_ifs': 'ECMWF IFS', 'ncep_gfs013': 'NOAA GFS', 'cams_global': 'CAMS 全球', 'cams_europe': 'CAMS 欧洲 ENSEMBLE'}
 BLOCK = 32768
 CACHE_TIMESTAMP_SIZE = 8
 

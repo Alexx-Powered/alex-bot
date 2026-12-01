@@ -4,6 +4,82 @@ from pydantic import ValidationError
 from pathlib import Path
 from weather_video import cloud_times,forecast_frames,build_tool,VideoFailure,N
 class VideoTests(unittest.TestCase):
+ def test_footer_fits_source_dates_and_registered_map_credits(self):
+  from PIL import Image
+  from weather_video import static_overlay
+  from video_text import draw_video_text, video_text_width
+  times=[0,3600]
+  view={'members':['54'],'weather_source':'CAMS 欧洲 ENSEMBLE · Open-Meteo 点位 API',
+        'forecast_detail':'sampled','forecast_updated_at':3600}
+  for size in (720,1080):
+   positions={}
+   def capture(draw,xy,text,font_size,bold=False,**style):
+    width=video_text_width(draw,text,font_size,bold)
+    self.assertGreaterEqual(xy[0],0,text)
+    self.assertLessEqual(xy[0]+width,size-8,text)
+    positions[text]=(xy,font_size)
+    draw_video_text(draw,xy,text,font_size,bold,**style)
+   overlay=Image.new('RGBA',(size,size));overlay.info['registered_boundary_ink']=True
+   with self.subTest(size=size), patch('weather_video.OUTPUT_SIZE',size), \
+        patch('weather_video.map_overlay',return_value=overlay), patch('weather_video.draw_video_text',side_effect=capture):
+    with static_overlay('pm25','西藏自治区',view,times):
+     source=positions['气象源  '+view['weather_source']]
+     credit=next(pos for text,pos in positions.items() if text.startswith('底图  ') and text.endswith('西藏自治区自然资源厅'))
+     freshness=next(pos for text,pos in positions.items() if text.startswith('最近可用 '))
+     self.assertGreater(source[0][1]-freshness[0][1],source[1])
+     self.assertGreater(credit[0][1]-source[0][1],credit[1])
+     self.assertGreaterEqual(credit[1],round(12*size/720))
+
+ def test_source_in_renderer_and_video_receipt_comes_from_successful_read(self):
+  from contextlib import ExitStack
+  from weather_video import DOMAINS, SATELLITE_SOURCE, prepare_video, weather_source_label
+  cases = [
+      ('temperature','native','ecmwf_ifs',40.,115.), ('temperature','sampled','ecmwf_ifs',40.,115.),
+      ('pm25','native','cams_global',40.,115.), ('pm25','sampled','cams_global',40.,115.),
+      ('pm25','native','cams_europe',48.,2.), ('pm25','sampled','cams_europe',48.,2.),
+      ('wind','backup','ncep_gfs013',40.,115.), ('precipitation','backup','ncep_gfs013',40.,115.),
+      ('cloud_cover','backup','ncep_gfs013',40.,115.), ('cloud','observation',None,40.,115.),
+  ]
+  for layer,method,domain,lat,lon in cases:
+   with self.subTest(layer=layer,method=method,domain=domain), ExitStack() as stack:
+    t=1793743200
+    render=stack.enter_context(patch('weather_video.render_sequence',return_value=1))
+    if layer=='cloud':
+     stack.enter_context(patch('weather_video.cloud_times',return_value=[]))
+     stack.enter_context(patch('weather_video.cloud_sequence',return_value=([t],[[]])))
+     expected=SATELLITE_SOURCE
+    else:
+     source=DOMAINS[domain]+' · Open-Meteo'
+     native=[([[]],source,t)]
+     if method=='backup':
+      native.insert(0,VideoFailure('VIDEO_NATIVE_UNAVAILABLE'))
+     if layer=='precipitation':
+      native.append(VideoFailure('VIDEO_NATIVE_UNAVAILABLE'))
+     if method=='sampled':
+      native=[VideoFailure('VIDEO_NATIVE_UNAVAILABLE')]
+      stack.enter_context(patch('weather_video.forecast_metadata',return_value=None))
+      points=stack.enter_context(patch('weather_video.forecast_frames',return_value=({},[t],[[]])))
+     stack.enter_context(patch('weather_video.'+('native_wind' if layer=='wind' else 'native_forecast'),side_effect=native))
+     expected=source+(' 点位 API' if method=='sampled' else ' 原生格点')
+    data=prepare_video(dict(layer=layer,name='地点',latitude=lat,longitude=lon),None,t,fetch=lambda *a:b'[]')
+    self.assertEqual(render.call_args.args[3]['weather_source'],expected)
+    self.assertEqual(data['weather_source'],expected)
+    if method=='sampled':self.assertEqual(points.call_args.kwargs['domain'],domain)
+  self.assertEqual(weather_source_label(None,'native'),'来源未记录')
+
+ def test_snow_with_different_source_cannot_be_credited_to_total_precipitation(self):
+  from PIL import Image
+  from weather_video import prepare_video
+  frames=[Image.new('F',(2,2),1)]
+  snow=[Image.new('F',(2,2),.5)]
+  with patch('weather_video.native_forecast',side_effect=[(frames,'ECMWF IFS · Open-Meteo',None),
+             (snow,'NOAA GFS · Open-Meteo',None)]) as read, patch('weather_video.render_sequence',return_value=1) as render:
+   result=prepare_video(dict(layer='precipitation',name='点位',latitude=40.,longitude=115.),None,fetch=lambda *a:b'')
+  self.assertIs(read.call_args_list[0].kwargs['manifests'],read.call_args_list[1].kwargs['manifests'])
+  self.assertFalse(render.call_args.args[3]['snow_available'])
+  self.assertNotIn('snow',render.call_args.kwargs)
+  self.assertEqual(result['weather_source'],'ECMWF IFS · Open-Meteo 原生格点')
+
  def test_snow_marks_only_wet_snowy_pixels(self):
   from PIL import Image,ImageChops
   from weather_video import mark_snow

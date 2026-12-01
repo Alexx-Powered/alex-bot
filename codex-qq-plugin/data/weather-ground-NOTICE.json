@@ -48,6 +48,7 @@
     "Rui Cheng, CTAmap provincial, municipal and county administrative divisions, 2023 edition. Prefectures redistributed by Amll/cn-atlas (ISC). https://github.com/ruiduobao/shengshixian.com"
   ],
   "processing": "Internal lines are shared polygon edges, stored once and styled by the two owners. Mainland Chinese province membership uses the first two digits of the administrative code, including directly administered county-level units. CGAZ ADM1 identifies parents of other ADM2 units, or supplies shared edges where ADM2 is unavailable. No coastlines inferred from administrative polygons. Physical polygons tiled, land relief cropped from SR_50M.",
-  "sha256": "c3a1aed5301d695d3afb57a47720deef778b4d123116778c2b7948eab314382b",
-  "kashmir": "Four unverified upstream IND/PAK ADM1 units and their assigned internal edges are excluded from the internal map candidate."
+  "sha256": "f8d643c89124990379460b146bedf7b211561df812296f43b5ea996707fe9495",
+  "kashmir": "Four unverified upstream IND/PAK ADM1 units and their assigned internal edges are excluded from the internal map candidate.",
+  "marineLabels": "Marine label policy in weather-marine-names.json: names keyed by Natural Earth ne_id within the review window, with selected global name corrections and exclusions. Geometry is unchanged."
 }

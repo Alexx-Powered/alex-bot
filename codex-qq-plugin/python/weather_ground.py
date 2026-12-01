@@ -1,5 +1,6 @@
 """Render real water, hillshade and local administrative lines for one viewport."""
 import io
+import json
 import math
 import sqlite3
 import struct
@@ -10,6 +11,17 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
 
 DATABASE = Path(__file__).resolve().parents[1] / 'data/weather-ground.sqlite3'
+_marine_names = json.loads(DATABASE.with_name('weather-marine-names.json').read_bytes())
+_reviewed_names = frozenset(_marine_names['names'].values())
+
+
+def sea_label(name, lon, lat):
+    # Older ground databases have display names but no Natural Earth feature IDs.
+    name = _marine_names['legacyNames'].get(name, name)
+    west, south, east, north = _marine_names['window']
+    if west <= lon <= east and south <= lat <= north and name not in _reviewed_names:
+        return ''
+    return name
 
 
 def latitude(y, world):
@@ -105,8 +117,12 @@ def water_candidates(masks, water, view):
                 selected=[]
                 for _,x,y in sorted(samples):
                     if any(abs(x-a)+abs(y-b)<12 for a,b in selected):continue
-                    selected.append((x,y));lon,lat=view.geographic((x+.5)*view.pixels/128,(y+.5)*view.pixels/128)
-                    candidates.append({'kind':'water','name':name,'lon':lon,'lat':lat,'rank':0 if kind=='lake' else 1})
+                    lon,lat=view.geographic((x+.5)*view.pixels/128,(y+.5)*view.pixels/128)
+                    text = sea_label(name, lon, lat) if kind == 'sea' else name
+                    if not text:
+                        continue
+                    selected.append((x,y))
+                    candidates.append({'kind':'water','name':text,'lon':lon,'lat':lat,'rank':0 if kind=='lake' else 1})
                     if len(selected)==4:break
             visible.close()
     return candidates

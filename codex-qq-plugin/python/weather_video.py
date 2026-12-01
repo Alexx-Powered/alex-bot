@@ -10,6 +10,7 @@ from pydantic import BaseModel,ConfigDict,Field,model_validator
 from langchain_core.tools import tool
 from PIL import Image,ImageDraw,ImageFont
 from render_fonts import font_path
+from video_text import draw_video_text, video_text_width
 from weather_map import overlay as map_overlay
 from weather_regions import REGIONS,regional_area
 from native_forecast import native_forecast, native_wind, domain_for, DOMAINS, valid_update_time
@@ -19,6 +20,16 @@ from video_trace import stage, sample
 TZ=timezone(timedelta(hours=8));N=15;SIZE=640
 from weather_video_codec import OUTPUT_SIZE, FPS, VideoFailure, output_directory, finish_video, FrameFiles, frame_folder
 ENDPOINTS={'cloud_cover':'https://api.open-meteo.com/v1/forecast','cloud':'https://www.jma.go.jp/bosai/himawari/data/satimg/targetTimes_fd.json','pm25':'https://air-quality-api.open-meteo.com/v1/air-quality','temperature':'https://api.open-meteo.com/v1/forecast','precipitation':'https://api.open-meteo.com/v1/forecast'}
+SATELLITE_SOURCE='日本气象厅 JMA · 葵花卫星 B13 红外观测'
+
+
+def weather_source_label(source, detail=None):
+    if not isinstance(source, str) or not source.strip():
+        return '来源未记录'
+    method = {'native': '原生格点', 'sampled': '点位 API'}.get(detail)
+    return f'{source.strip()} {method}' if method else source.strip()
+
+
 LABELS={'wind':'动态风力图','cloud_cover':'云量预报','cloud':'动态云图','pm25':'动态 PM2.5','temperature':'动态温度','precipitation':'动态降水'}
 VARIABLES={'cloud_cover':'cloud_cover','pm25':'pm2_5','temperature':'temperature_2m','precipitation':'precipitation'}
 # One-hour precipitation depth retains its own scale in millimetres.
@@ -71,12 +82,12 @@ def forecast_metadata(layer, view, now, fetch):
     end=metadata.get('data_end_time')
     return updated,end if type(end) is int and end>=run else None
 
-def forecast_frames(layer,lat,lon,now,fetch=request,*,viewport=None,hours=24,start=None):
+def forecast_frames(layer,lat,lon,now,fetch=request,*,viewport=None,hours=24,start=None,domain=None):
     a=viewport if viewport is not None else area(lat,lon)
     points=[latlon(a['left']+j*a['size']/(N-1),a['top']+i*a['size']/(N-1),a['world']) for i in range(N) for j in range(N)]
     start=int(math.ceil(now/3600)*3600) if start is None else start;times=[start+i*3600 for i in range(hours)];v=VARIABLES[layer]
     params={'hourly':v,'timezone':'GMT','timeformat':'unixtime','start_hour':utc(times[0]).strftime('%Y-%m-%dT%H:00'),'end_hour':utc(times[-1]).strftime('%Y-%m-%dT%H:00')}
-    params.update({'domains':domain_for(layer,a)} if layer=='pm25' else {'models':'ecmwf_ifs'})
+    params['domains' if layer=='pm25' else 'models']=domain or domain_for(layer,a)
     def read_batch(offset):
         batch=points[offset:offset+75]
         query={**params,'latitude':','.join(f'{p[0]:.5f}' for p in batch),'longitude':','.join(f'{p[1]:.5f}' for p in batch)}
@@ -281,6 +292,14 @@ def static_overlay(layer, name, area, times):
     draw=ImageDraw.Draw(image)
     def put(x,y,value,px,bold=False,ink='#ffffff',outline=False):
         draw.text((round(x*ratio),round(y*ratio)),value,font=ImageFont.truetype(font_path(bold),round(px*ratio)),fill=ink,stroke_width=round(ratio) if outline else 0,stroke_fill='#40505b')
+    def caption(x, baseline, value, px, *, bold=False, ink='white', align='left'):
+        point_size = round(px*ratio)
+        left = round(x*ratio)
+        if align != 'left':
+            width = video_text_width(draw, value, point_size, bold)
+            left -= round(width if align=='right' else width/2)
+        draw_video_text(draw, (left, round(baseline*ratio)), value, point_size, bold,
+                        anchor='ls', fill=ink, stroke_width=round(ratio), stroke_fill='#23363c')
     title=name
     title_size=30
     while title_size>18 and draw.textlength(title,font=ImageFont.truetype(font_path(True),round(title_size*ratio)))>size*.94:title_size-=1
@@ -311,30 +330,29 @@ def static_overlay(layer, name, area, times):
             position=pixel/step;k=min(len(ticks)-2,int(position));f=position-k
             value=ticks[k]*(1-f)+ticks[k+1]*f
             draw.line((round(24*ratio)+pixel,round(572*ratio),round(24*ratio)+pixel,round(580*ratio)),fill=legend_color(value))
-        for i,value in enumerate(ticks):put(24+i*step/ratio-(6 if i else 0),587,str(value),13)
-        put(584,568,UNITS[layer],16)
-    put(24,674,stamp(times[0]),13,ink='#e4eeee');put(604,674,stamp(times[-1]),13,ink='#e4eeee')
-    source='JMA Himawari（裁切）' if layer=='cloud' else ('CAMS / ECMWF' if layer=='pm25' else 'ECMWF IFS')+' · Open-Meteo'
-    if layer!='cloud':source=area.get('forecast_source',source)
+        for i,value in enumerate(ticks):
+            caption(24+i*step/ratio,600,str(value),13,align='center' if i else 'left')
+        caption(584,583,UNITS[layer],16)
+    caption(24,667,stamp(times[0]),13,ink='#edf3f3')
+    caption(696,667,stamp(times[-1]),13,ink='#edf3f3',align='right')
+    source=area.get('weather_source') or weather_source_label(area.get('forecast_source'),area.get('forecast_detail'))
+    caption(24,689,'气象源  '+source,17,bold=True)
     credit='Natural Earth · geoBoundaries · CTAmap'
     if image.info.get('registered_boundary_ink'):
         credit+=' · 界线参考自然资源部监制《中国地图》'
-    footer=source+'  |  '+credit+(' · 西藏自治区自然资源厅' if tibet else '')
+    if tibet:
+        credit+=' · 西藏自治区自然资源厅'
+    credit='底图  '+credit
+    credit_size=13 if video_text_width(draw,credit,round(13*ratio)) <= size-round(48*ratio) else 12
+    caption(24,710,credit,credit_size,ink='#d5e0e1')
     freshness=''
     if layer=='cloud':
         freshness='最新观测 '+stamp(times[-1])
     elif (updated_at:=area.get('forecast_updated_at')) is not None:
         label='最近可用' if area.get('forecast_detail')=='sampled' else '更新于'
         freshness=f'{label} {stamp(updated_at)}'
-    footer_size=round(11*ratio)
-    footer_font=ImageFont.truetype(font_path(),footer_size)
     if freshness:
-        footer+='  |  '+freshness
-        width=size-2*round(24*ratio)
-        while draw.textlength(footer,font=footer_font)>width:
-            footer_size-=1
-            footer_font=ImageFont.truetype(font_path(),footer_size)
-    draw.text((round(24*ratio),round(699*ratio)),footer,font=footer_font,fill='#d1dedf')
+        caption(360,667,freshness,13,ink='#edf3f3',align='center')
     return image
 
 
@@ -359,7 +377,6 @@ def clock_text(layer, start, end):
 def render_sequence(spool, layer, name, area, times, sources, deadline, snow=None):
     size=OUTPUT_SIZE; ratio=size/720
     decorations=static_overlay(layer,name,area,times)
-    time_font=ImageFont.truetype(font_path(True),round(21*ratio))
     def load(index):
         image=sources[index].copy() if layer=='cloud' else forecast_map(layer,sources[index])
         if snow is not None:mark_snow(image,sources[index],snow[index])
@@ -372,8 +389,9 @@ def render_sequence(spool, layer, name, area, times, sources, deadline, snow=Non
         with frame:
             frame.paste(decorations,(0,0),decorations)
             draw=ImageDraw.Draw(frame)
-            draw.text((round(24*ratio),round(622*ratio)),caption,font=time_font,fill='white')
-            y=round(662*ratio);left=round(24*ratio);right=size-left;r=round(4*ratio)
+            draw_video_text(draw,(round(24*ratio),round(632*ratio)),caption,round(21*ratio),True,
+                            anchor='ls',fill='white',stroke_width=round(ratio),stroke_fill='#23363c')
+            y=round(646*ratio);left=round(24*ratio);right=size-left;r=round(4*ratio)
             x=left+round((right-left)*(timestamp-times[0])/max(1,times[-1]-times[0]))
             draw.line((left,y,right,y),fill='#83999c',width=round(3*ratio));draw.line((left,y,x,y),fill='white',width=round(3*ratio))
             draw.ellipse((x-r,y-r,x+r,y+r),fill='white')
@@ -433,6 +451,7 @@ def prepare_video(args,spool,now=None,fetch=None):
             with stage('video_fetch_satellite'):
                 selection=cloud_times(json.loads(download(ENDPOINTS['cloud'],200000)),now);region=viewport or area(lat,lon,True)
                 times,frames=cloud_sequence(region,selection,download,started+100,now)
+                region={**region,'weather_source':SATELLITE_SOURCE}
         else:
             region=viewport or area(lat,lon)
             start=args.get('start')
@@ -472,23 +491,25 @@ def prepare_video(args,spool,now=None,fetch=None):
                         if end is not None:
                             times=[t for t in times if t<end]
                             if not times:raise VideoFailure('VIDEO_OUTSIDE_WINDOW')
-                        region,times,frames=forecast_frames(layer,lat,lon,now,download,viewport=viewport,hours=len(times),start=start)
-                    source=DOMAINS[domain_for(layer,region)]+' · Open-Meteo'
+                        region,times,frames=forecast_frames(layer,lat,lon,now,download,viewport=viewport,hours=len(times),start=start,domain=domain)
+                    source=DOMAINS[domain]+' · Open-Meteo'
                     detail='sampled'
             if layer=='precipitation':
                 try:
-                    snow,_,_=native_forecast('snow_water',region,times,now,time.monotonic()+25,cache_dir,domain=domain,**pinned)
-                    if len(snow)!=len(frames) or any(a.size!=b.size for a,b in zip(frames,snow)):
+                    snow,snow_source,_=native_forecast('snow_water',region,times,now,time.monotonic()+25,cache_dir,domain=domain,**pinned)
+                    if snow_source!=source or len(snow)!=len(frames) or any(a.size!=b.size for a,b in zip(frames,snow)):
                         for img in snow:img.close()
                         snow=None
                 except VideoFailure:
                     snow=None
                 region={**region,'snow_available':snow is not None}
-            region={**region,'requested_hours':args.get('hours',24),'forecast_source':source,'forecast_detail':detail,'forecast_updated_at':updated_at}
+            region={**region,'requested_hours':args.get('hours',24),'forecast_source':source,'forecast_detail':detail,
+                    'forecast_updated_at':updated_at,'weather_source':weather_source_label(source,detail)}
     try:
         with stage('video_render_frames'):count=render_sequence(spool,layer,name,region,times,frames,started+165,**({'snow':snow} if snow is not None else {}))
         metadata={'ok':True,'format_version':2,'layer':layer,'start':times[0],'end':times[-1],
-                'frames':count,'source_times':times,'fps':FPS,'generated_at':int(now),'width':OUTPUT_SIZE,'height':OUTPUT_SIZE}
+                'frames':count,'source_times':times,'fps':FPS,'generated_at':int(now),'width':OUTPUT_SIZE,'height':OUTPUT_SIZE,
+                'weather_source':region['weather_source']}
         if layer!='cloud':metadata['forecast_detail']=region['forecast_detail']
         if target:
             north,west=latlon(region['left'],region['top'],region['world'])

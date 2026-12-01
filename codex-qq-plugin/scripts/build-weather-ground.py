@@ -43,6 +43,33 @@ def polygons(geometry):
             yield from polygons(part)
 
 
+def surface_pieces(geometry):
+    from shapely.ops import clip_by_rect
+
+    for poly in polygons(geometry.simplify(.0025, preserve_topology=False)):
+        west,south,east,north=poly.bounds
+        for x in range(math.floor(west/5),math.ceil(east/5)):
+            for y in range(math.floor(south/5),math.ceil(north/5)):
+                yield from polygons(clip_by_rect(poly,x*5,y*5,x*5+5,y*5+5))
+
+
+def marine_label(properties, bounds, policy):
+    feature_id = str(properties['ne_id'])
+    source_names = [properties.get(field) for field in ('name_zh', 'name', 'name_en')]
+    legacy = policy['legacyNames']
+    if feature_id in policy['suppressIds'] or any(legacy.get(name) == '' for name in source_names):
+        return ''
+    if feature_id in policy['names']:
+        return policy['names'][feature_id]
+    # Both the window and the physical tiles follow the five-degree grid.
+    west, south, east, north = bounds
+    w, s, e, n = policy['window']
+    if west < e and east > w and south < n and north > s:
+        return ''
+    original = properties.get('name_zh') or properties.get('name') or ''
+    return legacy.get(original, original)
+
+
 def encode_rings(rings):
     data = bytearray()
     for points in rings:
@@ -170,7 +197,7 @@ def global_boundaries(folder, insert):
 def build(folder):
     import shapefile
     from shapely.geometry import shape,LineString
-    from shapely.ops import clip_by_rect,unary_union
+    from shapely.ops import unary_union
     from shapely.prepared import prep
     from shapely import make_valid
     from PIL import Image
@@ -236,20 +263,16 @@ def build(folder):
     count = global_boundaries(folder/'inputs',foreign_insert)
     print('Municipal geometries',count,china_count,flush=True)
 
-    def store_surface(geometry,kind,name):
-        for poly in polygons(geometry.simplify(.0025, preserve_topology=False)):
-            west,south,east,north=poly.bounds
-            for x in range(math.floor(west/5),math.ceil(east/5)):
-                for y in range(math.floor(south/5),math.ceil(north/5)):
-                    for piece in polygons(clip_by_rect(poly,x*5,y*5,x*5+5,y*5+5)):
-                        rings = [piece.exterior.coords, *(r.coords for r in piece.interiors)]
-                        insert(kind,name,piece.bounds,rings)
-
+    marine_policy = json.loads((ROOT/'data/weather-marine-names.json').read_bytes())
     for source,kind in [('land','land'),('lakes','lake'),('geography_marine_polys','sea')]:
         reader=shapefile.Reader(str(folder/f'inputs/ne_10m_{source}.shp'))
         for rec in reader.iterShapeRecords():
-            prop=rec.record.as_dict(); name=prop.get('name_zh') or prop.get('name') or ''
-            store_surface(shape(rec.shape.__geo_interface__),kind,name)
+            prop=rec.record.as_dict()
+            original = prop.get('name_zh') or prop.get('name') or ''
+            for piece in surface_pieces(shape(rec.shape.__geo_interface__)):
+                name = marine_label(prop, piece.bounds, marine_policy) if kind == 'sea' else original
+                rings = [piece.exterior.coords, *(r.coords for r in piece.interiors)]
+                insert(kind,name,piece.bounds,rings)
     with Image.open(folder/'inputs/SR_50M.tif') as raster:
         if raster.size!=(10800,5400) or raster.mode!='L':raise ValueError('Unexpected relief grid')
         for x in range(36):
@@ -263,6 +286,7 @@ def build(folder):
                     'Rui Cheng, CTAmap provincial, municipal and county administrative divisions, 2023 edition. Prefectures redistributed by Amll/cn-atlas (ISC). https://github.com/ruiduobao/shengshixian.com'],
           'processing':'Internal lines are shared polygon edges, stored once and styled by the two owners. Mainland Chinese province membership uses the first two digits of the administrative code, including directly administered county-level units. CGAZ ADM1 identifies parents of other ADM2 units, or supplies shared edges where ADM2 is unavailable. No coastlines inferred from administrative polygons. Physical polygons tiled, land relief cropped from SR_50M.', 'sha256':digest(target)}
     note['kashmir']='Four unverified upstream IND/PAK ADM1 units and their assigned internal edges are excluded from the internal map candidate.'
+    note['marineLabels']='Marine label policy in weather-marine-names.json: names keyed by Natural Earth ne_id within the review window, with selected global name corrections and exclusions. Geometry is unchanged.'
     (target.parent/'weather-ground-NOTICE.json').write_text(json.dumps(note,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
     print('Built',target.stat().st_size,note['sha256'],flush=True)
 
