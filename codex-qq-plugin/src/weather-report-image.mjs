@@ -205,10 +205,20 @@ function dailyAdvice(c, analysis, firstDay) {
   const ink = danger ? '#922036' : '#704437';
   rect(c, 40, 357, 360, 42, danger ? '#fff0f0' : '#f5e7d9', 12);
   if (analysis.status !== 'complete') {
-    text(c, firstDay + '预报数据不足，暂不评级', 52, 383, 13, ink, 600);
+    const rated = analysis.periods.find(row => row.status === 'complete');
+    const unrated = analysis.periods.filter(row => row.status !== 'complete');
+    const summary = rated ? `${firstDay}仅${rated.name}已评级 · ${number(rated.displayScore)} 分 · ${rated.gold ? '夯中夯' : rated.character}`
+      : `${firstDay}暂不评级`;
+    text(c, [summary, analysis.snowNotice].filter(Boolean).join(' · '), 52, 375, 13, ink, 650, { maxWidth: 336 });
+    const reason = unrated.length === 2 && unrated[0].reason === unrated[1].reason ? unrated[0].reason
+      : unrated.map(row => row.name + ' ' + row.reason).join(' · ');
+    text(c, reason, 52, 391, 10, ink, 400, { maxWidth: 336 });
     return;
   }
   const score = number(analysis.displayScore) + ' 分';
+  const separateSnowLine = reasons.length > 0 && Boolean(analysis.snowNotice);
+  c.save();
+  if (separateSnowLine) c.translate(0, -6);
   let adviceX = 52, advice;
   if (danger || suffix === '不宜户外活动') {
     advice = firstDay + word + '不宜户外活动';
@@ -225,14 +235,14 @@ function dailyAdvice(c, analysis, firstDay) {
     advice = suitableHalfDay ? '户外活动' : suffix;
   }
   text(c, advice, adviceX, 383, 14, ink, 650);
-  if (reasons.length) {
+  if (reasons.length || analysis.snowNotice) {
     c.save();
     c.font = '650 14px ' + FONT;
     const reasonX = adviceX + c.measureText(advice).width + 6;
     c.font = '700 16px ' + MONO;
     const reasonWidth = 388 - c.measureText(score).width - 8 - reasonX;
     c.font = '500 11px ' + FONT;
-    let label = reasons.join('、');
+    let label = reasons.length ? reasons.join('、') : analysis.snowNotice;
     if (danger && reasons.length > 1 && c.measureText(label).width > reasonWidth) {
       label = reasons[0] + '等 ' + reasons.length + ' 项';
     }
@@ -240,6 +250,8 @@ function dailyAdvice(c, analysis, firstDay) {
     text(c, label, reasonX, 383, 11, ink, 500, { maxWidth: reasonWidth });
   }
   text(c, score, 388, 383, 16, ink, 700, { mono: true, align: 'right' });
+  c.restore();
+  if (separateSnowLine) text(c, analysis.snowNotice, 52, 394, 10, ink, 500);
 }
 
 function exercise(c, analysis, city, y) {
@@ -258,8 +270,11 @@ function exercise(c, analysis, city, y) {
     text(c, row.name, 48, yy + 24, 13, S.ink, 650);
     text(c, String(row.startHour).padStart(2, '0') + ':00–' + String(row.endHour).padStart(2, '0') + ':00', 88, yy + 23, 10, S.muted, 400, { mono: true });
     text(c, row.status === 'complete' ? number(row.displayScore) + ' 分 · ' + (row.gold ? '夯中夯' : row.character) : '暂不评级', 392, yy + 24, 12, style.ink, 650, { mono: true, align: 'right' });
-    text(c, d ? '云量 ' + Math.round(d.cloudMean) + '% · PM2.5预报峰值 ' + number(d.pm25Peak) + ' μg/m³ · 雨量 ' + d.rainTotal.toFixed(1) + ' mm' : '不以缺测值推算户外指数', 48, yy + 46, 9.7, '#6f625d', 400, { maxWidth: 344 });
-    text(c, row.reason, 48, yy + 66, 10.5, analysis.dailyDanger?'#b51d31':style.ink, 500, { maxWidth: 344 });
+    if (d) {
+      const rain = d.rainTotal === null ? '雨量数据不全' : '雨量 ' + d.rainTotal.toFixed(1) + ' mm';
+      text(c, '云量 ' + Math.round(d.cloudMean) + '% · PM2.5预报峰值 ' + number(d.pm25Peak) + ' μg/m³ · ' + rain, 48, yy + 46, 9.7, '#6f625d', 400, { maxWidth: 344 });
+    }
+    text(c, row.reason, 48, yy + (d ? 66 : 51), 10.5, analysis.dailyDanger?'#b51d31':style.ink, 500, { maxWidth: 344 });
   });
   return y + 244;
 }
@@ -275,7 +290,10 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   const s = model.weatherSeries[0], air = model.airSeries, today = s.temperatureC.slice(0, 24);
   const weather = inputs.weather[0];
   const visualCrossing = weather?.source?.model==='ecmwf_2'&&weather.source.provider==='Visual Crossing';
-  const airSource = inputs.air?.source?.model==='daily_selection'?inputs.air.source.name:inputs.air?.source?.model==='gefs_aerosols'?'NOAA GEFS-Aerosols':inputs.airSources??'CAMS / ECMWF';
+  const weatherSource = visualCrossing ? 'ECMWF / Visual Crossing' : weather?.source?.model === 'ecmwf_ifs' ? 'ECMWF IFS / Open-Meteo' : weather ? '来源未标注' : '未获取';
+  const airModel = inputs.air?.source?.model;
+  const airSource = airModel === 'daily_selection' ? inputs.air.source.name : airModel === 'gefs_aerosols' ? 'NOAA GEFS-Aerosols'
+    : ['cams_global','cams_europe'].includes(airModel) ? 'CAMS / ECMWF' : inputs.air ? '来源未标注' : '未获取';
   const archiveTime = Date.parse(weather?.archiveFetchedAt);
   const firstDay=model.dayLabels[0]==='今天'?'今日':model.dayLabels[0];
   const condition=weatherReportCondition(inputs.weather[0],model.date);
@@ -305,8 +323,9 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
 
   text(c, `${s.name}天气`, 20, 76, 30, S.ink, 750, { maxWidth: 210 });
   text(c, `${model.date.slice(5).replace('-', '.')} — ${model.nextDate.slice(5).replace('-', '.')}`, 20, 102, 10.5, S.muted, 500, { mono: true });
-  text(c, `${model.dayLabels[0]} 00:00 — ${model.dayLabels[1]} 24:00`, 20, 125, 10, '#7a8982');
-  text(c, '模型预报 · UTC+8', 20, 141, 9.5, '#7a8982');
+  text(c, `${model.dayLabels[0]} 00:00 — ${model.dayLabels[1]} 24:00 · 北京时间`, 20, 118, 10, S.muted);
+  text(c, '天气来源 · ' + weatherSource, 20, 134, 10, S.muted, 500, { maxWidth: 218 });
+  text(c, 'PM2.5 来源 · ' + airSource, 20, 148, 10, S.muted, 500, { maxWidth: 218 });
 
   c.translate(0, 31);
 
@@ -326,7 +345,7 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   if(!condition)text(c,'天气类型缺数据',362,220,10,'#dcebe6',500,{align:'center',maxWidth:84});
   const rainNote = todayRain === null ? `${firstDay}降水数据不完整` : todayRain > 0 ? `${firstDay}有降水，出门记得带伞` : `${firstDay}暂无明显降水`;
   const airNote = todayPeak === null ? 'PM2.5 数据暂缺' : `PM2.5 峰值 ${number(todayPeak)} μg/m³`;
-  wrap(c, `${rainNote}；${airNote}。`, 40, 263, 360, 12.5, '#e7f1ee', 18, 2);
+  wrap(c, analysis.snowNotice ? airNote + '。' : `${rainNote}；${airNote}。`, 40, 263, 360, 12.5, '#e7f1ee', 18, 2);
   const wind = inputs.weather[0]?.windBrief?.[0]?.split('·')[0]?.trim() || '缺数据';
   [['降水', `${number(todayRain)} mm`], ['风', wind], ['湿度', range(s.humidityPct.slice(0, 24), '%')]].forEach(([label, value], i) => {
     const x = 40 + i * 122;
@@ -345,7 +364,7 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
     emptyCard(c,435,'温度趋势','ECMWF IFS',inputs.weatherUnavailable);
     c.translate(0,compact-308);
   }else{
-    card(c, 435, 308, '01', '温度趋势', visualCrossing?'ECMWF / Visual Crossing':'ECMWF IFS / Open-Meteo');
+    card(c, 435, 308, '01', '温度趋势', weatherSource);
     text(c, `${firstDay}最低`, 36, 497, 10, '#7b8983'); text(c, `${firstDay}最高`, 128, 497, 10, '#7b8983');
     text(c, `${number(low)}°C`, 36, 523, 20, low === null ? S.muted : temperatureTextColor(low), 650, { mono: true });
     text(c, `${number(high)}°C`, 128, 523, 20, high === null ? S.muted : temperatureTextColor(high), 650, { mono: true });
@@ -358,7 +377,7 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   }
 
   if(emptyAir){
-    emptyCard(c,759,'空气质量',airSource,inputs.airUnavailable);
+    emptyCard(c,759,'空气质量',inputs.air ? airSource : inputs.airSources ?? 'CAMS / ECMWF',inputs.airUnavailable);
     c.translate(0,compact-311);
   }else{
     card(c, 759, 311, '02', '空气质量', airSource, '#9b4155');
@@ -376,7 +395,7 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
     emptyCard(c,1086,'降水与云量','ECMWF IFS',inputs.weatherUnavailable);
     c.translate(0,compact-311);
   }else{
-    card(c, 1086, 311, '03', '降水与云量', visualCrossing?'ECMWF / Visual Crossing':'ECMWF IFS');
+    card(c, 1086, 311, '03', '降水与云量', weatherSource);
     rect(c, 36, 1138, 368, 211, '#ffffff', 14, S.border);
     rect(c, 51, 1156, 15, 3, S.cloud, 1); text(c, '云量', 74, 1162, 11, '#6b6b6b');
     rect(c, 155, 1152, 6, 10, S.rain, 2); text(c, '降水概率', 169, 1162, 11, '#356f9f');
@@ -393,15 +412,14 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
 
   if (analysis) exercise(c, analysis, s.name, 1410);
   c.strokeStyle = S.border; c.lineWidth = 1; c.beginPath(); c.moveTo(20, footer); c.lineTo(420, footer); c.stroke();
-  text(c, visualCrossing?`天气 ECMWF / Visual Crossing Weather · PM2.5 ${airSource}`:
-    `温度 / 降水 / 云量：ECMWF IFS · PM2.5：${airSource}`, 20, footer + 19, 9, '#7b8983');
+  text(c, `气象：${weatherSource} · PM2.5：${airSource}`, 20, footer + 19, 9, S.muted, 400, { maxWidth: 400 });
   const fetched = Date.parse(s.fetchedAt), airFetched = Date.parse(air.fetchedAt);
   text(c, `数据获取：${s.name}${Number.isFinite(inputs.places?.[0]?.latitude) && Number.isFinite(inputs.places[0].longitude) ? '（'+inputs.places[0].latitude.toFixed(3)+', '+inputs.places[0].longitude.toFixed(3)+'）' : ''} ${Number.isFinite(fetched) ? localTime(fetched).slice(5).replace('T', ' ') : '未获取'} · 空气 ${Number.isFinite(airFetched) ? localTime(airFetched).slice(11) : '未获取'}`, 20, footer + 39, 9, '#7b8983');
   if(visualCrossing){
     const archived=Number.isFinite(archiveTime)?' · 凌晨预报存于昨晚 '+localTime(archiveTime).slice(11):'';
     text(c, '降水概率 ECMWF ENS / Open-Meteo'+archived, 20, footer + 58, 9, '#7b8983');
   }else{
-    text(c, inputs.places?.some(p=>/^(osm-|landmark-)/.test(p.id)) ? '代表坐标 · 地名 © OpenStreetMap contributors / Wikimedia' : '模型预报，非实测 · 北京时间 · open-meteo.com', 20, footer + 58, 9, '#7b8983', {maxWidth:400});
+    text(c, inputs.places?.some(p=>/^(osm-|landmark-)/.test(p.id)) ? '代表坐标 · 地名 © OpenStreetMap contributors / Wikimedia' : '模型预报 · 北京时间 UTC+8', 20, footer + 58, 9, S.muted, 400, { maxWidth: 400 });
   }
   if (analysis) text(c, (analysis.dailyDanger?'户外指数 · 全天清零':'户外指数 · 单时段取该时段分，全天取上下午平均分')+
     (analysis.warningPartial?' · 官方红色预警覆盖不完整':''), 20, footer + 76, 9, '#7b8983');

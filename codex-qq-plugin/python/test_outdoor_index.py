@@ -188,10 +188,63 @@ class OutdoorIndexTests(unittest.TestCase):
         self.assertNotIn('causes', self.invoke()['recommendation'])
 
     def test_missing_or_unrated_weather_is_not_zero_or_good(self):
-        for changes in [dict(pm25=None),dict(code=95),dict(code=71)]:
+        for changes in [dict(pm25=None),dict(code=95),dict(code=66)]:
             self.assertEqual(self.invoke(**changes)['status'],'unknown')
         data=sample(); data['hours'].pop()
         self.assertEqual(outdoor_index.invoke(data)['status'],'unknown')
+
+    def test_regular_snow_waives_all_rain_penalties_and_describes_the_forecast_evidence(self):
+        for code in (71, 73, 75, 77, 85, 86):
+            result = self.invoke(code=code, cloud=100, pm25=30.0)
+            self.assertEqual(result['score'], self.invoke(cloud=100, pm25=30.0)['score'])
+            self.assertEqual(result['snowNotice'], '有概率降雪')
+            self.assertIn('有概率降雪', result['periods'][0]['reason'])
+        self.assertEqual(self.invoke(code=73, rain=0.1, snowfallCm=0.07)['snowNotice'], '有降雪')
+        data = sample(code=63, rain=3.0)
+        night = dict(data['hours'][0], time='2026-11-03T23:00:00+08:00', code=71)
+        data['hours'].append(night)
+        snow = outdoor_index.invoke(data)
+        self.assertTrue(snow['gold'])
+        self.assertTrue(all(p['score']==100 and p['deductions']['rain']==0 and p['conditions']['rainTotal']==18
+                            for p in snow['periods']))
+        night['time'] = '2026-11-04T00:00:00+08:00'
+        rain = outdoor_index.invoke(data)
+        self.assertEqual(rain['score'], 0)
+        self.assertNotIn('snowNotice', rain)
+
+    def test_daily_snow_summary_and_missing_rain_do_not_hide_an_independent_hazard(self):
+        data = dict(sample(code=3, rain=None), daily_weather_code=85)
+        result = outdoor_index.invoke(data)
+        self.assertEqual(result['snowNotice'], '有概率降雪')
+        self.assertTrue(result['gold'])
+        self.assertIsNone(result['periods'][0]['conditions']['rainTotal'])
+        red = outdoor_index.invoke(dict(data, red_hazards=['暴雨']))
+        self.assertEqual(red['score'], 0)
+        self.assertEqual(red['snowNotice'], '有概率降雪')
+        self.assertEqual(red['dailyDanger']['reasons'], ['暴雨红色预警'])
+        self.assertEqual(self.invoke(code=73, pm25=201, rain=3)['score'], 0)
+        self.assertEqual(self.invoke(code=73, wind=25, rain=3)['score'], 0)
+
+    def test_blizzard_uses_snow_water_totals_and_only_rates_affected_periods_zero(self):
+        def result(amount, source, **extra):
+            packet = sample()
+            packet['snow_source'] = source
+            packet['hours'][2].update(code=75, snowfallCm=amount, **extra)
+            return outdoor_index.invoke(packet)
+        self.assertGreater(result(4.19, 'Open-Meteo')['score'], 0)
+        snow = result(4.2, 'Open-Meteo')
+        self.assertEqual([r['score'] for r in snow['periods']], [0, 100])
+        self.assertIn('暴雪', snow['periods'][0]['reason'])
+        self.assertNotIn('dailyDanger', snow)
+        self.assertEqual(result(9, 'Visual Crossing', precipitationMm=1)['periods'][0]['score'], 100)
+        self.assertEqual(result(1, 'Visual Crossing', precipitationMm=6)['periods'][0]['score'], 0)
+        packet = sample()['hours'][0]
+        # Each 12-hour window below 6 mm, full day exactly 10 mm.
+        rows = [dict(packet, time=f'2026-11-03T{h:02}:00:00+08:00', snowfallCm=7.0 / 24) for h in range(24)]
+        params = dict(date='2026-11-03', hours=rows, snow_source='Open-Meteo')
+        self.assertEqual(outdoor_index.invoke(params)['score'], 0)
+        rows[-1]['snowfallCm'] = None
+        self.assertEqual(outdoor_index.invoke(params)['score'], 100)
 
     def test_first_day_isolated_and_invalid_packet_rejected(self):
         data=sample()

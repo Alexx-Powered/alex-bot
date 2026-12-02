@@ -94,6 +94,22 @@ class WorkerStaticWeatherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid hourly series"):
                 forecast.cams(BEIJING, START, NOW)
 
+    def test_ifs_transport_fallback_reuses_valid_metadata_and_identical_model_and_time_range(self):
+        from urllib.error import HTTPError
+        meta, data = metadata(), provider_data()
+        with patch.object(forecast, "get_json", side_effect=[meta, OSError("TLS"), meta, OSError("TLS"), data]) as get:
+            wx = forecast.forecast(BEIJING, START, NOW)
+        direct, alternate = get.call_args_list[-2:]
+        self.assertEqual(alternate.args[0], "https://api.open-meteo.com/v1/forecast")
+        self.assertEqual(alternate.args[1], direct.args[1])
+        self.assertEqual(alternate.args[1]["models"], "ecmwf_ifs")
+        self.assertEqual(wx["source"]["provider"], "Open-Meteo")
+        with HTTPError(direct.args[0], 429, "rate limited", {}, None) as limited:
+            with patch.object(forecast, "get_json", side_effect=[meta, OSError("TLS"), meta, limited]) as get:
+                with self.assertRaises(HTTPError):
+                    forecast.forecast(BEIJING, START, NOW)
+                self.assertEqual(get.call_count, 4)
+
     def test_location_selection_uses_fixed_identity_and_caches_selected_dynamic_place(self):
         place = forecast.resolve_place("桦皮岭")
         self.assertEqual(forecast.resolve_place(f"桦皮岭（{place['id']}）"), place)

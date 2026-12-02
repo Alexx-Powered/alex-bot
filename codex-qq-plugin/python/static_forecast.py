@@ -10,6 +10,7 @@ from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
@@ -183,7 +184,7 @@ def resolve_place(query):
     raise ValueError("LOCATION_SOURCE_UNAVAILABLE" if failed and not amap_miss else "LOCATION_NOT_FOUND")
 
 
-def hourly_source(endpoint, meta_url, place, start, now, fields, max_age, params, *, air=False):
+def hourly_source(endpoint, meta_url, place, start, now, fields, max_age, params, *, air=False, transport_fallback=None):
     meta = get_json(meta_url, now=now)
     times = [meta[k] for k in ("last_run_initialisation_time", "last_run_availability_time", "data_end_time")]
     if any(type(t) is not int or not 0 < t < 253402214400 for t in times):
@@ -195,7 +196,14 @@ def hourly_source(endpoint, meta_url, place, start, now, fields, max_age, params
         raise OutsideWindow()
     params = dict(params, latitude=place["latitude"], longitude=place["longitude"], timezone=ZONENAME,
                   hourly=",".join(fields), start_date=start.date(), end_date=min(end, start+(47 if air else 48)*HOUR).date())
-    data = get_json(endpoint, params, now=now)
+    try:
+        data = get_json(endpoint, params, now=now)
+    except HTTPError:
+        raise
+    except OSError:
+        if transport_fallback is None:
+            raise
+        data = get_json(transport_fallback, params, now=now, timeout=5)
     if data["timezone"] != ZONENAME or data["utc_offset_seconds"] != 28800:
         raise ValueError("invalid timezone")
     series = data["hourly"]
@@ -231,7 +239,8 @@ def forecast(place, start, now):
         try:
             rows, data = hourly_source(endpoint, meta, place, start, now, FIELDS, 24,
                                        dict(models="ecmwf_ifs", daily="weather_code", wind_speed_unit="ms",
-                                            temperature_unit="celsius", precipitation_unit="mm"))
+                                            temperature_unit="celsius", precipitation_unit="mm"),
+                                       transport_fallback="https://api.open-meteo.com/v1/forecast" if index == len(SOURCES)-1 else None)
             break
         except OutsideWindow:
             raise

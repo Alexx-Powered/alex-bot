@@ -160,8 +160,13 @@ def card_inputs(place, start, now, performance):
         hours.append(dict(time=(start+i*HOUR).isoformat(), cloud=row.get("cloudCoverPct"),
                           pm25=air["hourly"][i]["pm25"] if air else None, wind=row.get("windSpeedMs"),
                           gust=row.get("windGustMs"), rain=row.get("rainMm"), code=row.get("weatherCode"),
+                          snowfallCm=row.get("snowfallCm"), precipitationMm=row.get("precipitationMm"),
                           observed=(measured or {}).get(i)))
-    score = outdoor_index.invoke(dict(date=day,hours=hours,red_hazards=info.get("hazards",[])))
+    provider = ((wx or {}).get("source") or {}).get("provider")
+    summary = (wx or {}).get("weatherSummary") or {}
+    score = outdoor_index.invoke(dict(date=day,hours=hours,red_hazards=info.get("hazards",[]),
+                                      daily_weather_code=summary.get("code") if summary.get("date") == day else None,
+                                      snow_source=provider if provider in ("Open-Meteo", "Visual Crossing") else None))
     score.update(city=place["id"])
     if not info.get("ok") or info.get("partial"):
         score["warningPartial"] = True

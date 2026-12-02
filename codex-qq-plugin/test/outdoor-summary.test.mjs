@@ -63,6 +63,35 @@ test('real LangChain bridge scores first day and rejects mismatched or incomplet
   assert.equal(validOutdoorIndex({...result,date:'2026-11-04'},input.date,input.city),false);
 });
 
+test('weekend card identifies both sources, uses the Chinese footer font and keeps a known afternoon score', async t => {
+  const input = sample('2026-12-05');
+  input.weather.source = {model:'ecmwf_ifs',provider:'Open-Meteo'};
+  input.air.source = {model:'gefs_aerosols'};
+  Object.assign(input.weather.hourly[8], {weatherCode:73, snowfallCm:0.28});
+  const evaluate = () => summarizeOutdoor({...input,warning:{hazards:[]}});
+  const snowy = await evaluate();
+  assert.equal(snowy.periods[0].score, snowy.periods[1].score);
+  input.weather.hourly[8].snowfallCm = 4.2;
+  assert.equal((await evaluate()).periods[0].score, 0);
+  input.weather.hourly[8].snowfallCm = null;
+  input.weather.hourly[8].weatherCode = 95;
+  const partial = await evaluate();
+  assert.equal(partial.periods[0].status, 'unknown');
+  assert.equal(partial.periods[1].status, 'complete');
+  const context = Object.getPrototypeOf(createCanvas(1,1).getContext('2d')), draw = context.fillText;
+  const fonts = new Map();
+  t.mock.method(context, 'fillText', function(label) {
+    fonts.set(label, this.font);
+    return draw.apply(this, arguments);
+  });
+  await renderWeatherReportImage({inputs:{date:input.date,cities:[input.city],weather:[input.weather],air:input.air,
+    outdoorIndex:partial,now:Date.parse('2026-12-02T14:34:00+08:00')}});
+  assert.ok(fonts.has('天气来源 · ECMWF IFS / Open-Meteo'));
+  assert.ok(fonts.has('PM2.5 来源 · NOAA GEFS-Aerosols'));
+  assert.match(fonts.get('模型预报 · 北京时间 UTC+8'), /9px .*?(Weather Noto|Alex CJK)/);
+  assert.ok([...fonts.keys()].some(label => String(label).includes('仅下午已评级 · ' + partial.periods[1].displayScore + ' 分')));
+});
+
 test('a windy forecast with no air source reaches the card with a grade and no invented PM2.5 peak',async()=>{
   const input=sample();
   for(const row of input.weather.hourly)row.windSpeedMs=3.4;
@@ -71,6 +100,34 @@ test('a windy forecast with no air source reaches the card with a grade and no i
   assert.equal(result.score,97.5);
   assert.ok(result.periods.every(p=>p.conditions.pm25Peak===null));
   assert.ok(validOutdoorIndex(result,input.date,input.city));
+});
+
+test('daily outdoor advice renders the snow evidence and preserves the hours and dates of rain measurements', async t => {
+  const input = sample('2026-12-05'), now = Date.parse('2026-12-02T14:34:00+08:00');
+  for (const hr of input.weather.hourly) Object.assign(hr, {rainMm:3, weatherCode:63, precipitationProbabilityPct:100});
+  const ctx = Object.getPrototypeOf(createCanvas(1,1).getContext('2d')), draw = ctx.fillText;
+  const labels = new Map();
+  t.mock.method(ctx,'fillText',function(value,x,y) {
+    if (y===383) labels.set(value,x);
+    return draw.apply(this,arguments);
+  });
+  const rate = () => summarizeOutdoor({...input,warning:{hazards:[]}});
+  input.weather.weatherSummary = {date:'2026-12-06',code:73};
+  assert.equal((await rate()).score,0);
+  input.weather.weatherSummary.date = input.date;
+  input.weather.hourly[8].rainMm = null;
+  for (const [amount,notice] of [[null,'有概率降雪'],[0.28,'有降雪']]) {
+    input.weather.hourly[23].snowfallCm = amount;
+    const index = await rate();
+    assert.equal(index.snowNotice,notice);
+    assert.equal(index.periods[0].conditions.rainTotal,null);
+    assert.equal(index.periods[1].conditions.rainTotal,18);
+    assert.ok(index.periods.every(p=>p.deductions.rain===0));
+    labels.clear();
+    await renderWeatherReportImage({inputs:{date:input.date,cities:[input.city],weather:[input.weather],air:input.air,now,outdoorIndex:index}});
+    assert.ok(labels.get('宜户外活动') < labels.get(notice));
+    assert.ok(labels.get(notice) < labels.get(index.displayScore + ' 分'));
+  }
 });
 
 test('report applies official reds independently of forecasts and deduplicates the pollution reason',async t=>{

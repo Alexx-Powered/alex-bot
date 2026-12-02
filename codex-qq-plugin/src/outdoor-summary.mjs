@@ -24,6 +24,7 @@ export function validOutdoorIndex(value,date,city) {
     row.gold===(row.grade==='gold');
   if (!value||value.date!==date||value.city!==city||!['complete','unknown'].includes(value.status)||
       !Array.isArray(value.periods)||value.periods.length!==2) return false;
+  if (value.snowNotice !== undefined && !['有降雪','有概率降雪'].includes(value.snowNotice)) return false;
   const danger=value.dailyDanger;
   if(danger&&(!Array.isArray(danger.reasons)||!danger.reasons.length||danger.reasons.length>97||
     !danger.reasons.every(safeText)||value.status!=='complete'||value.score!==0||value.grade!=='poor'))return false;
@@ -35,7 +36,9 @@ export function validOutdoorIndex(value,date,city) {
     if(danger&&!d)return true;
     return row.status==='complete'&&rating(row)&&d&&finite(d.cloudMean)&&d.cloudMean>=0&&d.cloudMean<=100&&
       (d.pm25Peak===null||(finite(d.pm25Peak)&&d.pm25Peak>=0&&d.pm25Peak<=5000))&&
-      ['windPeak','gustPeak','rainTotal','rainPeak','wetHours'].every(k=>finite(d[k])&&d[k]>=0);
+      ['windPeak','gustPeak'].every(k=>finite(d[k])&&d[k]>=0)&&
+      (['rainTotal','rainPeak','wetHours'].every(k=>finite(d[k])&&d[k]>=0)||
+        (Boolean(value.snowNotice)&&['rainTotal','rainPeak','wetHours'].every(k=>d[k]===null)));
   })) return false;
   const recommendation=value.recommendation;
   if (recommendation?.causes !== undefined && (!Array.isArray(recommendation.causes) ||
@@ -70,7 +73,9 @@ export async function summarizeOutdoor({date,city,weather,air,warning},{schedule
     const time=start+h*3600000,row=forecasts.get(time);
     return {time:date+'T'+String(h).padStart(2,'0')+':00:00+08:00',
       observed:observations.get(h)??null,cloud:measured(row?.cloudCoverPct,100),pm25:measured(pollution.get(time)?.pm25,5000),wind:measured(row?.windSpeedMs,150),
-      gust:measured(row?.windGustMs,150),rain:measured(row?.rainMm,1000),code:Number.isInteger(row?.weatherCode)?measured(row.weatherCode,99):null};
+      gust:measured(row?.windGustMs,150),rain:measured(row?.rainMm,1000),
+      snowfallCm:measured(row?.snowfallCm,1000),precipitationMm:measured(row?.precipitationMm,1000),
+      code:Number.isInteger(row?.weatherCode)?measured(row.weatherCode,99):null};
   });
   return new Promise(resolveResult=>{
     const child=spawn(pythonExecutable(),['-B',resolve(APP_ROOT,'python/outdoor_index.py')],{
@@ -86,6 +91,10 @@ export async function summarizeOutdoor({date,city,weather,air,warning},{schedule
       try {const result={...JSON.parse(output),city,...coverage};finish(validOutdoorIndex(result,date,city)?result:missing());}
       catch {finish(missing());}
     });
-    child.stdin.end(JSON.stringify({date,hours,red_hazards:warning?.hazards||[]})+'\n');
+    const provider=weather?.source?.provider;
+    const daily=weather?.weatherSummary;
+    child.stdin.end(JSON.stringify({date,hours,red_hazards:warning?.hazards||[],
+      daily_weather_code:weather?.date===date&&weather.city?.id===city&&daily?.date===date&&Number.isInteger(daily.code)?measured(daily.code,99):null,
+      snow_source:['Open-Meteo','Visual Crossing'].includes(provider)?provider:null})+'\n');
   });
 }
