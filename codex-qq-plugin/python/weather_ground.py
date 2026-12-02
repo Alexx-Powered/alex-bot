@@ -128,29 +128,36 @@ def water_candidates(masks, water, view):
     return candidates
 
 
-def paint_coast(ground, ocean):
-    if ocean.getextrema() != (0, 255):
+def paint_shore(ground, water):
+    if water.getextrema() != (0, 255):
         return
-    # Use the assembled ocean mask so polygon tile seams and the viewport
-    # border never become coastlines. One tone survives either palette extreme.
-    sea_radius = max(1, round(ground.width / 640))
-    with ocean.filter(ImageFilter.MaxFilter(3)) as expanded:
-        with ImageChops.subtract(expanded, ocean) as land_edge:
+    # Use the assembled water mask so polygon tile seams and the viewport
+    # border never become coastlines.
+    with water.filter(ImageFilter.MaxFilter(3)) as expanded:
+        with ImageChops.subtract(expanded, water) as land_edge:
             ground.paste((22, 55, 65, 228), (0, 0), land_edge)
-    with ocean.filter(ImageFilter.MinFilter(2 * sea_radius + 1)) as contracted:
-        with ImageChops.subtract(ocean, contracted) as sea_edge:
-            ground.paste((180, 226, 230, 228), (0, 0), sea_edge)
+    # Fade into the layer's existing water tint, including its transparency.
+    # Erode the full mask so adjacent shores never compound in narrow bays.
+    width = max(2, round(ground.width / 216))
+    remaining = water.copy()
+    for step in range(width):
+        inner = remaining.filter(ImageFilter.MinFilter(3))
+        strength = (1 - step / width) ** 1.5
+        with ImageChops.subtract(remaining, inner) as ring, ring.point(lambda value: round(value * strength)) as blend:
+            ground.paste((72, 103, 114, 208), (0, 0), blend)
+        remaining.close()
+        remaining = inner
+    remaining.close()
 
 
 def ground_layer(area, size, layer):
     view=Viewport(area,size); small_view=Viewport(area,128); labels=[]; masks={}
     with closing(sqlite3.connect(DATABASE.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
         db.execute('PRAGMA cache_size=-384')
-        ocean=Image.new('L',(size,size),255)
-        land_draw=ImageDraw.Draw(ocean)
+        water=Image.new('L',(size,size),255)
+        wet_draw=ImageDraw.Draw(water)
         for _,rings in view.features(db,'land'):
-            paint_polygon(land_draw,view,rings,0,255)
-        water=ocean.copy(); wet_draw=ImageDraw.Draw(water)
+            paint_polygon(wet_draw,view,rings,0,255)
         for kind in ('lake','sea'):
             for name,rings in view.features(db,kind):
                 if kind=='lake':paint_polygon(wet_draw,view,rings,255,0)
@@ -165,9 +172,8 @@ def ground_layer(area, size, layer):
         tone=shade.point([0 if v<204 else 255 for v in range(256)])
         ground=Image.merge('RGBA',(tone,tone,tone,alpha));shade.close();alpha.close();tone.close()
         ground.paste((30,107,151,19 if layer=='cloud' else 53),(0,0),water)
+        paint_shore(ground,water)
         water.close()
-        paint_coast(ground,ocean)
-        ocean.close()
         draw=ImageDraw.Draw(ground)
         ink={'temperature':(35,40,43,139),'cloud':(152,157,160,183)}.get(layer,(229,234,237,145))
         thin=max(1,round(size/900))

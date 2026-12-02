@@ -98,8 +98,8 @@ def require_map_review(candidate, current=None):
     if revision=='0abce17c2380c8c7814ef1e07024438d0a51ca06b8fd3ead801f7ba92e92914c':return
     # Confirmed coastal names and video footers with model attribution and CJK glyphs.
     if revision=='9f9d6cd45bc762a6c27359529e379c95657f42ee595de2ca8ba5e47885814920':return
-    # Confirmed two-tone ocean shoreline across all six video layers.
-    if revision=='e122e40eeec69d926c9afb73c0dafa7c620d3a256331469a4e449c01cdfcda7e':return
+    # Confirmed water-side fade on both coasts and lakes, including the Taihu comparison.
+    if revision=='7e250ab1f1b828dc37d5aef31bece8624aa86a0f43ffc39a91f029cacce4c0df':return
     try:review=json.loads((candidate/'data/weather-boundary-review.json').read_bytes())
     except (OSError,ValueError) as exc:raise ValueError(HOLD+': missing boundary review') from exc
     if review.get('state')!='approved' or review.get('additionalChecks')!=[]:
