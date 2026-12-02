@@ -8,7 +8,7 @@ import zlib
 from contextlib import closing
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 DATABASE = Path(__file__).resolve().parents[1] / 'data/weather-ground.sqlite3'
 _marine_names = json.loads(DATABASE.with_name('weather-marine-names.json').read_bytes())
@@ -128,15 +128,33 @@ def water_candidates(masks, water, view):
     return candidates
 
 
+def paint_coast(ground, ocean):
+    if ocean.getextrema() != (0, 255):
+        return
+    # Use the assembled ocean mask so polygon tile seams and the viewport
+    # border never become coastlines. One tone survives either palette extreme.
+    sea_radius = max(1, round(ground.width / 640))
+    with ocean.filter(ImageFilter.MaxFilter(3)) as expanded:
+        with ImageChops.subtract(expanded, ocean) as land_edge:
+            ground.paste((22, 55, 65, 228), (0, 0), land_edge)
+    with ocean.filter(ImageFilter.MinFilter(2 * sea_radius + 1)) as contracted:
+        with ImageChops.subtract(ocean, contracted) as sea_edge:
+            ground.paste((180, 226, 230, 228), (0, 0), sea_edge)
+
+
 def ground_layer(area, size, layer):
     view=Viewport(area,size); small_view=Viewport(area,128); labels=[]; masks={}
-    water=Image.new('L',(size,size),255); wet_draw=ImageDraw.Draw(water)
     with closing(sqlite3.connect(DATABASE.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)) as db:
         db.execute('PRAGMA cache_size=-384')
-        for kind in ('land','lake','sea'):
+        ocean=Image.new('L',(size,size),255)
+        land_draw=ImageDraw.Draw(ocean)
+        for _,rings in view.features(db,'land'):
+            paint_polygon(land_draw,view,rings,0,255)
+        water=ocean.copy(); wet_draw=ImageDraw.Draw(water)
+        for kind in ('lake','sea'):
             for name,rings in view.features(db,kind):
-                if kind!='sea':paint_polygon(wet_draw,view,rings,0 if kind=='land' else 255,255 if kind=='land' else 0)
-                if kind!='land' and name:
+                if kind=='lake':paint_polygon(wet_draw,view,rings,255,0)
+                if name:
                     key=(kind,name)
                     if key not in masks:masks[key]=Image.new('L',(128,128))
                     paint_polygon(ImageDraw.Draw(masks[key]),small_view,rings,255,0)
@@ -148,8 +166,8 @@ def ground_layer(area, size, layer):
         ground=Image.merge('RGBA',(tone,tone,tone,alpha));shade.close();alpha.close();tone.close()
         ground.paste((30,107,151,19 if layer=='cloud' else 53),(0,0),water)
         water.close()
-        # A shore is the edge of the water fill. Only shared administrative
-        # edges receive a stroke, including real boundaries crossing a lake.
+        paint_coast(ground,ocean)
+        ocean.close()
         draw=ImageDraw.Draw(ground)
         ink={'temperature':(35,40,43,139),'cloud':(152,157,160,183)}.get(layer,(229,234,237,145))
         thin=max(1,round(size/900))

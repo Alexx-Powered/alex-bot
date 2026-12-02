@@ -5,10 +5,35 @@ from contextlib import closing
 from pathlib import Path
 from weather_map import DATA,viewport_data,label_layout,project,overlay
 from weather_video import area,forecast_map,interpolate_forecast_map,N
-from weather_ground import DATABASE,Viewport,ground_layer,relief_image,sea_label
+from weather_ground import DATABASE,Viewport,ground_layer,paint_coast,relief_image,sea_label
 from weather_regions import REGIONS,regional_area
 
 class WeatherMapTests(unittest.TestCase):
+    def test_two_sided_coast_keeps_contrast_across_palettes(self):
+        from PIL import Image, ImageDraw
+        with Image.new('L',(32,24),255) as sea, Image.new('RGBA',sea.size) as coast:
+            # Two touching land tiles reach the top, left and bottom of the view.
+            draw = ImageDraw.Draw(sea)
+            draw.rectangle((0,0,15,11),fill=0)
+            draw.rectangle((0,12,15,23),fill=0)
+            paint_coast(coast,sea)
+            self.assertEqual(coast.getbbox(),(15,0,17,24))
+            for color in ('#ffffff','#121822','#1e6b97','#99a2a4','#c38e47'):
+                with Image.new('RGBA',sea.size,color) as frame:
+                    frame.alpha_composite(coast)
+                    with frame.convert('L') as gray:
+                        self.assertGreater(gray.getpixel((16,12))-gray.getpixel((15,12)),120)
+
+    def test_real_coastal_ground_has_a_keyline_for_each_video_layer(self):
+        region = area(24.48,118.08)
+        for layer in ('wind','temperature','precipitation','pm25','cloud_cover','cloud'):
+            with self.subTest(layer=layer):
+                ground,_ = ground_layer(region,256,layer)
+                with ground:
+                    inks = {color for _,color in ground.getcolors(65536)}
+                    self.assertIn((22,55,65,228),inks)
+                    self.assertIn((180,226,230,228),inks)
+
     def test_marine_import_uses_feature_identity_in_the_reviewed_area(self):
         importer = DATABASE.parents[1]/'scripts/build-weather-ground.py'
         marine_label = runpy.run_path(str(importer))['marine_label']
