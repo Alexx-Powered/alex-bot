@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {atomicJson} from './storage.mjs';
 import {measureSpan} from './telemetry.mjs';
 import {renderWeatherAlert} from './weather-alert-image.mjs';
+import {protectsDelivery, WeatherAlertDeliveryIndex} from './weather-alert-delivery-index.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const validKey=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -34,7 +35,7 @@ export class WeatherAlertsService {
   async init(){
     if(this.#loaded)return;
     if(!this.#load)this.#load=(async()=>{
-      try{const raw=await fs.readFile(this.file,'utf8');if(raw.length>2_000_000)throw Error();this.#state=validate(JSON.parse(raw));}
+      try{const raw=await fs.readFile(this.file,'utf8');if(raw.length>8_000_000)throw Error();this.#state=validate(JSON.parse(raw));}
       catch(error){if(error.code!=='ENOENT'){this.#health.lastCode='ALERT_STORAGE_INVALID';throw fail('ALERT_STORAGE_INVALID');}}
       // A crash after claiming may have sent the image; never replay that claim.
       this.#loaded=true;
@@ -129,28 +130,52 @@ export class WeatherAlertsService {
       const current=target=>!this.#closed&&(this.#epochs.get(target.key)||0)===target.epoch&&
         this.#state.targets[target.key]?.revision===target.revision&&this.#state.targets[target.key]?.enabled&&this.#target(target.key)?.allowed;
       const jobs=[];
+      const priority=new Map();
       for(const target of snapshots)for(const alert of feed.alerts){
         const matches=alert.matches.filter(m=>target.codes.includes(m.area.code));if(!matches.length)continue;
         const key=hash(target.key+':'+alert.fingerprint);
-        jobs.push({target,alert:{...alert,matches},key});
+        const family=alert.deliveryEvent?.family||alert.series;
+        priority.set(family,Math.max(priority.get(family)||0,alert.severity));
+        jobs.push({target,alert:{...alert,matches},key,family});
       }
+      jobs.sort((a,b)=>priority.get(b.family)-priority.get(a.family)||Date.parse(a.alert.publishedAt)-Date.parse(b.alert.publishedAt));
       await this.#write(state=>{
         const retained=state.previous.filter(a=>feed.sourceFailures?.includes(a.sourceKey||(a.series==='beijing:air-pollution'?'beijing_air':'cma')));
         state.previous=[...retained,...feed.alerts.map(a=>({series:a.series,sourceKey:a.sourceKey||'cma',fingerprint:a.fingerprint,severity:a.severity,color:a.color,publishedAt:a.publishedAt}))].slice(0,3000);
         const pending=feed.sourceFailures?.length?{...state.pending}:{};
-        for(const j of jobs)if(!state.history.some(h=>h.key===j.key))pending[j.key]=state.pending[j.key]||{change:j.alert.change==='未变'?'新增':j.alert.change,previousColor:j.alert.previousColor};
+        const history=new Map(state.history.map(row=>[row.key,row]));
+        const migration=new WeatherAlertDeliveryIndex(state.history);
+        for(const j of jobs){
+          const row=history.get(j.key);
+          if(!row)pending[j.key]=state.pending[j.key]||{change:j.alert.change==='未变'?'新增':j.alert.change,previousColor:j.alert.previousColor};
+          else if(!row.observation&&protectsDelivery(row)&&j.alert.deliveryEvent){
+            // Old ledgers have raw hashes only. Match known deliveries against
+            // the current feed before deciding whether a new relay needs sending.
+            row.observation=migration.plan(j.target.key,j.alert).observation;
+            migration.add(row.observation);
+          }
+        }
         state.pending=pending;
       });
       let sent=0,attempted=0;
       const permissionDenied=new Set();
+      const index=new WeatherAlertDeliveryIndex(this.#state.history), coveredRows=[];
+      const recorded=new Set(this.#state.history.map(row=>row.key));
       for(const job of jobs){
-        const {target,key}=job;if(!current(target)||permissionDenied.has(target.key)||this.#state.history.some(h=>h.key===key))continue;
+        const {target,key}=job;if(!current(target)||permissionDenied.has(target.key)||recorded.has(key))continue;
+        const {matches,observation}=index.plan(target.key,job.alert);
+        if(!matches.length){
+          coveredRows.push({key,state:'covered',at:this.now(),observation});
+          recorded.add(key);
+          index.add(observation);
+          continue;
+        }
         if(attempted>=10)break; // Bounded burst; core quotas and serial admission remain authoritative.
-        const event={...job.alert,...this.#state.pending[key],checkedAt:feed.checkedAt};
+        const event={...job.alert,...this.#state.pending[key],matches,checkedAt:feed.checkedAt};
         const image=await measureSpan('warning_render',()=>this.render(event));
         if(!current(target))continue;
         // Claim BEFORE upload. A process crash/unknown send is never automatically replayed.
-        await this.#write(state=>{state.history.push({key,state:'claimed',at:this.now()});state.history=state.history.slice(-4000);});
+        await this.#write(state=>{state.history.push({key,state:'claimed',at:this.now(),observation});state.history=state.history.slice(-4000);});
         const result=await this.core.notifyWeatherAlert({targetKey:target.key,image,idempotencyKey:'weather-alert:'+key,
           authorize:()=>current(target)&&event.matches.some(m=>this.#enabled(target.key,m.area.code)),
           deliveryDeadline:this.now()+120000});
@@ -159,6 +184,9 @@ export class WeatherAlertsService {
           if(retryable.has(result.code)||result.code==='ALERT_CANCELLED')state.history=state.history.filter(h=>h.key!==key);
           else if(h){h.state=result.code==='SENT'?'sent':result.deliveryState||'rejected';h.code=result.code;delete state.pending[key];}
         });
+        const receipt=this.#state.history.find(h=>h.key===key);
+        if(receipt)recorded.add(key);
+        if(receipt?.observation&&protectsDelivery(receipt))index.add(receipt.observation);
         if(result.code==='SENT')sent++;
         if(!retryable.has(result.code)&&result.code!=='ALERT_CANCELLED')attempted++;
         if(!result.ok&&result.code!=='DUPLICATE'){
@@ -167,6 +195,10 @@ export class WeatherAlertsService {
           else break;
         }
       }
+      if(coveredRows.length)await this.#write(state=>{
+        state.history=state.history.concat(coveredRows).slice(-4000);
+        for(const row of coveredRows)delete state.pending[row.key];
+      });
       this.#health.pending=Object.keys(this.#state.pending).length;
       return {ok:true,code:'ALERT_CHECKED',sent,attempted,pending:this.#health.pending,checkedAt:feed.checkedAt};
     }catch(error){this.#health.lastCode=error.code||'ALERT_SOURCE_UNAVAILABLE';return {ok:false,code:this.#health.lastCode,sent:0};}

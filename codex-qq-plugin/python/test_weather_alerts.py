@@ -13,6 +13,34 @@ def warning(code='110108', color='蓝色', stamp='20261108003000', body='预计�
 
 
 class Warnings(unittest.TestCase):
+    def test_upstream_relay_keeps_forecast_threshold_and_explicit_scope(self):
+        def event(code, scope, forecast):
+            row = warning(code, body=f'某气象台继续发布大风蓝色预警信号，预警区域：{scope}。{forecast}。防御指南：注意安全。')
+            return self.parse([row], ['140322'])['alerts'][0]
+        city = event('140300','全市','预计预警区域未来24小时可能出现8级大风')
+        parent = event('140000','太原市、阳泉市','预警区域24小时内可能出现8级大风')
+        other = event('140000','太原市、运城市','预警区域24小时内可能出现8级大风')
+        stronger = event('140322','全县','预计预警区域未来24小时可能出现10级大风')
+        self.assertEqual(parent['deliveryEvent']['relay'], city['deliveryEvent']['relay'])
+        self.assertNotIn('deliveryScope',parent['matches'][0])
+        self.assertIn('deliveryScope',other['matches'][0])
+        self.assertNotEqual(city['deliveryEvent']['relay'],stronger['deliveryEvent']['relay'])
+        self.assertEqual(city['deliveryEvent']['until'] - city['deliveryEvent']['stamp'], 86400)
+
+    def test_dated_cold_outlook_survives_local_phrasing(self):
+        def event(code, text):
+            row=warning(code, body=text)
+            row['headline']='某气象台发布寒潮蓝色预警信号'
+            return self.parse([row], ['320100'])['alerts'][0]['deliveryEvent']
+        a=event('320111','预计7-9日，我区江浦、桥林等地区48小时日最低气温将下降7~9℃，9-10日早晨最低气温1～3℃，请注意防范。')
+        b=event('320116','7日到9日，我区竹镇、马鞍48小时日最低气温将下降7℃到9℃，9日到10日早晨最低气温0℃到2℃，请注意防范。')
+        self.assertEqual(a['relay'],b['relay'])
+        self.assertTrue(a['regional'])
+        self.assertEqual((a['low'],b['low']),([1,3],[0,2]))
+        self.assertEqual(datetime.fromtimestamp(b['until'],TZ).day,11)
+        changed=event('320116','预计10-12日，我区竹镇、马鞍48小时日最低气温将下降7~9℃，12-13日早晨最低气温0～2℃。')
+        self.assertNotEqual(b['relay'],changed['relay'])
+
     def test_report_matches_time_scope_and_uses_latest_effective_level(self):
         from outdoor_warnings import report_red_hazards
         area=areas()['110108']

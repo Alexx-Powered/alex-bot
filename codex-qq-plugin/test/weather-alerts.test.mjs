@@ -10,6 +10,7 @@ import {WeatherAlertsService,WeatherAlertWorker} from '../src/weather-alerts.mjs
 import {defaultGroupFeatures} from '../src/group-features.mjs';
 import {renderWeatherAlert,weatherAlertHeading} from '../src/weather-alert-image.mjs';
 import {QQAdapter} from '../src/qq-adapter.mjs';
+import {WeatherAlertDeliveryIndex} from '../src/weather-alert-delivery-index.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const area={code:'110108',name:'北京市·海淀',province:'北京市',level:'district'};
 const image={buffer:Buffer.alloc(16),mimeType:'image/png'};
@@ -54,6 +55,82 @@ test('source failure preserves existing dedup and reports unhealthy, no made-up 
   const a=await setup();try{await a.service.configure({targetKey:a.target.key,operation:'add',query:'海淀'});await a.service.poll();a.fail();
     assert.equal((await a.service.poll()).ok,false);assert.equal(a.messages.length,1);assert.equal((await a.service.status()).health.lastCode,'ALERT_SOURCE_UNAVAILABLE');
   }finally{await a.close();}
+});
+
+const baseEvent={family:'p0007',station:'11000041600000',stage:'黄色',detail:'原始正文',relay:'8级风',stamp:100,until:200,low:null};
+const edition=(n,fields={})=>({...warning(n),deliveryEvent:{...baseEvent,...fields},
+  publishedAt:new Date((fields.stamp??baseEvent.stamp)*1000).toISOString()});
+
+test('existing raw receipt seeds a target episode; relays stay silent through restart, closure and reissue still send',async()=>{
+  const a=await setup();
+  let service=a.service;
+  try{
+    await service.configure({targetKey:a.target.key,operation:'add',query:'海淀'});
+    await service.poll(); // Old, raw-hash-only ledger.
+    const poll=a.worker.run.bind(a.worker);
+    const city={station:'11010841600000',detail:'本地正文',stamp:108,until:208};
+    let alerts=[edition(2,city),edition(1)];
+    a.worker.run=async p=>p.action==='poll'?{ok:true,schema:'weather.alerts.v1',alerts,sourceCount:alerts.length}:poll(p);
+    assert.equal((await service.poll()).sent,0);
+    const persisted=JSON.parse(await fs.readFile(path.join(a.home,'.private/weather-alerts.json'),'utf8'));
+    assert.deepEqual(persisted.history.map(h=>h.state),['sent','covered']);
+    assert.deepEqual(persisted.pending,{});
+    service.close();
+    service=new WeatherAlertsService({home:a.home,core:a.core,worker:a.worker,adapter:{status:()=>({state:'connected'})},render:async()=>image});
+    assert.equal((await service.poll()).sent,0);
+    alerts=[edition(3,{...city,stage:'解除黄色',stamp:120})];
+    assert.equal((await service.poll()).sent,1);
+    alerts=[edition(4,{...city,stamp:135})];
+    assert.equal((await service.poll()).sent,1);
+  }finally{service.close();await a.close();}
+});
+
+test('episode matching isolates targets, places and local storms, and keeps first validity and temperature as anchors',()=>{
+  const index=new WeatherAlertDeliveryIndex([]);
+  const plan=(fields={},codes=['320100'],target='group')=>{
+    const event={...baseEvent,...fields};
+    const decision=index.plan(target,{deliveryEvent:event,matches:codes.map(code=>({area:{code}}))});
+    index.add(decision.observation);
+    return decision.matches.map(m=>m.area.code);
+  };
+  const first={station:'32011141600000',low:[0,2],regional:true};
+  const next={station:'32011641600000',low:[1,3],regional:true,stamp:105,until:205};
+  assert.deepEqual(plan(first),['320100']);
+  assert.deepEqual(plan(next,['320100','320116']),['320116']);
+  assert.deepEqual(plan(next,['320100'],'other group'),['320100']);
+  assert.deepEqual(plan({...next,station:'32011741600000',low:[2,4],stamp:110}),['320100']);
+  assert.deepEqual(plan({...next,stamp:209,until:309}),['320100']);
+  assert.deepEqual(plan({...next,stage:'橙色',stamp:215}),['320100']);
+  assert.deepEqual(plan({...next,stage:'黄色',stamp:220}),['320100']);
+  assert.deepEqual(plan({...next,detail:'风险变化',relay:'10级风',stamp:225}),['320100']);
+  const local={family:'p0008',station:'32011141600000',regional:false};
+  assert.deepEqual(plan(local),['320100']);
+  assert.deepEqual(plan({...local,station:'32011641600000'}),['320100']);
+});
+
+test('an uncertain send covers relays; an explicit rejection or paused attempt does not',async()=>{
+  for(const [code,deliveryState,expected] of [['QQ_SEND_TIMEOUT','uncertain',0],['QQ_TARGET_PERMISSION_DENIED','rejected',1],['PAUSED',undefined,1]]){
+    const a=await setup();
+    try{
+      await a.service.configure({targetKey:a.target.key,operation:'add',query:'海淀'});
+      let alerts=[edition(1)],calls=0;
+      a.worker.run=async()=>({ok:true,schema:'weather.alerts.v1',alerts});
+      a.core.notifyWeatherAlert=async()=>++calls===1?{ok:false,code,deliveryState}:{ok:true,code:'SENT'};
+      await a.service.poll();
+      alerts=[edition(2,{station:'11010841600000',stamp:112})];
+      assert.equal((await a.service.poll()).sent,expected,code);
+      assert.equal(calls,1+expected,code);
+    }finally{await a.close();}
+  }
+});
+
+test('a later relay cannot prolong an episode beyond the first outlook',()=>{
+  const index=new WeatherAlertDeliveryIndex([]);
+  for(const [station,stamp,until,expected] of [['110000',100,200,1],['110108',180,280,0],['110108',201,301,1]]){
+    const result=index.plan('group',edition(1,{station:station+'41600000',stamp,until}));
+    assert.equal(result.matches.length,expected);
+    index.add(result.observation);
+  }
 });
 test('persisted pre-send claim after crash is never automatically replayed',async()=>{
   const a=await setup();try{await a.service.configure({targetKey:a.target.key,operation:'add',query:'海淀'});

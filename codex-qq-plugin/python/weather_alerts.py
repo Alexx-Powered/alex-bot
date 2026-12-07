@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
+from weather_alert_event import delivery_event, delivery_scope
 
 SOURCE = 'https://weather.cma.cn/api/alarm'
 TZ = timezone(timedelta(hours=8))
@@ -191,8 +192,13 @@ def decorate(values,codes,previous=None):
                        '升级' if a['severity'] > prior.get('severity', 0) else
                        '降级' if a['severity'] < prior.get('severity', 0) else '更新')
         a['previousColor'] = prior.get('color') if prior else None
+        a['deliveryEvent'] = delivery_event(a)
         a['matches'] = [{'area': public_area(r), 'relation': relation(r, a['code'])}
                         for r in requested if relation(r, a['code'])]
+        for match in a['matches']:
+            scope = delivery_scope(a, match['area'], match['relation'])
+            if scope:
+                match['deliveryScope'] = scope
         a['provinceContext'] = [{'headline': p['headline'], 'publishedAt': p['publishedAt']}
                                for p in values if p['code'] == a['code'][:2] + '0000' and p['id'] != a['id'] and not p['cancelled']][:8]
     values.sort(key=lambda a: (-a['severity'], a['publishedAt'], a['id']))
