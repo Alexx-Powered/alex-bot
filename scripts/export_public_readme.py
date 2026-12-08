@@ -23,6 +23,7 @@ ASSETS = (
     'docs/images/console.webp',
     'docs/images/help.webp',
     'docs/public-assets.md',
+    'docs/qq-mcp-setup.md',
 )
 MANIFEST = '.public-readme-sync.json'
 

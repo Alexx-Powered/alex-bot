@@ -5,6 +5,16 @@
 <p align="center">问天气、看雷达、查教室。支持自然语言，也支持直接发指令。</p>
 <p align="center">QQ 官方 Bot · Python LangChain · 独立群权限 · 图像与视频回复</p>
 
+## 在新设备上一键接入 QQ MCP
+
+1. 请管理员在控制台的 **MCP 设备授权** 中，为这台设备生成专属令牌。
+2. [下载 ZIP](https://codeload.github.com/Alexx-Powered/alex-bot/zip/refs/heads/main)，解压后用 Codex 或其他支持 Streamable HTTP 的 MCP 客户端打开项目目录。
+3. 把下面这段提示词发给智能体。等本机出现密码输入框，再粘贴令牌。
+
+> 请读取仓库里的 docs/qq-mcp-setup.md，帮我把 QQ MCP 接入当前设备的 MCP 客户端。复用已有连接。需要令牌时，让我在本机密码输入框填写。配置后列出 6 个工具，只调用 qq_status 验证，并告诉我连接、配对和暂停状态。
+
+[查看智能体配置指南，含 Windows、macOS 和 Linux 的令牌录入方法](docs/qq-mcp-setup.md)
+
 ## 能做什么
 
 - **天气与户外**：两日天气简报，温度、降水、云量、PM2.5，以及分上午、下午计算的户外指数。
