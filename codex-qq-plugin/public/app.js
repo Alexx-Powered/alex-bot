@@ -10,6 +10,7 @@ const groupConsole=createGroupConsole({api,action});
 const weatherAlertsConsole=createWeatherAlertsConsole({api,refresh});
 const wakeWordConsole=createWakeWordEditor({container:$('globalWakeWords'),action});
 const ordinaryQQPanel = token ? createOrdinaryQQPanel(api) : null;
+const devicePanel = token ? createMcpDevicesPanel(api) : null;
 const consoleTabs=[...document.querySelectorAll('[data-console-target]')];
 function selectConsolePanel(key) {
   if (!consoleTabs.some(tab=>tab.dataset.consoleTarget===key)) key='groups';
@@ -20,6 +21,7 @@ function selectConsolePanel(key) {
   for (const panel of document.querySelectorAll('[data-console-panel]')) panel.classList.toggle('hidden',panel.dataset.consolePanel!==key);
   sessionStorage.setItem('qq-console-panel',key);
   ordinaryQQPanel?.show(key === 'connection');
+  devicePanel?.show(key === 'devices');
 }
 for (const tab of consoleTabs) {
   tab.onclick=()=>selectConsolePanel(tab.dataset.consoleTarget);

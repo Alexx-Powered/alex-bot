@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { PrivateStore } from './storage.mjs';
+import { McpDevices } from './mcp-devices.mjs';
 import { BridgeCore } from './core.mjs';
 import { QQAdapter } from './qq-adapter.mjs';
 import {GroupConnections} from './group-connections.mjs';
@@ -121,6 +122,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     connections.live() && !connections.directoryUnavailable ? connections.lastRoster : 0});
   let connectionGeneration = 0;
   let boundPort = port;
+  const devices = new McpDevices(home);
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -128,6 +130,30 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     const expectedHost = '127.0.0.1:' + boundPort;
     const expectedOrigin = 'http://' + expectedHost;
     if (req.headers.host !== expectedHost) return json(res, 403, { ok: false, code: 'HOST_DENIED' });
+    if (req.url === '/mcp') {
+      const origin = req.headers.origin;
+      if ((origin && origin !== expectedOrigin && origin !== process.env.QQ_MCP_PUBLIC_ORIGIN) ||
+          req.headers['sec-fetch-site'] === 'cross-site') return json(res,403,{ok:false,code:'ORIGIN_DENIED'});
+      res.setHeader('Cache-Control','no-store');
+      try {
+        if (!await devices.authorized(req.headers.authorization)) {
+          res.setHeader('WWW-Authenticate','Bearer realm="qq-mcp"');
+          return json(res,401,{ok:false,code:'UNAUTHORIZED'});
+        }
+        if (req.method !== 'POST') {
+          res.setHeader('Allow','POST');
+          return json(res,405,{ok:false,code:'METHOD_NOT_ALLOWED'});
+        }
+        const payload = await body(req);
+        const {serveMcp} = await import('./mcp-http.mjs');
+        if (!await devices.authorized(req.headers.authorization)) return json(res,401,{ok:false,code:'UNAUTHORIZED'});
+        return await serveMcp(req,res,payload,home,boundPort);
+      } catch (error) {
+        if (res.headersSent) return res.end();
+        const invalid = error instanceof SyntaxError || ['JSON_REQUIRED','BODY_TOO_LARGE','INVALID_INPUT'].includes(error.message);
+        return json(res,invalid ? 400 : 503,{ok:false,code:invalid ? 'INVALID_REQUEST' : 'MCP_UNAVAILABLE'});
+      }
+    }
     if (req.headers.origin && req.headers.origin !== expectedOrigin) return json(res, 403, { ok: false, code: 'ORIGIN_DENIED' });
     if (req.headers['sec-fetch-site'] === 'cross-site') return json(res, 403, { ok: false, code: 'CROSS_SITE_DENIED' });
     let pathname;
@@ -135,6 +161,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if (req.method === 'GET' && pathname === '/health') return json(res, 200, { ok: true, service: 'alex-codex-qq', version: '0.2.1' });
     const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/group-console.js': ['group-console.js','text/javascript'], '/style.css': ['style.css', 'text/css'], '/guide': ['guide.html', 'text/html'], '/guide.css': ['guide.css', 'text/css'], '/logo.png': ['logo.png', 'image/png'], '/social': ['social.html','text/html'], '/social.js':['social.js','text/javascript'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
     assets['/ordinary-qq.js']=['ordinary-qq.js','text/javascript'];
+    assets['/mcp-devices.js']=['mcp-devices.js','text/javascript'];
     assets['/wake-words.js']=['wake-words.js','text/javascript'];
     assets['/weather-alerts.js']=['weather-alerts.js','text/javascript'];
     if (req.method === 'GET' && assets[pathname]) {
@@ -151,6 +178,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if(!admin&&!['/api/status','/api/notify','/api/notify-all-allowed','/api/weather/preview','/api/weather/briefing','/api/morning/test-all-allowed','/api/group/morning/run','/api/group/morning/prepare'].includes(pathname))return json(res,403,{ok:false,code:'INTEGRATION_SCOPE_DENIED'});
     let mutationHeld = false;
     try {
+      if (req.method === 'GET' && pathname === '/api/mcp/devices') {
+        return json(res,200,{...await devices.list(),url:(process.env.QQ_MCP_PUBLIC_ORIGIN || expectedOrigin) + '/mcp'});
+      }
       if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, { ok: true, version: '0.2.1', configured, transport: adapter.status(), core: core.status({includeHelpNotes:admin}), agent:await agentStatus(), campus:await campus.status(),
         groupMorning:{...await morningScheduleStatus(),preparation:groupMorning.status(),enabledGroups:core.captureMorningTargets().length,
           weatherGroups:core.captureMorningTargets('morningWeather').length,campusGroups:core.captureMorningTargets('morningCampus').length},
@@ -167,6 +197,13 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       if (req.method === 'GET' && pathname === '/api/campus/status') return json(res,200,{ok:true,...await campus.status()});
       if (req.method !== 'POST') return json(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED' });
       const data = await body(req);
+      if (pathname === '/api/mcp/devices/issue' || pathname === '/api/mcp/devices/revoke') {
+        const issue = pathname.endsWith('/issue');
+        const field = issue ? 'name' : 'id';
+        if (Object.keys(data).length !== 1 || typeof data[field] !== 'string') throw Error('INVALID_INPUT');
+        const result = issue ? await devices.issue(data.name) : await devices.revoke(data.id);
+        return json(res,result.ok ? 200 : result.code === 'ADMIN_DEVICE_PROTECTED' ? 403 : 400,result);
+      }
       if (pathname === '/api/ordinary-qq/login/start') {
         if (Object.keys(data).length) throw Error('INVALID_INPUT');
         return json(res, 200, await ordinaryQQ.startLogin());
