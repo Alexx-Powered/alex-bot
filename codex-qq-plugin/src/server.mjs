@@ -56,7 +56,9 @@ async function body(req) {
 }
 function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
 
-export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || root, port = 19327, store = new PrivateStore(home), adapterFactory, weatherCommands = new WeatherCommands({home,air:createCalendarAirQuality(home)}), agentConfigStore = new AgentConfigStore(home), campusConfigStore = new CampusConfigStore(home), campusService, conversationAgent, agentWorker, ragEnabled = Boolean(process.env.QQ_RAG_CONFIG), morningReport, groupMorningNow, groupMorningSleep, sendLimits, monitoringConfigStore = new MonitoringConfigStore(home), socialConfigStore = new SocialConfigStore(home), socialService, telemetry, prewarm = false, isMorningEnabled = async()=>{try{return JSON.parse((await fs.readFile(path.join(home,'config','morning-report.json'),'utf8')).replace(/^\uFEFF/,'')).enabled===true;}catch{return false;}} } = {}) {
+export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || root, port = 19327, nasConsolePort, store = new PrivateStore(home), adapterFactory, weatherCommands = new WeatherCommands({home,air:createCalendarAirQuality(home)}), agentConfigStore = new AgentConfigStore(home), campusConfigStore = new CampusConfigStore(home), campusService, conversationAgent, agentWorker, ragEnabled = Boolean(process.env.QQ_RAG_CONFIG), morningReport, groupMorningNow, groupMorningSleep, sendLimits, monitoringConfigStore = new MonitoringConfigStore(home), socialConfigStore = new SocialConfigStore(home), socialService, telemetry, prewarm = false, isMorningEnabled = async()=>{try{return JSON.parse((await fs.readFile(path.join(home,'config','morning-report.json'),'utf8')).replace(/^\uFEFF/,'')).enabled===true;}catch{return false;}} } = {}) {
+  if (nasConsolePort !== undefined && (!Number.isInteger(nasConsolePort) || nasConsolePort < 1024 || nasConsolePort > 65535 || nasConsolePort === 19327)) throw Error('INVALID_NAS_CONSOLE_PORT');
+  const nasHost = nasConsolePort && '127.0.0.1:' + nasConsolePort;
   const readTransportCredentials = () => store.readCredentials();
   const limits=sendLimits??await loadSendLimits(home);
   const monitoring=telemetry||new Telemetry({home,configStore:monitoringConfigStore});
@@ -127,7 +129,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    const expectedHost = '127.0.0.1:' + boundPort;
+    const expectedHost = nasHost && req.headers.host === nasHost ? nasHost : '127.0.0.1:' + boundPort;
     const expectedOrigin = 'http://' + expectedHost;
     if (req.headers.host !== expectedHost) return json(res, 403, { ok: false, code: 'HOST_DENIED' });
     if (req.url === '/mcp') {
@@ -517,7 +519,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   return {
     server, core, adapter, store, monitoring, readTransportCredentials, weatherAlerts,
     async listen() {
-      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, nasHost ? '0.0.0.0' : '127.0.0.1', resolve); });
       boundPort = server.address().port;
       connections.start();
       if(prewarm){weatherAlerts.start();weatherScheduler.start();}
@@ -544,14 +546,16 @@ if (await isEntrypoint(import.meta.url)) {
   try {
     const transport = process.env.QQ_TRANSPORT ?? 'official';
     if (transport !== 'official') throw Error('TRANSPORT_INVALID');
-    app = await createBridgeServer({prewarm:true});
+    const nasConsolePort = process.env.QQ_NAS_CONSOLE_PORT === undefined ? undefined : Number(process.env.QQ_NAS_CONSOLE_PORT);
+    app = await createBridgeServer({prewarm:true,nasConsolePort});
     const port = await app.listen();
     if (process.argv.includes('--connect') && app.core.status().paired) {
       const credentials=await app.readTransportCredentials();
       if(credentials) await app.adapter.connect(credentials);
     }
     console.log('Codex QQ 本地测试服务已启动：http://127.0.0.1:' + port);
-    console.log('运行 scripts/open-setup.ps1 打开本机配置页。发送暂停状态会跨重启保留。');
+    if (nasConsolePort) console.log('使用 NAS 部署工具的 console 命令打开配置页。');
+    else console.log('运行 scripts/open-setup.ps1 打开本机配置页。发送暂停状态会跨重启保留。');
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close().finally(() => process.exit(0)));
   } catch {
     await app?.close().catch(() => {});

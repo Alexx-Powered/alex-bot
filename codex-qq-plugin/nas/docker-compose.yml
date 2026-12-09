@@ -1,0 +1,28 @@
+services:
+  bot:
+    image: ${ALEXBOT_IMAGE:?Set ALEXBOT_IMAGE}
+    init: true
+    restart: unless-stopped
+    environment:
+      QQ_TRANSPORT: official
+      QQ_NAS_CONSOLE_PORT: "${ALEXBOT_PORT:-29427}"
+    ports:
+      - "127.0.0.1:${ALEXBOT_PORT:-29427}:19327"
+    volumes:
+      - state:/var/lib/alexbot
+      - keys:/run/alexbot-key
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:19327/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 40s
+volumes:
+  state: {}
+  keys: {}

@@ -6,14 +6,16 @@ from pathlib import Path
 import re
 import secrets
 import sys
+import webbrowser
 from time import monotonic
 
 
-def open_page(page):
+def open_page(page, port=19327, token=None):
     if page not in ("/", "/social"):
         raise ValueError("Unsupported console page")
     root = Path(os.environ.get("QQ_BRIDGE_HOME") or Path(__file__).resolve().parents[1])
-    token = (root / ".private/admin-token").read_text(encoding="ascii").strip()
+    if token is None:
+        token = (root / ".private/admin-token").read_text(encoding="ascii").strip()
     if not re.fullmatch("[0-9a-f]{64}", token):
         raise ValueError("Invalid local credential")
     ticket = "/" + secrets.token_urlsafe(32)
@@ -27,7 +29,7 @@ def open_page(page):
                 self.send_error(404)
                 return
             self.send_response(302)
-            self.send_header("Location", f"http://127.0.0.1:19327{page}#token={token}")
+            self.send_header("Location", f"http://127.0.0.1:{port}{page}#token={token}")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
@@ -43,7 +45,10 @@ def open_page(page):
         address = f"127.0.0.1:{server.server_port}"
         server.delivered = False
         deadline = monotonic() + 45
-        os.startfile(f"http://{address}{ticket}")
+        if os.name == "nt":
+            os.startfile(f"http://{address}{ticket}")
+        else:
+            webbrowser.open(f"http://{address}{ticket}")
         while not server.delivered:
             server.timeout = deadline - monotonic()
             if server.timeout <= 0:
