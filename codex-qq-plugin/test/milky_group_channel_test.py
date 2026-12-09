@@ -15,10 +15,22 @@ from nonebot.adapters.milky.config import ClientInfo
 from nonebot.drivers import Request, Response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from milky_group_channel import GroupAdapter, GroupChannel
+from milky_group_channel import GroupAdapter, GroupChannel, group_message_text
 
 
 class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
+    def test_markdown_tail_and_target_are_bound_to_native_qq_segments(self):
+        prefix = "小瘦鱼 一分钟后提醒 "
+        mention = {"type": "mention", "data": {"user_id": 70001, "name": "小瘦鱼"}}
+        body = prefix + "[@小瘦鱼](mqqapi://markdown/mention?at_type=1&at_tinyid=70001) 交作业"
+        parts = [{"type": "text", "data": {"text": prefix}}, mention, {"type": "text", "data": {"text": " "}}]
+        frame = lambda card: parts + [{"type": "markdown", "data": {"content": card}}]
+        self.assertEqual(group_message_text(frame(body), "70001"), (
+            prefix + "〔所选群成员〕 交作业", ["70001"], True))
+        self.assertEqual(group_message_text(frame(body.replace("70001", "80002")), "70001"), (
+            prefix + "〔所选群成员〕", ["70001"], True))
+        self.assertEqual(group_message_text([{"type": "markdown", "data": {"content": body}}], "70001"), ("", [], False))
+
     async def test_subscription_dispatch_and_receipts(self):
         nonebot.init(driver="~aiohttp", log_level="CRITICAL")
         driver = nonebot.get_driver()

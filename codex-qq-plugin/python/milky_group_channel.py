@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import suppress
 import os
+import re
 from pathlib import Path
 import time
 
@@ -11,6 +12,38 @@ from nonebot.adapters.milky import Adapter, Bot, MessageSegment
 from nonebot.adapters.milky.event import BotOfflineEvent, GroupMessageEvent
 from nonebot.adapters.milky.exception import ActionFailed
 from nonebot.drivers import Timeout
+
+
+NATIVE_AT_LINK = re.compile(
+    r"\[@[^\]\r\n]{1,128}\]\(mqqapi://markdown/mention\?at_type=1&at_tinyid=([1-9][0-9]{0,18})\)"
+)
+
+
+def group_message_text(segments, self_id):
+    """QQ may deliver the text after the final mention only inside a Markdown segment."""
+    native = [str(part["data"]["user_id"]) for part in segments if part["type"] == "mention"]
+    cards = [part["data"].get("content", "") for part in segments if part["type"] == "markdown"]
+    if (native and len(cards) == 1 and isinstance(cards[0], str) and len(cards[0]) <= 8000
+            and all(part["type"] in ("text", "mention", "markdown") for part in segments)):
+        pieces = NATIVE_AT_LINK.split(cards[0])
+        # Bind only IDs corroborated by the actual native segments, in order.
+        if pieces[1::2] == native:
+            segments = [{"type": "mention", "data": {"user_id": value}} if index % 2 else
+                        {"type": "text", "data": {"text": value}} for index, value in enumerate(pieces)]
+    members, words = [], []
+    has_prefix = False
+    for part in segments:
+        kind, data = part["type"], part["data"]
+        if kind == "text":
+            word = data.get("text", "")
+            words.append(word)
+            has_prefix = has_prefix or bool(word.strip())
+        elif kind in ("mention", "mention_all"):
+            member = str(data.get("user_id")) if kind == "mention" else None
+            if member != self_id or has_prefix:
+                members.append(member)
+                words.append("〔所选群成员〕")
+    return "".join(words).strip(), members, self_id in native
 
 
 class GroupAdapter(Adapter):
@@ -182,22 +215,11 @@ class GroupChannel:
         if ws is None or ws.closed or peer not in self.groups:
             return
         segments = event.data.segments
-        members, words = [], []
-        for segment in segments:
-            kind, data = segment["type"], segment["data"]
-            if kind == "text":
-                words.append(data.get("text", ""))
-            elif kind in ("mention", "mention_all"):
-                member = str(data.get("user_id")) if kind == "mention" else None
-                if member != bot.self_id:
-                    members.append(member)
-                    words.append("〔所选群成员〕")
-        text = "".join(words).strip()
+        text, members, mentioned = group_message_text(segments, bot.self_id)
         verification = self.verification
         verifying = verification and verification["peer"] in ("", peer) and verification["command"] == text
         if not verifying and peer not in self.peers:
             return
-        mentioned = any(s["type"] == "mention" and str(s["data"].get("user_id")) == bot.self_id for s in segments)
         media = []
         for seg in segments:
             kind = {"record": "audio", "image": "image"}.get(seg["type"])
