@@ -64,7 +64,7 @@ def source_image(cli):
         return tag
     # Build only committed files. Operator state and untracked files never enter the context.
     with tempfile.TemporaryFile() as archive:
-        run(["git", "-C", str(PLUGIN), "archive", "--format=tar", revision + ":codex-qq-plugin",
+        run(["git", "-C", str(PLUGIN.parent), "archive", "--format=tar", revision + ":codex-qq-plugin",
              "src", "python", "config", "data", "public", "nas", "package.json",
              "package-lock.json", "THIRD_PARTY_NOTICES.md"], stdout=archive)
         archive.seek(0)
