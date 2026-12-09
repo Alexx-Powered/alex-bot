@@ -1,3 +1,4 @@
+import {restoreScheduledTasks,visibleScheduledTasks,changeScheduledTasks,reserveOccurrence} from './scheduled-tasks.mjs';
 import {validMorningSchedule,morningScheduleKey} from './morning-settings.mjs';
 import {groupReceiptFields, groupFailureHistory, morningDeliveryKey, isGroupDeliveryError} from './group-delivery-log.mjs';
 import {validVideo} from './video-media.mjs';
@@ -202,6 +203,7 @@ function restoreState(raw) {
         (!Object.hasOwn(MORNING_PART_FEATURES,part)||!validMorningAttempt(entry)))))throw Error('STATE_INVALID');
   return {
     version: 1,
+    ...(raw.scheduledTasks!==undefined?{scheduledTasks:restoreScheduledTasks(raw.scheduledTasks)}:{}),
     ownerId: raw.ownerId,
     paused: raw.ownerId ? raw.paused : true,
     pauseReason: raw.ownerId ? (raw.pauseReason ?? null) : 'UNPAIRED',
@@ -633,6 +635,7 @@ export class BridgeCore {
     if (!this.groupEnabled(groupId)) return false;
     if(proactiveGroup&&requiredFeature==='connectionProbe')return this.groupAccess(groupId)==='white'&&
       this.#groupProbe?.id===groupId&&this.#groupProbe.current();
+    if (proactiveGroup && requiredFeature==='scheduledTasks') return this.canUseFeature(groupId,'scheduledTasks');
     if (proactiveGroup) return this.canUseFeature(groupId,isMorningFeature(requiredFeature)?requiredFeature:'notifications') &&
       (!requiredFeature || this.canUseFeature(groupId,requiredFeature));
     return requiredFeature ? this.canUseFeature(groupId,requiredFeature) :
@@ -647,6 +650,22 @@ export class BridgeCore {
     const current=()=>(!ticket || !this.#commandStop(ticket)) && (groupId===undefined||this.#groupRevisions.get(groupId)===revision);
     if (groupId!==undefined) context.features=structuredClone(this.groupFeatures(groupId));
     if (groupId!==undefined) context.policyRevision=revision||0;
+    if(current()&&this.canDeliver({groupId,requiredFeature:'scheduledTasks'})){
+      const {sessionKey:actor,scopeKey}=context;
+      const rows=this.#state.scheduledTasks??[];
+      Object.defineProperties(context,{
+        scheduledTasks:{value:visibleScheduledTasks(rows,actor,scopeKey)},
+        applySchedule:{value:async plan=>{
+          if(!current()||!this.canDeliver({groupId,requiredFeature:'scheduledTasks'}))return '当前会话已停用定时功能。';
+          const change=changeScheduledTasks(this.#state.scheduledTasks??[],actor,scopeKey,plan,this.#time());
+          if(change.rows){
+            try{await this.#persist({...this.#state,scheduledTasks:change.rows});}
+            catch{this.#storageFailed();return '定时任务保存失败，请稍后查看。';}
+          }
+          return change.text;
+        }},
+      });
+    }
     Object.defineProperties(context, {
       eventKey: { enumerable:false, value:eventKey||incomingKey },
       authorize: { enumerable:false, value:(required,feature) => current()&&this.canDeliver({groupId,requiredAccess:required,requiredFeature:feature}) },
@@ -985,7 +1004,11 @@ export class BridgeCore {
         const next=structuredClone(this.#state);
         const {group:current,code}=this.#groupForSave(next,groupKey);
         if (!current) return result(false,code);
+        // Older consoles omit the new switch when saving unrelated preferences.
+        if(!Object.hasOwn(features,'scheduledTasks'))normalized.scheduledTasks=current.features?.scheduledTasks===true;
         current.enabled=enabled;current.features=normalized;
+        if((!enabled||!normalized.scheduledTasks)&&next.scheduledTasks)
+          next.scheduledTasks=next.scheduledTasks.filter(row=>row.scopeKey!==hash('chat-scope-group:'+current.id));
         if(morningSchedule!==undefined){
           if(morningScheduleKey(morningSchedule)) next.groupMorningSchedules={...next.groupMorningSchedules,[groupKey]:structuredClone(morningSchedule)};
           else if(next.groupMorningSchedules)delete next.groupMorningSchedules[groupKey];
@@ -1012,6 +1035,7 @@ export class BridgeCore {
       if(link)removed.add(groupKeyFor(ordinaryGroupId(link.account,link.peer)));
       next.allowedGroups = next.allowedGroups.filter(group => groupKeyFor(group.id) !== groupKey);
       next.grayGroups = next.grayGroups.filter(group => groupKeyFor(group.id) !== groupKey);
+      if(next.scheduledTasks)next.scheduledTasks=next.scheduledTasks.filter(row=>row.scopeKey!==hash('chat-scope-group:'+group.id));
       if (next.groupMorningSchedules) delete next.groupMorningSchedules[groupKey];
       if (next.groupHelpNotes) delete next.groupHelpNotes[groupKey];
       if (next.groupLinks) delete next.groupLinks[groupKey];
@@ -1202,7 +1226,7 @@ export class BridgeCore {
         const budgetCode=this.#budgetCode(this.#time(),{reply:true,target:senderId});
         if (budgetCode) return result(false,budgetCode);
         const {renderHelpImage}=await import('./help-image.mjs');
-        const image=renderHelpImage({features:defaultGroupFeatures('white'),privateChat:true});
+        const image=renderHelpImage({features:{...defaultGroupFeatures('white'),scheduledTasks:true},privateChat:true});
         return this.#notify({text:'私聊使用指南',image,idempotencyKey:`reply:${incomingKey}`},replyTarget);
       }
       if (this.#commandHandler) {
@@ -1316,6 +1340,27 @@ export class BridgeCore {
     return result(true, 'IGNORED');
   }
 
+  async deliverScheduledTasks(available) {
+    if(!this.#state.scheduledTasks?.length||!this.sendingEnabled())return;
+    return this.#enqueue(async()=>{
+      if(!this.sendingEnabled())return;
+      const now=this.#time();
+      const due=this.#state.scheduledTasks.filter(row=>row.due<=now).sort((a,b)=>a.due-b.due);
+      if(!due.length)return;
+      const ownerKey=hash('chat-scope-c2c:'+this.#state.ownerId);
+      const routes=new Map(this.groupRoutes().map(route=>[hash('chat-scope-group:'+route.id),route]));
+      for(const task of due){
+        const route=routes.get(task.scopeKey);
+        if(task.scopeKey!==ownerKey&&!route)continue;
+        if(!this.canDeliver({groupId:route?.id,requiredFeature:'scheduledTasks',proactiveGroup:Boolean(route)})||
+          !available(route)||this.#budgetCode(now,{target:route?.id??this.#state.ownerId}))continue;
+        const text=task.kind==='reminder'?'提醒：'+task.body:task.body;
+        return this.#notify({text,scheduledTask:task.id,requiredFeature:'scheduledTasks',
+          idempotencyKey:'schedule:'+task.id+':'+task.due},undefined,route?.id,Boolean(route));
+      }
+    },false);
+  }
+
   async notify(input) {
     // replyTarget in input is deliberately ignored. Public/API notifications
     // always address the persisted owner, never a caller-specified destination.
@@ -1371,7 +1416,7 @@ export class BridgeCore {
 
   /** Internal generated-image operation; callers cannot choose recipients. */
   async notifyImageAllAllowed({image,idempotencyKey,groupsOnly=false,requiredFeature,groupTargets,deliveryDeadline}={}) {
-    if(!validDeliveryDeadline(deliveryDeadline))return result(false,'INVALID_INPUT',{results:[],attempted:0,sent:0});
+    if(requiredFeature==='scheduledTasks'||!validDeliveryDeadline(deliveryDeadline))return result(false,'INVALID_INPUT',{results:[],attempted:0,sent:0});
     if (!Buffer.isBuffer(image?.buffer) || image.buffer.length < 8 || image.buffer.length > 5 * 1024 * 1024 ||
         !['image/png','image/jpeg'].includes(image.mimeType)) {
       return result(false, 'INVALID_INPUT', { results: [], attempted: 0, sent: 0 });
@@ -1542,6 +1587,7 @@ export class BridgeCore {
     next.attempts.push({ at: now, day });
     next.deliveries.push({ key, state: 'inFlight', at: now, code: 'SENDING',
       ...(groupId ? groupReceiptFields({groupKey:groupKeyFor(groupId),feature:input.requiredFeature}) : {}) });
+    if(input.scheduledTask)next.scheduledTasks=reserveOccurrence(next.scheduledTasks,input.scheduledTask,now);
     next.lastDeliveryCode = 'SENDING';
     // Persist the budget and key BEFORE any network call. A crash here favors
     // suppressing an uncertain notification over sending it twice.

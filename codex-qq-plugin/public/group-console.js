@@ -22,6 +22,7 @@ window.createGroupConsole = ({api,action}) => {
       {keys:['balance'],label:'DeepSeek余额',hint:'主人已配置的 DeepSeek API 余额'},
     ]},
     {title:'定时推送',items:[
+      {keys:['scheduledTasks'],label:'定时消息与提醒',hint:'成员可以用自然语言管理自己在本群的定时任务'},
       {keys:['morningWeather'],label:'早间天气',hint:'按本群地点和时间推送天气、空气与运动建议'},
       {keys:['morningCampus'],label:'三号楼自习简报',hint:'每天 07:30 · 三号楼空教室与自习安排'},
     ]},
@@ -319,7 +320,7 @@ window.createGroupConsole = ({api,action}) => {
     const save=document.createElement('button');save.type='submit';save.textContent='保存设置';
     const remove=document.createElement('button');remove.type='button';remove.className='subtle danger';remove.textContent='移除群';remove.onclick=()=>action('group/remove',{groupKey:group.groupKey});
     controls.append(basic,all,remove,save);
-    const note=document.createElement('p');note.className='help settings-note';note.textContent='更改后点击保存。两项定时推送独立开关；全部开启包含 DeepSeek 余额与两项定时推送。';
+    const note=document.createElement('p');note.className='help settings-note';note.textContent='更改后点击保存。各项定时推送可独立开启。全部开启也会启用 DeepSeek 余额和定时推送。';
     const alertLink=document.createElement('button');alertLink.type='button';alertLink.className='secondary';alertLink.textContent='管理本群实时气象预警';
     if(group.discovered){alertLink.disabled=true;alertLink.textContent='保存群设置后可管理实时气象预警';}
     alertLink.onclick=()=>document.dispatchEvent(new CustomEvent('weather-alerts-select',{detail:group.groupKey}));

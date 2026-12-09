@@ -213,7 +213,7 @@ export class PythonAgentWorker{
       }catch(error){if(this.#current===task){task.toolError=error instanceof Error?error:new Error('WEATHER_TOOL_ERROR');this.#write({type:'tool_result',id:task.id,callId:value.callId,content:'工具暂不可用。'});}}
       return;
     }
-    if(value.type!=='result'||!['attachment','tool','conversion','reasoned','balance','chat','clarify','ignore','error','analysis','campus','rag'].includes(value.kind))throw failure();
+    if(value.type!=='result'||!['attachment','tool','schedule','conversion','reasoned','balance','chat','clarify','ignore','error','analysis','campus','rag'].includes(value.kind))throw failure();
     task.releaseHeavy?.();
     const ragResult=value.kind==='rag'||(value.kind==='attachment'&&value.tool==='hiking_trip_card');
     const ragFailure=ragResult&&['unavailable','denied','invalid','rejected'].includes(value.status);
@@ -236,6 +236,7 @@ export class PythonAgentWorker{
       task.record('rag_retrieval',total,{...(ragFailure?{status:'error',error:workerError}:{})});
       if(ragFailure)task.failTrace(workerError,'rag_retrieval');
     }
+    if(value.kind==='schedule'&&(task.requestType!=='request'||!task.scheduleEnabled))throw failure();
     if(value.kind==='campus'&&task.requestType!=='campus')throw failure();
     if(value.kind==='rag'&&(!['request','fixed_request','rag','rag_control'].includes(task.requestType)||!['campus','weather','memory'].includes(value.requiredFeature)||typeof value.text!=='string'||value.text.length>1600))throw failure();
     if(value.kind==='balance'&&!['request','fixed_request'].includes(task.requestType)&&!(task.requestType==='execute'&&task.requestName==='deepseek_account_balance'))throw failure();
@@ -281,7 +282,7 @@ export class PythonAgentWorker{
             setTraceParameters({...params,city:params.city??params.target});
           }),authorizeFeature:AsyncLocalStorage.bind(authorizeFeature),events,
           acquireHeavy:AsyncLocalStorage.bind(acquireHeavyWork),
-          attachmentReply:payload.replyFormat==='attachment-v1',requestType:payload.type,requestName:payload.name,execute:AsyncLocalStorage.bind(execute),
+          scheduleEnabled:Array.isArray(payload.scheduledTasks),attachmentReply:payload.replyFormat==='attachment-v1',requestType:payload.type,requestName:payload.name,execute:AsyncLocalStorage.bind(execute),
           finish:AsyncLocalStorage.bind(finish),resolve:resolveTask,reject,called:false,completed:false,limitMs,stage:payload.name,timer:setTimeout(()=>this.#timeout(),limitMs)};
         const traceFlag=payload.type==='weather_video'?'_traceVideo':payload.type==='campus'?'_traceCampus':null;
         this.#write({...payload,id,_sentAtMs:sentAtMs,...(traceFlag&&hasActiveTrace()?{[traceFlag]:true}:{})});

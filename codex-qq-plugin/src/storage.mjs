@@ -72,9 +72,35 @@ export class PrivateStore {
     await atomicJson(path.join(this.dir, 'credentials.json'), { format: credentialFormat(), cipher });
   }
   async loadState() {
-    try { return JSON.parse(await fs.readFile(path.join(this.dir, 'state.json'), 'utf8')); }
+    try {
+      const state=JSON.parse(await fs.readFile(path.join(this.dir, 'state.json'), 'utf8'));
+      if(Object.hasOwn(state,'scheduledTaskGroups')){
+        const grants=state.scheduledTaskGroups;
+        if(!Array.isArray(grants)||grants.some(id=>typeof id!=='string'))throw Error('INVALID_SCHEDULE_GRANTS');
+        for(const group of [...(state.allowedGroups??[]),...(state.grayGroups??[])]){
+          if(group.features&&grants.includes(group.id))group.features.scheduledTasks=true;
+        }
+        delete state.scheduledTaskGroups;
+      }
+      return state;
+    }
     catch (error) { if (error.code === 'ENOENT') return null; throw new Error('STATE_READ_FAILED'); }
   }
-  async saveState(value) { await atomicJson(path.join(this.dir, 'state.json'), value); }
+  async saveState(value) {
+    // Older releases accept only exact group feature shapes. Keep the new
+    // opt-in beside the queue so those releases can still read the send ledger.
+    const state={...value},grants=[];
+    for(const tier of ['allowedGroups','grayGroups']){
+      if(!Array.isArray(state[tier]))continue;
+      state[tier]=state[tier].map(group=>{
+        if(!group.features||!Object.hasOwn(group.features,'scheduledTasks'))return group;
+        const {scheduledTasks,...features}=group.features;
+        if(scheduledTasks)grants.push(group.id);
+        return {...group,features};
+      });
+    }
+    if(grants.length)state.scheduledTaskGroups=grants;
+    await atomicJson(path.join(this.dir,'state.json'),state);
+  }
 }
 
