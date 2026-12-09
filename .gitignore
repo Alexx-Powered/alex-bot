@@ -63,6 +63,7 @@
 /docs/*
 !/docs/public-assets.md
 !/docs/qq-mcp-setup.md
+!/docs/qq-docker-setup.md
 !/docs/images/
 /docs/images/*
 !/docs/images/*.webp

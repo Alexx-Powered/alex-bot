@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import tempfile
@@ -52,8 +53,8 @@ def publish_once(file, content):
         temporary.unlink()
 
 
-def source_image(cli):
-    revision = output(["git", "-C", str(PLUGIN), "rev-parse", "HEAD"])
+def source_image(cli, revision=None):
+    revision = revision or output(["git", "-C", str(PLUGIN), "rev-parse", "HEAD"])
     tag = "alexbot-nas:" + revision
     images = output([*cli, "image", "ls", "-q", tag])
     if images:
@@ -73,6 +74,27 @@ def source_image(cli):
     return tag
 
 
+def image_id(cli, image):
+    inspect = [*cli, "image", "inspect", "--format", "{{.Id}}", image]
+    exists = subprocess.run(inspect, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    if exists.returncode == 0:
+        return exists.stdout.strip()
+    source_tag = re.fullmatch(r"alexbot-nas:([a-f0-9]{40})", image)
+    if source_tag:
+        source_image(cli, source_tag[1])
+    else:
+        run([*cli, "pull", image], stdout=sys.stderr)
+    return output(inspect)
+
+
+def check_port(port):
+    with socket.socket() as listener:
+        try:
+            listener.bind(("127.0.0.1", port))
+        except OSError as error:
+            raise ValueError(f"Console port {port} unavailable. Select a free --port") from error
+
+
 def load_install(args, cli):
     folder = args.dir.resolve()
     record = folder / RECORD
@@ -82,8 +104,11 @@ def load_install(args, cli):
         folder.mkdir(parents=True, exist_ok=True)
         if any(folder.iterdir()):
             raise ValueError("Select an empty deployment directory")
+        port = args.port or 29427
+        check_port(port)
         image = args.image or source_image(cli)
-        item = {"project": "alexbot-" + secrets.token_hex(8), "port": args.port or 29427, "image": image}
+        item = {"project": "alexbot-" + secrets.token_hex(8), "port": port, "image": image,
+                "imageId": image_id(cli, image)}
         publish_once(record, json.dumps(item, indent=2) + "\n")
     item = json.loads(record.read_text(encoding="utf-8"))
     if not re.fullmatch(r"alexbot-[a-f0-9]{16}", item["project"]):
@@ -92,7 +117,7 @@ def load_install(args, cli):
         raise ValueError("Invalid deployment port")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/@:-]{0,254}", item["image"]):
         raise ValueError("Invalid image reference")
-    if args.port and args.port != item["port"] or args.image and args.image != item["image"]:
+    if (args.port and args.port != item["port"]) or (args.image and args.image != item["image"]):
         raise ValueError("Existing installation has a different port or image")
     yaml = (HERE / COMPOSE).read_text(encoding="utf-8").replace(
         "${ALEXBOT_IMAGE:?Set ALEXBOT_IMAGE}", item["image"]).replace("${ALEXBOT_PORT:-29427}", str(item["port"]))
@@ -118,6 +143,8 @@ def main():
         parser.error("invalid image reference")
     cli = local_docker()
     if args.action == "check":
+        if not (args.dir / RECORD).exists():
+            check_port(args.port or 29427)
         print(json.dumps({"ready": True, "context": cli[-1], "architecture":
               output([*cli, "info", "--format", "{{.Architecture}}"])}))
         return
@@ -131,6 +158,8 @@ def main():
         handoff.open_page("/", port=item["port"], token=token)
         return
     if args.action in ("apply", "recreate"):
+        if image_id(cli, item["image"]) != item["imageId"]:
+            raise ValueError("Installed image tag changed. Restore the recorded image before recreating")
         up = [*compose, "up", "-d"]
         if args.action == "recreate":
             up.append("--force-recreate")
@@ -148,7 +177,7 @@ def main():
     if args.action != "status":
         probe.append("--verify")
     result = json.loads(output(probe))
-    result.update(item, container=container[:12], consolePort=item["port"])
+    result.update(item, container=container[:12])
     print(json.dumps(result, ensure_ascii=True))
 
 

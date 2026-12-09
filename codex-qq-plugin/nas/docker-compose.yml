@@ -1,6 +1,7 @@
 services:
   bot:
     image: ${ALEXBOT_IMAGE:?Set ALEXBOT_IMAGE}
+    pull_policy: never
     init: true
     restart: unless-stopped
     environment:

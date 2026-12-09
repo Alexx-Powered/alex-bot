@@ -553,7 +553,7 @@ if (await isEntrypoint(import.meta.url)) {
       const credentials=await app.readTransportCredentials();
       if(credentials) await app.adapter.connect(credentials);
     }
-    console.log('Codex QQ 本地测试服务已启动：http://127.0.0.1:' + port);
+    console.log('Codex QQ 本地测试服务已启动：http://127.0.0.1:' + (nasConsolePort ?? port));
     if (nasConsolePort) console.log('使用 NAS 部署工具的 console 命令打开配置页。');
     else console.log('运行 scripts/open-setup.ps1 打开本机配置页。发送暂停状态会跨重启保留。');
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close().finally(() => process.exit(0)));
