@@ -77,6 +77,41 @@ test('group delivery stays in the originating group and member, honors pause and
   await crash.core.deliverScheduledTasks(()=>true);assert.equal(crash.sent.length,0);
 });
 
+test('native reminder follows its event member through edit and restart; list and acknowledgements stay quiet',async()=>{
+  for (const self of [false,true]) {
+    const f=fixture(async (text,ctx)=>{
+      assert.doesNotMatch(JSON.stringify(ctx.scheduledTasks),/RECIPIENT|AUTHOR/);
+      const row={kind:'reminder',frequency:'once',body:'交作业',due};
+      return {text:await ctx.applySchedule(text==='改到明天'?
+        {action:'edit',id:ctx.scheduledTasks[0].id,row:{...row,due:due+60000}}:{action:'create',row})};
+    });
+    await f.core.init(); f.setClock(due-600000);
+    await f.core.handleMessage({kind:'group',groupId:'A',id:'one',senderId:'AUTHOR',mentioned:true,
+      text:self?'十分钟后提醒我交作业':'十分钟后提醒 〔所选群成员〕 交作业',mentionedMembers:self?[]:['RECIPIENT'],
+      replyTarget:{scope:'group',targetId:'A',msgId:'one'}});
+    await f.ask('改到明天','A','AUTHOR');
+    assert.equal(f.sent.length,2); assert.ok(f.sent.every(row=>!row.mention));
+    const restarted=fixture(undefined,f.state()); await restarted.core.init();
+    restarted.setClock(due+60000); await restarted.core.deliverScheduledTasks(()=>true);
+    assert.equal(restarted.sent.length,1);
+    assert.equal(restarted.sent[0].groupId,'A');
+    assert.deepEqual(restarted.sent[0].mention,{channel:'official',memberId:self?'AUTHOR':'RECIPIENT'});
+  }
+});
+
+test('typed nicknames, everyone and multiple selected members cannot create a targeted reminder',async()=>{
+  const f=fixture(async(_,ctx)=>({text:await ctx.applySchedule({action:'create',audience:'mentioned',
+    row:{kind:'reminder',frequency:'once',body:'交作业',due}})}));
+  await f.core.init(); f.setClock(due-60000);
+  for(const [i,members] of [[],[null],['all'],['A','B']].entries()){
+    const id='invalid-'+i;
+    await f.core.handleMessage({kind:'group',groupId:'A',id,senderId:'AUTHOR',mentioned:true,
+      text:'提醒 @xxx 交作业',mentionedMembers:members,replyTarget:{scope:'group',targetId:'A',msgId:id}});
+    assert.match(f.sent.at(-1).text,/实际 @ 一位/);
+  }
+  assert.equal(f.state().scheduledTasks?.length??0,0);
+});
+
 test('on-disk opt-in preserves the previous group feature shape and round-trips through PrivateStore',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'qq-schedule-storage-'));
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:12,retryDelay:100}));

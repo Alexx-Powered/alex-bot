@@ -89,6 +89,25 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(bot.handle_event(sample), 3)
                     frame = await ws.receive_json(timeout=2)
                     self.assertEqual((frame["seq"], frame["text"], frame["mentioned"]), (str(sequence), "/ping", True))
+                    native = dict(incoming, message_seq=sequence+2, segments=[
+                        {"type": "mention", "data": {"user_id": 70001}},
+                        {"type": "text", "data": {"text": "十分钟后提醒 "}},
+                        {"type": "mention", "data": {"user_id": 80003}},
+                        {"type": "text", "data": {"text": " 交作业"}}])
+                    event = Adapter.json_to_event({"time": timestamp, "self_id": 70001,
+                                                   "event_type": "message_receive", "data": native})
+                    await bot.handle_event(event)
+                    native_frame = await ws.receive_json(timeout=2)
+                    self.assertEqual(native_frame["text"], "十分钟后提醒 〔所选群成员〕 交作业")
+                    self.assertEqual(native_frame["mentionedMembers"], ["80003"])
+                    self.assertTrue(native_frame["mentioned"])
+                    for target in ("80003", str(incoming["sender_id"])):
+                        await ws.send_json(dict(payload, parts=[{"type": "mention", "userId": target},
+                                                                {"type": "text", "text": "提醒：交作业"}]))
+                        self.assertEqual((await ws.receive_json(timeout=2))["outcome"], "accepted")
+                        self.assertEqual(calls[-1], {"group_id": 80001, "message": [
+                            {"type": "mention", "data": {"user_id": int(target)}},
+                            {"type": "text", "data": {"text": "提醒：交作业"}}]})
                     before = list(requests)
                     event = {"time": timestamp, "self_id": 70001, "event_type": "bot_offline",
                              "data": {"reason": "synthetic reason must stay private"}}

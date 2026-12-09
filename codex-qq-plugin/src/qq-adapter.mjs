@@ -1,3 +1,4 @@
+import {validReminderMention} from './reminder-mention.mjs';
 import {validVideo} from './video-media.mjs';
 import {measureSpan} from './telemetry.mjs';
 import {incomingMedia} from './incoming-media.mjs';
@@ -90,6 +91,8 @@ function groupMention(message, appId) {
     // in all-message payloads whose structured mentions field is absent.
     mentioned: message.rawEventType === 'GROUP_AT_MESSAGE_CREATE' || own.length > 0 || hasNativeSelfTag,
     ids, names,
+    members: mentions.filter(item => item && item.is_you !== true && !ids.has(item.member_openid || item.id))
+      .map(item => item.scope === 'all' ? null : item.member_openid || item.id || null),
     diagnostic: {
       rawType: message.rawEventType, structuredSelf: own.length > 0,
       mentionsCount: mentions.length,
@@ -351,6 +354,11 @@ export class QQAdapter {
         if (leading.startsWith(prefix) && (!remaining || /^\s/u.test(remaining))) { text = remaining.trimStart(); break; }
       }
     }
+    if (mention?.members.length) {
+      for (const member of mention.members) if (isId(member)) {
+        text = text.replaceAll('<@'+member+'>','〔所选群成员〕').replaceAll('<@!'+member+'>','〔所选群成员〕');
+      }
+    }
     if (!text.trim()) {
       if (!media.length) return null;
       text=media.some(a=>a.kind==='audio')?'[语音]':'[图片]';
@@ -388,6 +396,7 @@ export class QQAdapter {
       kind: scope,
       ...(isGroup ? { groupId: targetId } : {}),
       ...(mention?.mentioned === true ? { mentioned: true } : {}),
+      ...(mention?.members.length ? {mentionedMembers:mention.members} : {}),
       id: message.messageId,
       senderId: message.senderId,
       text,
@@ -417,7 +426,7 @@ export class QQAdapter {
     return target;
   }
 
-  async send({ ownerId, text, replyTarget, image, video, groupId, requiredFeature, proactiveGroup = false, requiredAccess = 'chat', richMedia = false, deliveryDeadline, weatherAlertPermit } = {}) {
+  async send({ ownerId, text, mention, replyTarget, image, video, groupId, requiredFeature, proactiveGroup = false, requiredAccess = 'chat', richMedia = false, deliveryDeadline, weatherAlertPermit } = {}) {
     if(deliveryDeadline!==undefined&&(!Number.isSafeInteger(deliveryDeadline)||deliveryDeadline<0||deliveryDeadline>8_640_000_000_000_000))throw new QQAdapterError('QQ_DELIVERY_DEADLINE_INVALID');
     if (!isId(ownerId)) throw new QQAdapterError('QQ_OWNER_INVALID');
     if (typeof text !== 'string' || text.length > MAX_TEXT_LENGTH ||
@@ -435,6 +444,10 @@ export class QQAdapter {
     const wireTarget = authorizedTarget.scope === 'group'
       ? { scope: 'group', targetId: authorizedTarget.targetId }
       : authorizedTarget;
+    if (mention !== undefined && (!validReminderMention(mention) || mention.channel !== 'official' ||
+        authorizedTarget.scope !== 'group' || !proactiveGroup || requiredFeature !== 'scheduledTasks' || image || video)) {
+      throw new QQAdapterError('QQ_SEND_CANCELLED');
+    }
     const fileData = video!==undefined?video.buffer.toString('base64'):image === undefined ? null : imageBase64(image);
     const bot = this.#bot;
     const generation = this.#generation;
@@ -475,7 +488,11 @@ export class QQAdapter {
         await measureSpan('qq_message_submit',()=>bot.send({ target: wireTarget, msgType: 7, ...(richMedia?{content:text}:{}), media: { file_info: upload.file_info } }));
       } else {
         messageAttempted = true;
-        await measureSpan('qq_message_submit',()=>bot.sendText(wireTarget, text));
+        if (mention) {
+          const body = text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+            .replace(/([\\`*_\[\]()~|])/gu,'\\$1');
+          await measureSpan('qq_message_submit',()=>bot.sendMarkdown(wireTarget,'<qqbot-at-user id="'+mention.memberId+'" /> '+body));
+        } else await measureSpan('qq_message_submit',()=>bot.sendText(wireTarget, text));
       }
       // Upload success alone never reaches this return. Neither phase retries.
       return { ok: true };

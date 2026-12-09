@@ -18,6 +18,7 @@ class TaskInput(BaseModel):
     at: str | None = Field(default=None, max_length=40, description="北京时间下一次发生的 ISO 日期和时刻")
     after_minutes: int | None = Field(default=None, ge=1, le=525600, description="相对分钟数，与 at 二选一")
     shift_minutes: int | None = Field(default=None, ge=-525600, le=525600, description="编辑时相对原定时间的改变量，提前为负，推迟为正")
+    audience: Literal["self", "mentioned", "group"] | None = Field(default=None, description="群内提醒的对象：提醒我选 self；本轮原生 @ 选 mentioned；明确取消点名选 group。修改其他字段时省略")
     frequency: Literal["once", "daily", "weekly"] | None = None
 
 
@@ -30,7 +31,7 @@ def display(row, preview=False):
     return f"{row['id']} {date} {FREQUENCIES[row['frequency']]}{label} {body}"
 
 
-def plan(rows, now, action, kind=None, selector="", body=None, at=None, after_minutes=None, shift_minutes=None, frequency=None):
+def plan(rows, now, action, kind=None, selector="", body=None, at=None, after_minutes=None, shift_minutes=None, frequency=None, audience=None):
     if action == "clarify":
         return {"text": "请具体说说要安排或改动哪一项，包括时间和要发的内容。可以选单次、每天或每周，消息会发在当前会话。"}
     if action == "list":
@@ -55,7 +56,7 @@ def plan(rows, now, action, kind=None, selector="", body=None, at=None, after_mi
         old = matches[0]
         if action == "delete":
             return {"action": action, "id": old["id"]}
-        if all(v is None for v in (body, kind, at, after_minutes, shift_minutes, frequency)):
+        if all(v is None for v in (body, kind, at, after_minutes, shift_minutes, frequency, audience)):
             return {"text": "请告诉我要改成什么时间、内容或重复方式。"}
     if sum(value is not None for value in (at, after_minutes, shift_minutes)) > 1 or (shift_minutes is not None and not old):
         return {"text": "请指定一个发送时间。"}
@@ -80,7 +81,7 @@ def plan(rows, now, action, kind=None, selector="", body=None, at=None, after_mi
         return {"text": "到点需要发送什么内容？"}
     row = {"due": millis, "body": body, "kind": kind or old.get("kind", "reminder"),
            "frequency": frequency or old.get("frequency", "once")}
-    return {"action": action, "id": old.get("id"), "row": row}
+    return {"action": action, "id": old.get("id"), "row": row, **({"audience": audience} if audience is not None else {})}
 
 
 def scheduling_tool(packet, now, claim, selected):
@@ -92,4 +93,7 @@ def scheduling_tool(packet, now, claim, selected):
         answer = plan(packet["scheduledTasks"], now, **fields)
         selected.update(kind="schedule", plan=answer, memory_text=answer.get("text", "已识别定时任务请求。"))
         return "已解析本轮请求。"
+    count = packet.get("selectedGroupMemberCount", 0)
+    if count:
+        manage_scheduled_task.description += f" 本轮除机器人外选中了 {count} 个原生 @ 对象。仅选中一人时可用 mentioned。"
     return manage_scheduled_task
