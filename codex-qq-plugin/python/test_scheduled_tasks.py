@@ -43,6 +43,13 @@ class SchedulingTests(unittest.TestCase):
                        {"at":"2030-01-01T09:00","body":"喝水"},{"at":"2031-01-01T09:00","after_minutes":2,"body":"喝水"}):
             self.assertNotIn("action",plan([],self.now,"create",**fields))
 
+    def test_change_only_the_audience(self):
+        update = plan([self.row], self.now, "edit", selector="快递", audience="mentioned")
+        self.assertEqual(update["audience"], "mentioned")
+        self.assertEqual(update["row"]["body"], "取快递")
+        with self.assertRaises(ValidationError):
+            TaskInput(action="create", audience="MEMBER_OPENID")
+
     def test_model_cannot_set_recipient_and_unsupported_cadence(self):
         for fields in ({"recipient":"其他群"},{"groupId":"A"},{"frequency":"hourly"},{"after_minutes":-1}):
             with self.assertRaises(ValidationError):

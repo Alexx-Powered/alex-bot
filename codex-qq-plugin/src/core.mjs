@@ -1,3 +1,4 @@
+import {matchesMentionRoute} from './reminder-mention.mjs';
 import {restoreScheduledTasks,visibleScheduledTasks,changeScheduledTasks,reserveOccurrence} from './scheduled-tasks.mjs';
 import {validMorningSchedule,morningScheduleKey} from './morning-settings.mjs';
 import {groupReceiptFields, groupFailureHistory, morningDeliveryKey, isGroupDeliveryError} from './group-delivery-log.mjs';
@@ -642,7 +643,7 @@ export class BridgeCore {
       !(requiredAccess==='white') || this.groupAccess(groupId)==='white';
   }
 
-  #bindRequest(context, incomingKey, target, groupId, eventKey) {
+  #bindRequest(context, incomingKey, target, groupId, eventKey, mentionEvent) {
     let acknowledged = false;
     const ticket = this.#officialRequest.getStore();
     if (ticket) Object.defineProperty(context, 'waitForQuota', {value: at => this.#waitForQuota(ticket, at)});
@@ -654,10 +655,11 @@ export class BridgeCore {
       const {sessionKey:actor,scopeKey}=context;
       const rows=this.#state.scheduledTasks??[];
       Object.defineProperties(context,{
+        selectedGroupMemberCount:{value:mentionEvent?.members.length??0},
         scheduledTasks:{value:visibleScheduledTasks(rows,actor,scopeKey)},
         applySchedule:{value:async plan=>{
           if(!current()||!this.canDeliver({groupId,requiredFeature:'scheduledTasks'}))return '当前会话已停用定时功能。';
-          const change=changeScheduledTasks(this.#state.scheduledTasks??[],actor,scopeKey,plan,this.#time());
+          const change=changeScheduledTasks(this.#state.scheduledTasks??[],actor,scopeKey,plan,this.#time(),mentionEvent);
           if(change.rows){
             try{await this.#persist({...this.#state,scheduledTasks:change.rows});}
             catch{this.#storageFailed();return '定时任务保存失败，请稍后查看。';}
@@ -1120,7 +1122,8 @@ export class BridgeCore {
     // identity/target while another request is waiting for a model or provider.
     if (message && typeof message === 'object') {
       const { kind, groupId, id, senderId, text, replyTarget, mentioned, media } = message;
-      message = { kind, groupId, id, senderId, text, media:copyIncomingMedia(media), ...(mentioned === true ? { mentioned: true } : {}), ...(replyTarget ? { replyTarget: { ...replyTarget } } : {}) };
+      const members = Array.isArray(message.mentionedMembers) ? [...new Set(message.mentionedMembers.slice(0,100))] : [];
+      message = { kind, groupId, id, senderId, text, mentionedMembers:members, media:copyIncomingMedia(media), ...(mentioned === true ? { mentioned: true } : {}), ...(replyTarget ? { replyTarget: { ...replyTarget } } : {}) };
     }
     if (!this.#ready) return result(false, 'NOT_READY');
     if (!message || !['c2c','group'].includes(message.kind)) return result(false, 'SCOPE_DENIED');
@@ -1179,7 +1182,7 @@ export class BridgeCore {
       if (!this.#ready) return result(false, 'NOT_READY');
       if (message?.kind === 'group') {
         if((currentRoute()?.active??'official')!==channel||(currentRoute()?.revision??0)!==routeRevision)return result(true,'IGNORED');
-        return this.#handleGroupMessage(message, groupContext);
+        return this.#handleGroupMessage(message, groupContext, channel);
       }
       if (!message || message.kind !== 'c2c') return result(false, 'SCOPE_DENIED');
       const { id, senderId, text, replyTarget } = message;
@@ -1267,7 +1270,7 @@ export class BridgeCore {
       allowsFeature:feature=>isAllowed()&&this.canUseFeature(message.groupId,feature)})).catch(()=>{});}catch{}
   }
 
-  async #handleGroupMessage(message, groupContext) {
+  async #handleGroupMessage(message, groupContext, channel) {
     const { groupId, id, senderId, text, replyTarget } = message;
     // Reject legacy/un-normalized group objects before any query or mutation.
     if (!validGroupId(groupId)) return result(false, 'SCOPE_DENIED');
@@ -1326,7 +1329,11 @@ export class BridgeCore {
       const context=groupContext&&groupContext.access===access?groupContext:{ scope: 'group', access,
         sessionKey: hash('chat:group:'+groupId+':'+senderId), scopeKey: hash('chat-scope-group:'+groupId),
         userKey: hash('chat-user:'+senderId), currentSpeaker: 'member-'+hash('group-sender:'+groupId+':'+senderId).slice(0,12), groupContext: [] };
-      this.#bindRequest(context,incomingKey,target,groupId,hash('social-event:'+message.kind+':'+(message.groupId||'')+':'+message.id));
+      const link=this.#state.groupLinks?.[groupKeyFor(groupId)];
+      const sender=channel==='milky' ? senderId.match(/^milky:(\d+):(\d+)$/) : null;
+      const mentionEvent={channel,account:link?.account,peer:link?.peer,text:command,members:message.mentionedMembers,
+        sender:channel==='official'?senderId:sender?.[1]===link?.account?sender?.[2]:undefined};
+      this.#bindRequest(context,incomingKey,target,groupId,hash('social-event:'+message.kind+':'+(message.groupId||'')+':'+message.id),mentionEvent);
       if(message.media?.length||message.readVoiceTranscript){
         context.media=message.media||[];context.mediaEventKey=context.eventKey;
         if (typeof message.readVoiceTranscript==='function') context.readVoiceTranscript=message.readVoiceTranscript;
@@ -1352,10 +1359,11 @@ export class BridgeCore {
       for(const task of due){
         const route=routes.get(task.scopeKey);
         if(task.scopeKey!==ownerKey&&!route)continue;
+        if(task.mention&&!matchesMentionRoute(task.mention,route))continue;
         if(!this.canDeliver({groupId:route?.id,requiredFeature:'scheduledTasks',proactiveGroup:Boolean(route)})||
           !available(route)||this.#budgetCode(now,{target:route?.id??this.#state.ownerId}))continue;
         const text=task.kind==='reminder'?'提醒：'+task.body:task.body;
-        return this.#notify({text,scheduledTask:task.id,requiredFeature:'scheduledTasks',
+        return this.#notify({text,scheduledTask:task.id,mention:task.mention,requiredFeature:'scheduledTasks',
           idempotencyKey:'schedule:'+task.id+':'+task.due},undefined,route?.id,Boolean(route));
       }
     },false);
@@ -1604,7 +1612,7 @@ export class BridgeCore {
 
   async #submitDelivery({input, replyTarget, groupId, proactiveGroup, text, image, video}) {
     try {
-      const response = await this.#send({ ownerId: this.#state.ownerId, text, ...(input?.weatherAlertPermit?{weatherAlertPermit:input.weatherAlertPermit}:{}), ...(input?.deliveryDeadline!==undefined?{deliveryDeadline:input.deliveryDeadline}:{}), ...(input?.richMedia===true?{richMedia:true}:{}), ...(groupId !== undefined ? { groupId,requiredAccess:proactiveGroup?'white':input?.requiredAccess||(image||video?'white':'chat'),...(input?.requiredFeature?{requiredFeature:input.requiredFeature}:{}) } : {}), ...(proactiveGroup ? { proactiveGroup: true } : {}), ...(replyTarget ? { replyTarget } : {}), ...(image ? { image } : {}),...(video?{video}:{}) });
+      const response = await this.#send({ ownerId: this.#state.ownerId, text, ...(input?.scheduledTask&&input.mention?{mention:input.mention}:{}), ...(input?.weatherAlertPermit?{weatherAlertPermit:input.weatherAlertPermit}:{}), ...(input?.deliveryDeadline!==undefined?{deliveryDeadline:input.deliveryDeadline}:{}), ...(input?.richMedia===true?{richMedia:true}:{}), ...(groupId !== undefined ? { groupId,requiredAccess:proactiveGroup?'white':input?.requiredAccess||(image||video?'white':'chat'),...(input?.requiredFeature?{requiredFeature:input.requiredFeature}:{}) } : {}), ...(proactiveGroup ? { proactiveGroup: true } : {}), ...(replyTarget ? { replyTarget } : {}), ...(image ? { image } : {}),...(video?{video}:{}) });
       if (response?.ok === false) throw response;
       return null;
     } catch (error) { return error || new Error('QQ_SEND_FAILED'); }

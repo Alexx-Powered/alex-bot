@@ -102,7 +102,8 @@ export class ConversationAgent{
       };
       const result=await this.worker.run({
         type:fixed?'fixed_request':'request',replyFormat:'attachment-v1',text:requestText,
-        ...(!fixed&&fullAccess(context,'scheduledTasks')&&context.scheduledTasks?{scheduledTasks:context.scheduledTasks}:{}),
+        ...(!fixed&&fullAccess(context,'scheduledTasks')&&context.scheduledTasks?{scheduledTasks:context.scheduledTasks,
+          ...(context.selectedGroupMemberCount?{selectedGroupMemberCount:context.selectedGroupMemberCount}:{})}:{}),
         sessionKey,context:packetContext,...(fixed?{}:{config,policy}),now:new Date().toISOString()
       },()=>{throw Error('UNEXPECTED_TOOL_CALLBACK');},result=>{
         if(result.kind==='schedule'){

@@ -1,5 +1,7 @@
 import {randomBytes} from 'node:crypto';
 
+import {selectReminderMention,validReminderMention} from './reminder-mention.mjs';
+
 const MAX_PER_PERSON=16;
 const MAX_TASKS=512;
 const idPattern=/^[a-f0-9]{10}$/;
@@ -16,7 +18,7 @@ function validFields(row) {
 export function restoreScheduledTasks(rows) {
   if(!Array.isArray(rows)||rows.length>MAX_TASKS||new Set(rows.map(r=>r?.id)).size!==rows.length||
     rows.some(r=>!validFields(r)||typeof r.id!=='string'||!idPattern.test(r.id)||
-      typeof r.actor!=='string'||!keyPattern.test(r.actor)||typeof r.scopeKey!=='string'||!keyPattern.test(r.scopeKey)))throw Error('STATE_INVALID');
+      (r.mention!==undefined&&(r.kind!=='reminder'||!validReminderMention(r.mention)))||typeof r.actor!=='string'||!keyPattern.test(r.actor)||typeof r.scopeKey!=='string'||!keyPattern.test(r.scopeKey)))throw Error('STATE_INVALID');
   return structuredClone(rows);
 }
 
@@ -26,7 +28,7 @@ export function visibleScheduledTasks(rows,actor,scopeKey) {
 }
 
 // Called inside the inbound message's serialized state operation.
-export function changeScheduledTasks(rows,actor,scopeKey,plan,now) {
+export function changeScheduledTasks(rows,actor,scopeKey,plan,now,event) {
   if(!plan||typeof plan!=='object')throw Error('INVALID_SCHEDULE');
   const {action,id,row}=plan;
   if(action===undefined){
@@ -46,7 +48,22 @@ export function changeScheduledTasks(rows,actor,scopeKey,plan,now) {
     do {taskId=randomBytes(5).toString('hex');} while(rows.some(task=>task.id===taskId));
   }
   const {kind,body,due,frequency}=row;
-  const task={id:taskId,actor,scopeKey,kind,body,due,frequency};
+  if (/<\/?qqbot-|<[@#]/iu.test(body)) return {text:'请用普通文字填写提醒正文，收件人请在群成员列表中选择。'};
+  let mention = action === 'edit' ? rows.find(task=>task.id===id)?.mention : undefined;
+  if (kind === 'reminder' && event) {
+    let audience = plan.audience;
+    if (audience === undefined && action === 'create') {
+      const target = /提醒\s*(?:一下\s*)?(〔所选群成员〕|[@＠<]|我)/u.exec(event.text)?.[1];
+      if (target) audience = target === '我' ? 'self' : 'mentioned';
+    }
+    if (audience !== undefined) {
+      if (!['self','mentioned','group'].includes(audience)) throw Error('INVALID_SCHEDULE');
+      mention = selectReminderMention(audience,event);
+      if (mention === null) return {text:'请在群成员列表中实际 @ 一位要提醒的人，或说“提醒我”。'};
+    }
+  } else if (kind === 'message') mention = undefined;
+  else if (plan.audience === 'mentioned') return {text:'请在原群中 @ 要提醒的成员。'};
+  const task={id:taskId,actor,scopeKey,kind,body,due,frequency,...(mention?{mention}:{})};
   const time=new Date(due+8*3600000).toISOString().slice(0,19).replace('T',' ');
   const cadence={once:'单次',daily:'每天',weekly:'每周'}[frequency];
   const label=kind==='message'?'消息':'提醒';

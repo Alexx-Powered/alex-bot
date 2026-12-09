@@ -1,3 +1,4 @@
+import {matchesMentionRoute} from './reminder-mention.mjs';
 import {milkyTimeline,recordDeliveryTransport} from './telemetry.mjs';
 import {createConnection} from 'node:net';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
@@ -382,12 +383,15 @@ export class GroupConnections {
     while(this.observed.size>=512)this.observed.delete(this.observed.keys().next().value);
     this.observed.set(id,{key:route.key,revision:route.revision,expires});
     const message={kind:'group',groupId:route.id,senderId:'milky:'+frame.account+':'+frame.sender,id,
+      ...(Array.isArray(frame.mentionedMembers)?{mentionedMembers:frame.mentionedMembers}:{}),
       mentioned:frame.mentioned===true,text:frame.text,media:copyIncomingMedia(frame.media),
       replyTarget:{scope:'group',targetId:route.id,msgId:id}};
     void Promise.resolve(this.onMessage(message,expires,'milky',{qqEventAt:frame.at,nonebotReceivedAt:frame.receivedAt,nodeReceivedAt:this.now()})).catch(()=>{});
   }
   async send(request) {
     const route=request.groupId&&this.core.groupRoutes().find(r=>r.id===request.groupId);
+    if(request.mention!==undefined&&(!matchesMentionRoute(request.mention,route)||!request.proactiveGroup||
+      request.requiredFeature!=='scheduledTasks'||request.image||request.video))throw error('QQ_SEND_CANCELLED');
     if(!route){
       if(isOrdinaryGroupId(request.groupId))throw error('QQ_SEND_CANCELLED');
       recordDeliveryTransport('official');
@@ -408,6 +412,7 @@ export class GroupConnections {
       if(!msg||msg.key!==route.key||msg.revision!==route.revision||msg.expires<=this.now())throw error('QQ_SEND_CANCELLED');
     }
     const parts=[];
+    if(request.mention)parts.push({type:'mention',userId:request.mention.memberId});
     if(typeof request.text!=='string'||request.text.length>4000||(request.image&&request.video))throw error('QQ_TEXT_INVALID');
     if(request.richMedia||(!request.image&&!request.video))parts.push({type:'text',text:request.text});
     if(request.image)parts.push({type:'image',base64:imageBase64(request.image)});

@@ -71,6 +71,25 @@ function inbound(overrides = {}) {
   };
 }
 
+test('official SDK binds a selected member OpenID and serializes a native group mention in Markdown',async()=>{
+  const f=fixture({canSend:()=>true}),bot=await f.connect();
+  const target={scope:'group',targetId:'GROUP_A',msgId:'msg-1'};
+  await bot.emit('message',{},inbound({kind:'group',rawEventType:'GROUP_MESSAGE_CREATE',groupOpenid:'GROUP_A',
+    mentions:[{is_you:true,id:'SELF'},{scope:'single',id:'MEMBER_A'}],content:'<@SELF> 十分钟后提醒 <@MEMBER_A> 交作业',replyTarget:target}));
+  assert.equal(f.messages[0].text,'十分钟后提醒 〔所选群成员〕 交作业');
+  assert.deepEqual(f.messages[0].mentionedMembers,['MEMBER_A']);
+  let wire;
+  bot.sendMarkdown=QQBot.prototype.sendMarkdown;
+  bot.send=QQBot.prototype.send;
+  bot.messageApi={sendRaw:async(scope,id,_credentials,body)=>{wire={scope,id,body};return {id:'sent'};}};
+  const request={ownerId:'owner',groupId:'GROUP_A',proactiveGroup:true,requiredFeature:'scheduledTasks',
+    text:'提醒：交作业 & <附件>',mention:{channel:'official',memberId:'MEMBER_A'}};
+  await f.adapter.send(request);
+  assert.deepEqual(wire,{scope:'group',id:'GROUP_A',body:{msg_type:2,markdown:{content:'<qqbot-at-user id="MEMBER_A" /> 提醒：交作业 &amp; &lt;附件&gt;'}}});
+  await assert.rejects(f.adapter.send({...request,mention:{channel:'official',memberId:'all'}}),{code:'QQ_SEND_CANCELLED'});
+  await f.adapter.disconnect();
+});
+
 test('official group profile reads just the group name and handles missing permission independently of messaging',async()=>{
   const {adapter,connect}=fixture(),bot=await connect();
   bot.api.get=async path=>{

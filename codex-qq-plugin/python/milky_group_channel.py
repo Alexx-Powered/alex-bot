@@ -151,6 +151,11 @@ class GroupChannel:
         for item in data["parts"]:
             if item["type"] == "text":
                 segments.append(MessageSegment.text(item["text"]))
+            elif item["type"] == "mention":
+                user = item.get("userId")
+                if not isinstance(user, str) or not user.isascii() or not user.isdecimal() or not 1 <= len(user) <= 19 or not 0 < int(user) < 2**63:
+                    return ack
+                segments.append(MessageSegment.mention(int(user)))
             elif item["type"] == "image":
                 segments.append(MessageSegment.image(base64=item["base64"]))
             elif item["type"] == "video":
@@ -177,7 +182,17 @@ class GroupChannel:
         if ws is None or ws.closed or peer not in self.groups:
             return
         segments = event.data.segments
-        text = "".join(s["data"].get("text", "") for s in segments if s["type"] == "text").strip()
+        members, words = [], []
+        for segment in segments:
+            kind, data = segment["type"], segment["data"]
+            if kind == "text":
+                words.append(data.get("text", ""))
+            elif kind in ("mention", "mention_all"):
+                member = str(data.get("user_id")) if kind == "mention" else None
+                if member != bot.self_id:
+                    members.append(member)
+                    words.append("〔所选群成员〕")
+        text = "".join(words).strip()
         verification = self.verification
         verifying = verification and verification["peer"] in ("", peer) and verification["command"] == text
         if not verifying and peer not in self.peers:
@@ -203,7 +218,7 @@ class GroupChannel:
             return
         await ws.send_json({"type": "message", "account": bot.self_id, "peer": peer,
                             "sender": str(event.data.sender_id), "seq": str(event.data.message_seq),
-                            "at": event.data.time*1000, "receivedAt": received_at, "text": text, "mentioned": mentioned, "media": media})
+                            "at": event.data.time*1000, "receivedAt": received_at, "text": text, "mentioned": mentioned, "mentionedMembers": members[:100], "media": media})
 
     async def resource_url(self, bot, resource):
         async with self.resource_slots:

@@ -4,14 +4,14 @@ import {setImmediate as tick} from 'node:timers/promises';
 import {BridgeCore} from '../src/core.mjs';
 import {GroupConnections} from '../src/group-connections.mjs';
 
-async function fixture() {
+async function fixture(options={}) {
   let state={version:1,ownerId:'OWNER',paused:false,pauseReason:null,attempts:[],deliveries:[],incoming:[],
     lastDeliveryCode:null,allowedGroups:[{id:'OPENID_A',name:'同名群'},{id:'OPENID_B',name:'同名群'}],grayGroups:[]};
   const sent=[],wire=[],received=[];
   const official={status:()=>({state:'connected'}),send:async value=>{sent.push(value);return {ok:true};}};
   const store={loadState:async()=>structuredClone(state),saveState:async value=>{state=value;}};
   let router;
-  const core=new BridgeCore({...store,send:request=>router.send(request)});await core.init();
+  const core=new BridgeCore({...store,...options,send:request=>router.send(request)});await core.init();
   router=new GroupConnections({core,official,onMessage:(...args)=>{
     const job=core.handleMessage(...args);received.push(job);return job;
   }});
@@ -125,6 +125,35 @@ test('verified pairing absorbs only an untouched ordinary entry and preserves in
     assert.equal(core.groupRoutes().length,edited?3:2);
     assert.equal(core.groupRoutes()[0].peer,edited?undefined:'222');
   }
+});
+
+test('ordinary QQ schedules a real segment for the sender or the selected member and waits across a route change',async()=>{
+  let clock=Date.now();
+  const f=await fixture({now:()=>clock,commandHandler:async (text,ctx)=>({text:await ctx.applySchedule({
+    action:'create',audience:text.includes('我')?'self':'mentioned',
+    row:{kind:'reminder',frequency:'once',due:clock+600000,body:'交作业'}})})});
+  const {core,router,key}=f;
+  router.startPair({groupKey:key,number:'222'});
+  const {command}=router.summary().pairing;
+  router.observeOfficial(f.officialEvent(command),Date.now()+300000);f.milkyEvent(command);
+  assert.ok((await router.confirm({groupKey:key,command})).ok);
+  const group=core.status().allowedGroups.find(g=>g.groupKey===key);
+  await core.setGroupFeatures({groupKey:key,enabled:true,features:{...group.features,scheduledTasks:true}});
+  assert.ok((await f.select('milky',core.groupRoutes()[0].revision)).ok);
+  f.milkyEvent('十分钟后提醒 〔所选群成员〕 交作业',{mentionedMembers:['888']});
+  f.milkyEvent('十分钟后提醒我交作业',{seq:'2'});
+  await Promise.all(f.received);
+  assert.equal((await f.store.loadState()).scheduledTasks.length,2);
+  assert.ok((await f.select('official',core.groupRoutes()[0].revision)).ok);
+  clock+=600000;
+  await core.deliverScheduledTasks(()=>true);
+  assert.equal((await f.store.loadState()).scheduledTasks.length,2);
+  assert.ok((await f.select('milky',core.groupRoutes()[0].revision)).ok);
+  await core.deliverScheduledTasks(()=>true);await core.deliverScheduledTasks(()=>true);
+  const pings=f.wire.filter(v=>v.type==='deliver'&&v.parts[0].type==='mention');
+  assert.deepEqual(pings.map(v=>[v.peer,v.parts[0].userId,v.parts[1].text]),
+    [['222','888','提醒：交作业'],['222','777','提醒：交作业']]);
+  assert.equal(f.sent.length,0);
 });
 
 test('dual group proof, persisted selection, actual reply routing, media, scoped permissions and offline failure',async()=>{
