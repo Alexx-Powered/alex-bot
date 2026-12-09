@@ -27,23 +27,25 @@ export const GROUP_FEATURES = Object.freeze([
   {key:'images',label:'图片理解'},
   {key:'voice',label:'语音理解'},
   {key:'memory',label:'成员记忆'},
+  {key:'scheduledTasks',label:'定时消息与提醒'},
   {key:'morningWeather',label:'早间天气'},
   {key:'morningCampus',label:'三号楼自习简报'},
 ]);
 const keys = GROUP_FEATURES.map(item=>item.key);
 const gray = new Set(['chat','conversion','images','voice','memory']);
-export const defaultGroupFeatures = access => Object.fromEntries(keys.map(key=>[key,!isMorningFeature(key)&&(access==='white'||gray.has(key))]));
+export const defaultGroupFeatures = access => Object.fromEntries(keys.map(key=>[key,key!=='scheduledTasks'&&!isMorningFeature(key)&&(access==='white'||gray.has(key))]));
 export const basicGroupFeatures = () => Object.fromEntries(keys.map(key=>[key,['chat','conversion','budget'].includes(key)]));
 export function validGroupFeatures(value) {
   if (!value || typeof value!=='object' || Array.isArray(value)) return false;
   const ordinary=keys.filter(key=>!isMorningFeature(key));
   return [keys,ordinary.concat('morningReport'),ordinary.concat('notifications')]
+    .flatMap(shape=>[shape,shape.filter(key=>key!=='scheduledTasks')])
     .some(shape=>Object.keys(value).length===shape.length&&shape.every(key=>typeof value[key]==='boolean'));
 }
 // Earlier broadcast consent never grants a recurring daily subscription.
 // The former combined daily switch represented consent to both existing parts.
 export const normalizeGroupFeatures = value => Object.fromEntries(keys.map(key=>[key,
-  isMorningFeature(key)?(Object.hasOwn(value,key)?value[key]===true:value.morningReport===true):value[key]]));
+  isMorningFeature(key)?(Object.hasOwn(value,key)?value[key]===true:value.morningReport===true):value[key]===true]));
 export function featureEnabled(context, feature) {
   if (context?.scope!=='group') return true;
   if (typeof context.allowsFeature==='function') return context.allowsFeature(feature)===true;

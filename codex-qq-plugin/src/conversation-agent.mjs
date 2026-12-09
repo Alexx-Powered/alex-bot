@@ -102,8 +102,13 @@ export class ConversationAgent{
       };
       const result=await this.worker.run({
         type:fixed?'fixed_request':'request',replyFormat:'attachment-v1',text:requestText,
+        ...(!fixed&&fullAccess(context,'scheduledTasks')&&context.scheduledTasks?{scheduledTasks:context.scheduledTasks}:{}),
         sessionKey,context:packetContext,...(fixed?{}:{config,policy}),now:new Date().toISOString()
       },()=>{throw Error('UNEXPECTED_TOOL_CALLBACK');},result=>{
+        if(result.kind==='schedule'){
+          if(fixed||!fullAccess(context,'scheduledTasks')||!context.applySchedule)return denied();
+          return context.applySchedule(result.plan).then(text=>decorate({text},'white',false,'scheduledTasks'));
+        }
         if(result.kind==='attachment'){
           const feature=toolFeature(result.tool);
           if(result.reply?.cancelled)return null;

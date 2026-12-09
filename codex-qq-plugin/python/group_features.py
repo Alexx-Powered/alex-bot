@@ -1,9 +1,10 @@
 """Trusted per-group capability policy shared by LangChain tool selection."""
 FEATURE_KEYS = {
     'chat', 'conversion', 'budget', 'weather', 'air', 'radar', 'campus',
-    'status', 'balance', 'images', 'voice', 'memory', 'morningWeather', 'morningCampus',
+    'status', 'balance', 'images', 'voice', 'memory', 'scheduledTasks', 'morningWeather', 'morningCampus',
 }
 TOOL_FEATURES = {
+    'manage_scheduled_task': 'scheduledTasks',
     'satellite_video':'weather','cloud_video':'weather','pm25_video':'air','precipitation_video':'weather','wind_video':'weather','temperature_video':'weather',
     'weather_image': 'weather', 'air_quality_image': 'air',
     'radar_image': 'radar', 'radar_catalog': 'radar',
@@ -22,7 +23,7 @@ def validate_features(context):
     features = context['features']
     ordinary=FEATURE_KEYS-{'morningWeather', 'morningCampus'}
     shapes=(FEATURE_KEYS,ordinary|{'morningReport'},ordinary|{'notifications'})
-    if not isinstance(features, dict) or set(features) not in shapes or any(type(v) is not bool for v in features.values()):
+    if not isinstance(features, dict) or set(features) not in (*shapes, *(shape - {'scheduledTasks'} for shape in shapes)) or any(type(v) is not bool for v in features.values()):
         raise ValueError('INVALID_GROUP_FEATURES')
 
 

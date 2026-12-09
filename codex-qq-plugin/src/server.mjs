@@ -68,7 +68,13 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const ragHealth = new RagHealthCheck({worker,enabled:ragEnabled});
   const researchHealth = new ResearchHealthCheck({worker,enabled:ragEnabled,configStore:agentConfigStore});
   const hikingHealth = new HikingHealthCheck({worker,enabled:ragEnabled,configStore:agentConfigStore});
-  let ragMaintenance=null;
+  let ragMaintenance=null,scheduledTimer,scheduledRun;
+  const tickScheduled=()=>{
+    if(scheduledRun)return;
+    scheduledRun=core.deliverScheduledTasks(route=>route?.active==='milky'
+      ?connections.available(route,'milky'):adapter.status().state==='connected')
+      .catch(()=>console.warn('[qq-schedule] TICK_FAILED')).finally(()=>{scheduledRun=null;});
+  };
   const campus = campusService || new CampusService({home,configStore:campusConfigStore});
   const weatherTools = new WeatherToolbox(weatherCommands,worker);
   const morning = morningReport || new MorningReportService({commands:weatherCommands,home,worker});
@@ -522,11 +528,16 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, nasHost ? '0.0.0.0' : '127.0.0.1', resolve); });
       boundPort = server.address().port;
       connections.start();
-      if(prewarm){weatherAlerts.start();weatherScheduler.start();}
+      if(prewarm){
+        weatherAlerts.start();weatherScheduler.start();
+        scheduledTimer=setInterval(tickScheduled,5000);scheduledTimer.unref();
+        tickScheduled();
+      }
       if(prewarm&&ragEnabled&&!ragMaintenance){ragMaintenance=setInterval(()=>{void indexWhenIdle(worker);},60000);ragMaintenance.unref();}
       return boundPort;
     },
     async close() {
+      clearInterval(scheduledTimer);
       connections.close();
       weatherAlerts.close();weatherScheduler.close();
       clearInterval(ragMaintenance);

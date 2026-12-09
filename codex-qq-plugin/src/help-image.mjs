@@ -14,6 +14,7 @@ const boldFamily = boldPath && existsSync(boldPath) && GlobalFonts.registerFromP
   ? 'Alex Help Bold, ' + CHINESE_FONT : CHINESE_FONT;
 
 const tools = [
+  {feature:'scheduledTasks', group:'校园与生活', command:'十分钟后提醒我交作业', tag:'定时消息与提醒', example:'我有哪些定时任务？'},
   {feature:'status', group:'AI 服务', command:'查 OpenAI 状态', tag:'AI 服务状态',
     detail:'支持 OpenAI、DeepSeek、Gemini、Claude、Kimi', example:'ChatGPT 现在正常吗？'},
   {feature:'campus', group:'校园与生活', command:'发 三号楼空教室情况', tag:'空教室', example:'今晚三号楼哪里能自习？'},
