@@ -7,9 +7,9 @@ import {copyIncomingMedia} from './incoming-media.mjs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
-import { withHeavyWorkGuard } from './heavy-work.mjs';
+import { deferredMedia, withHeavyWorkGuard } from './heavy-work.mjs';
 import { sanitizeContextText } from './chat-safety.mjs';
-import {recordTiming,setTraceMessage} from './telemetry.mjs';
+import {recordTiming,setTraceMessage,recordRequestFailure} from './telemetry.mjs';
 import {failureDetail} from './trace-diagnostics.mjs';
 import {timeoutNotice} from './timeout-notice.mjs';
 import {GROUP_FEATURES,defaultGroupFeatures,basicGroupFeatures,validGroupFeatures,normalizeGroupFeatures,MORNING_PART_FEATURES,MORNING_FEATURE_KEYS,MORNING_MAX_RETRIES,isMorningFeature,
@@ -372,6 +372,53 @@ export class BridgeCore {
     return retryAt < ticket.expiresAt && !this.#commandStop(ticket);
   }
 
+  async #runWithQuota(ticket, work, queuedAt) {
+    // Check the ledger under the same lock as sends. Wait outside that lock
+    // so control operations and active notifications still get a turn.
+    for (;;) {
+      const outcome = await this.#enqueue(() => {
+        const stop = this.#commandStop(ticket);
+        if (stop) return result(false, stop);
+        const now = this.#time();
+        if (this.#budgetCode(now, { reply: true }) === 'RATE_LIMIT_MINUTE') {
+          const attempts = this.#state.attempts.filter(row => row.at > now - 60_000)
+            .map(row => row.at).sort((a,b) => b-a);
+          return {retryAt: attempts[this.#limits.minuteAttempts - 1] + 60_000};
+        }
+        if (queuedAt !== undefined) recordTiming('core_queue', performance.now() - queuedAt);
+        return this.#officialRequest.run(ticket, () => withHeavyWorkGuard(() => this.#commandStop(ticket), work));
+      }, false);
+      if (outcome.retryAt === undefined) return outcome;
+      if (!await this.#waitForQuota(ticket, outcome.retryAt)) {
+        return result(false, this.#commandStop(ticket) || 'REQUEST_EXPIRED');
+      }
+    }
+  }
+
+  // Route and persist under the normal lock. A render returns a non-thenable
+  // envelope so neither the state lock nor the command tail waits for Python.
+  #reply(response, incomingKey, target, groupId) {
+    const ticket = this.#officialRequest.getStore();
+    if (ticket && typeof response?.[deferredMedia] === 'function') {
+      const finish = async () => {
+        let reply;
+        try { reply = await response[deferredMedia](); }
+        catch (error) {
+          recordRequestFailure(error);
+          reply = {text:timeoutNotice(error)||'这次处理未完成，请稍后再试。',requiredFeature:response.requiredFeature};
+        }
+        const outcome = await this.#runWithQuota(ticket, () => this.#reply(reply, incomingKey, target, groupId));
+        return outcome.pendingDelivery ?? outcome;
+      };
+      return {pendingDelivery:finish()};
+    }
+    if (!response) return result(true, 'IGNORED');
+    return this.#notify({text:response.text, image:response.image, video:response.video,
+      ...(response.richMedia===true?{richMedia:true}:{}),
+      ...(groupId===undefined?{}:{requiredAccess:response.requiredAccess,requiredFeature:response.requiredFeature,sensitive:response.sensitive}),
+      idempotencyKey:`reply:${incomingKey}`}, target, groupId);
+  }
+
   #queueOfficial(ticket, work) {
     if (this.#officialPending >= MAX_OFFICIAL_COMMANDS) return result(false, 'BUSY');
     this.#officialPending++;
@@ -381,28 +428,7 @@ export class BridgeCore {
       this.#officialTail = run.catch(() => {});
       return run.then(outcome => outcome.pendingDelivery ?? outcome);
     };
-    const runCommand = async () => {
-      // Check the ledger under the same lock as sends. Wait outside that lock
-      // so control operations and active notifications still get a turn.
-      for (;;) {
-        const outcome = await this.#enqueue(() => {
-          const stop = this.#commandStop(ticket);
-          if (stop) return result(false, stop);
-          const now = this.#time();
-          if (this.#budgetCode(now, { reply: true }) === 'RATE_LIMIT_MINUTE') {
-            const attempts = this.#state.attempts.filter(row => row.at > now - 60_000)
-              .map(row => row.at).sort((a,b) => b-a);
-            return {retryAt: attempts[this.#limits.minuteAttempts - 1] + 60_000};
-          }
-          recordTiming('core_queue', performance.now() - queuedAt);
-          return this.#officialRequest.run(ticket, () => withHeavyWorkGuard(() => this.#commandStop(ticket), work));
-        }, false);
-        if (outcome.retryAt === undefined) return outcome;
-        if (!await this.#waitForQuota(ticket, outcome.retryAt)) {
-          return result(false, this.#commandStop(ticket) || 'REQUEST_EXPIRED');
-        }
-      }
-    };
+    const runCommand = () => this.#runWithQuota(ticket, work, queuedAt);
     const ordinaryGroup = ticket.channel === 'milky' && ticket.groupId;
     const previous = ordinaryGroup && this.#milkyReplyTails.get(ordinaryGroup);
     const run = previous ? previous.then(schedule) : schedule();
@@ -646,6 +672,7 @@ export class BridgeCore {
   #bindRequest(context, incomingKey, target, groupId, eventKey, mentionEvent) {
     let acknowledged = false;
     const ticket = this.#officialRequest.getStore();
+    if (ticket) Object.defineProperty(context, deferredMedia, {value:true});
     if (ticket) Object.defineProperty(context, 'waitForQuota', {value: at => this.#waitForQuota(ticket, at)});
     const revision=this.#groupRevisions.get(groupId);
     const current=()=>(!ticket || !this.#commandStop(ticket)) && (groupId===undefined||this.#groupRevisions.get(groupId)===revision);
@@ -1246,7 +1273,7 @@ export class BridgeCore {
         }
         try { response = await this.#commandHandler(command, context); }
         catch(error) { response = { text: timeoutNotice(error)||'这次处理未完成，请稍后再试。' }; }
-        if (response) return this.#notify({ text: response.text, image: response.image, video:response.video, ...(response.richMedia===true?{richMedia:true}:{}), idempotencyKey: `reply:${incomingKey}` }, replyTarget);
+        return this.#reply(response,incomingKey,replyTarget);
       }
       return result(true, 'IGNORED');
     };
@@ -1342,7 +1369,7 @@ export class BridgeCore {
       catch(error) { response = { text: timeoutNotice(error)||'这次处理未完成，请稍后再试。' }; }
       if (this.#groupRevisions.get(groupId)!==revision) return result(false,'GROUP_ACCESS_DENIED');
       if(response?.memoryReset===true)this.#groupContexts.delete(groupId);
-      if (response) return this.#notify({ text: response.text, image: response.image, video:response.video, ...(response.richMedia===true?{richMedia:true}:{}),requiredAccess:response.requiredAccess,requiredFeature:response.requiredFeature,sensitive:response.sensitive, idempotencyKey: `reply:${incomingKey}` }, target, groupId);
+      return this.#reply(response,incomingKey,target,groupId);
     }
     return result(true, 'IGNORED');
   }

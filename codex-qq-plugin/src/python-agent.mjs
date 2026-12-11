@@ -5,7 +5,7 @@ import {constants,existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {toolFeature} from './group-features.mjs';
 import {validVideo} from './video-media.mjs';
-import {acquireHeavyWork} from './heavy-work.mjs';
+import {acquireHeavyWork,mediaKind} from './heavy-work.mjs';
 import {APP_ROOT,pythonExecutable} from './runtime-paths.mjs';
 import {beginSpan,hasActiveTrace,recordTiming,recordRequestFailure,setTraceOperation,setTraceParameters,videoWorkerStages,campusWorkerStages} from './telemetry.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
@@ -89,7 +89,7 @@ export class PythonAgentWorker{
   #start(){
     if(this.#child)return;
     const env=pythonEnvironment();
-    if(this.workerPath===resolve(APP_ROOT,'python','agent_worker.py')){
+    if(['agent_worker.py','media_worker.py'].some(file=>this.workerPath===resolve(APP_ROOT,'python',file))){
       env.QQ_CANVAS_NODE=process.execPath;
       const keyFile=process.env.AMAP_WEB_KEY_FILE||(process.env.CREDENTIALS_DIRECTORY&&join(process.env.CREDENTIALS_DIRECTORY,'amap.web-key'));
       if(process.env.AMAP_WEB_KEY)env.AMAP_WEB_KEY=process.env.AMAP_WEB_KEY;
@@ -144,8 +144,9 @@ export class PythonAgentWorker{
       if(this.#current!==task)return;
       const allowed=grant===true||(['campus','balance'].includes(feature)&&grant&&typeof grant==='object');
       if(allowed){
-        if(tool!=='deepseek_account_balance'&&tool!=='radar_catalog'&&workerOperations[tool]!=='knowledge.query'&&(grant===true||grant.code==='OK')){
-          const release=await task.acquireHeavy();
+        task.deferred=Boolean(task.allowMedia && value.deferMedia===true && mediaKind(tool) && grant===true);
+        if(!task.deferred&&tool!=='deepseek_account_balance'&&tool!=='radar_catalog'&&workerOperations[tool]!=='knowledge.query'&&(grant===true||grant.code==='OK')){
+          const release=await task.acquireHeavy(mediaKind(tool)??(tool==='hiking_trip_card'?'image':'exclusive'));
           if(this.#current!==task){release();return;}
           task.releaseHeavy=release;
         }
@@ -155,7 +156,7 @@ export class PythonAgentWorker{
         clearTimeout(task.timer);task.timer=setTimeout(()=>this.#timeout(),task.limitMs);
         task.traceTool(tool,value.trace);
       }
-      this.#write({type:'authorization',id:task.id,allowed:Boolean(allowed),...(allowed&&grant!==true?{grant}:{})});
+      this.#write({type:'authorization',id:task.id,allowed:Boolean(allowed),...(task.deferred?{grant:{deferMedia:true}}:allowed&&grant!==true?{grant}:{})});
       return;
     }
     if(value.type==='weather_place_recovery'||value.type==='weather_place_continue'){
@@ -252,9 +253,14 @@ export class PythonAgentWorker{
     if(value.kind==='tool'&&task.toolError){clearTimeout(task.timer);this.#current=null;task.reject(Object.assign(task.toolError,{toolExecuted:true}));return;}
     if(value.kind==='attachment'){
       if(task.called||!task.authorizedTool||task.authorizedTool!==value.tool||task.authorizedTool==='deepseek_account_balance'||workerOperations[value.tool]==='knowledge.query')throw failure();
-      value.reply=await readWorkerReply(this.home,task.id,value);
+      if(task.deferred){
+        if(!value.mediaJob||typeof value.mediaJob!=='object'||Array.isArray(value.mediaJob)||value.media||value.text!=='')throw failure();
+      }else{
+        if(Object.hasOwn(value,'mediaJob'))throw failure();
+        value.reply=await readWorkerReply(this.home,task.id,value);
+      }
       if(this.#current!==task)return;
-      if(value.weatherPlaceClarified===true&&task.placeRecovery==='granted'&&!value.media&&value.reply.text?.trim()){
+      if(value.weatherPlaceClarified===true&&task.placeRecovery==='granted'&&!value.media&&value.reply?.text?.trim()){
         value.reply.weatherPlaceClarified=true;
       }
     }
@@ -276,7 +282,10 @@ export class PythonAgentWorker{
         recordTiming('worker_queue',performance.now()-queuedAt);this.#start();
         const id=randomUUID(),sentAtMs=Date.now();
         const limitMs=payload.type==='campus'&&payload.timeout_profile==='morning'?this.toolTimeouts.campusMorning??this.timeoutMs:this.timeoutMs;
-        this.#current={id,sentAtMs,startedAt:performance.now(),record:AsyncLocalStorage.bind(recordTiming),failTrace:AsyncLocalStorage.bind(recordRequestFailure),
+        const render=payload.type==='media_render';
+        if(render&&(!mediaKind(payload.name)||payload.replyFormat!=='attachment-v1'))throw failure();
+        this.#current={id,sentAtMs,authorizedTool:render?payload.name:undefined,
+          allowMedia:payload.parallelMedia===true&&['request','fixed_request'].includes(payload.type),startedAt:performance.now(),record:AsyncLocalStorage.bind(recordTiming),failTrace:AsyncLocalStorage.bind(recordRequestFailure),
           begin:AsyncLocalStorage.bind(beginSpan),traceTool:AsyncLocalStorage.bind((tool,params={})=>{
             setTraceOperation(workerOperations[tool]);
             setTraceParameters({...params,city:params.city??params.target});

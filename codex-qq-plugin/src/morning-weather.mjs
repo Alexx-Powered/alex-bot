@@ -104,7 +104,7 @@ export class ScheduledMorningWeather {
             {code:'MORNING_OUTDOOR_INDEX_UNAVAILABLE'}:null);
     }
     const morningQuality=morningDataQuality(inputs,retried);
-    const image=renderImage&&morningQuality.complete?await withHeavyWork(()=>measureSpan('weather_render',()=>this.weatherChart(inputs))):undefined;
+    const image=renderImage&&morningQuality.complete?await withHeavyWork(()=>measureSpan('weather_render',()=>this.weatherChart(inputs)),'image'):undefined;
     const sourceError=results.find(result=>result.status==='rejected')?.reason;
     const causeCode=outdoorTimeoutMs?'MORNING_OUTDOOR_INDEX_TIMEOUT':sourceError?.causeCode??sourceError?.code;
     const retryable=(outdoorTimeoutMs||morningQuality.missing.some(field=>field!=='outdoorIndex'))&&

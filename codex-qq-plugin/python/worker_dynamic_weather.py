@@ -31,7 +31,7 @@ LOCATION_ERRORS = {
     "LOCATION_NOT_FOUND": "未找到该地点，请补充省市县，或使用景点、山峰、村庄、步道的完整名称。",
     "LOCATION_SOURCE_UNAVAILABLE": "地点查询暂不可用，请稍后查询。",
 }
-# The main agent serializes requests. Keep at most four validated MP4s (16 MiB).
+# Inline requests retain their local LRU. Pooled renders use one host LRU across workers.
 _cache = OrderedDict()
 
 
@@ -138,7 +138,8 @@ def video(name, args, packet, performance, now):
     stamp = time.time()
     for k in [k for k, (expiry, _) in _cache.items() if expiry <= stamp]:
         del _cache[k]
-    if cache_key in _cache:
+    pooled = packet.get("type") == "media_render"
+    if not pooled and cache_key in _cache:
         with performance.span("video_cache_hit"):
             _cache.move_to_end(cache_key)
             return {"text":"", **publish(packet["id"],"mp4",_cache[cache_key][1])}
@@ -158,6 +159,8 @@ def video(name, args, packet, performance, now):
     freshness = data["end"]+5400 if layer=="cloud" else data["start"]+.001
     expires = min(data["generated_at"]+300, freshness)
     if data.get("forecast_detail") != "sampled" and expires > time.time():
+        if pooled:
+            return {"text":"", "cacheUntil":int(expires*1000), **publish(packet["id"],"mp4",content)}
         if len(_cache)>=4:
             _cache.popitem(last=False)
         _cache[cache_key] = expires,content

@@ -3,6 +3,11 @@ from datetime import datetime, timezone
 
 from group_features import TOOL_FEATURES
 
+PUBLIC_MEDIA = frozenset({
+    'weather_image', 'air_quality_image', 'radar_image', 'satellite_video', 'cloud_video',
+    'pm25_video', 'precipitation_video', 'temperature_video', 'wind_video',
+})
+
 
 def execute(name, args, packet, performance, grant):
     feature = TOOL_FEATURES[name]

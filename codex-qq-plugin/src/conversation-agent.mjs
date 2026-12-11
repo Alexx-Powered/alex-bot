@@ -1,4 +1,5 @@
 import {loadChatPolicy} from './chat-policy.mjs';
+import {deferredMedia,mediaKind} from './heavy-work.mjs';
 import {createHash} from 'node:crypto';
 import {checkChatInput,boundChatReply,sanitizeContextText,naturalChatReply} from './chat-safety.mjs';
 import {balanceReply} from './balance-tools.mjs';
@@ -10,9 +11,10 @@ import {recordRequestFailure} from './telemetry.mjs';
 const opaque=value=>createHash('sha256').update(value).digest('hex');
 export class ConversationAgent{
   #limitNotices=new Map();
-  constructor({campusTools,worker,configStore,policyFile,policyLoader=loadChatPolicy,modelBudget,socialService}){
+  #mediaOrder=0;
+  constructor({campusTools,worker,mediaPool,configStore,policyFile,policyLoader=loadChatPolicy,modelBudget,socialService}){
     if(!modelBudget||typeof modelBudget.acquire!=='function')throw new TypeError('MODEL_BUDGET_REQUIRED');
-    Object.assign(this,{campusTools,worker,configStore,policyFile,policyLoader,modelBudget,socialService});
+    Object.assign(this,{campusTools,worker,mediaPool,configStore,policyFile,policyLoader,modelBudget,socialService});
   }
   async handle(text,context={}){
     let socialData={};
@@ -49,12 +51,24 @@ export class ConversationAgent{
     const key=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
     const userKey=key(context.userKey)?context.userKey:opaque('user:'+sessionKey);
     const scopeKey=key(context.scopeKey)?context.scopeKey:opaque('scope:'+sessionKey);
-    const fixed=!config?.enabled||!config.apiKey||text.startsWith('/')||['帮助','菜单'].includes(text);
+    const parallel=Boolean(this.mediaPool && context[deferredMedia]);
+    const requestTime=new Date().toISOString();
+    let fixed=!config?.enabled||!config.apiKey||text.startsWith('/')||['帮助','菜单'].includes(text);
     if(!fixed){
       try{policy=await this.policyLoader(this.policyFile);}catch{recordRequestFailure({code:'CHAT_POLICY_INVALID'});return {text:'聊天规则文件格式有误，请在本机检查 config/chat-policy.md。'};}
       policy={...policy,enabled:policy.enabled&&featureEnabled(context,'chat'),maxChars:Math.min(600,policy.maxChars)};
       const input=checkChatInput(text,{media:Boolean(socialData.media)});
       if(!input.ok)return policy.enabled&&input.reply?{text:boundChatReply(input.reply,policy.maxChars)}:null;
+      // Explicit public commands can use the same deterministic LangChain path
+      // with the model enabled. Never reuse a model decision across speakers.
+      if(parallel&&!socialData.media&&!gray&&/^(?:发|全球雷达|动态|预报)/u.test(requestText)){
+        try{
+          fixed=await this.worker.run({type:'match_media',text:requestText,now:requestTime},
+            ()=>{throw Error('UNEXPECTED_TOOL_CALLBACK');},value=>value.kind==='ignore'&&value.matched===true);
+        }catch{fixed=false;}
+      }
+    }
+    if(!fixed){
       let budget;try{budget=await this.modelBudget.acquire({userKey,scopeKey},context.waitForQuota);}catch{return null;}
       if(!budget?.ok){
         if(!budget?.code?.startsWith('MODEL_RATE_LIMIT_'))return null;
@@ -100,18 +114,41 @@ export class ConversationAgent{
           return budget?.ok&&fullAccess(context,feature)?{config:current}:false;
         }catch{return false;}
       };
-      const result=await this.worker.run({
+      const request={
+        ...(parallel?{parallelMedia:true,mediaOrder:++this.#mediaOrder}:{}),
         type:fixed?'fixed_request':'request',replyFormat:'attachment-v1',text:requestText,
         ...(!fixed&&fullAccess(context,'scheduledTasks')&&context.scheduledTasks?{scheduledTasks:context.scheduledTasks,
           ...(context.selectedGroupMemberCount?{selectedGroupMemberCount:context.selectedGroupMemberCount}:{})}:{}),
-        sessionKey,context:packetContext,...(fixed?{}:{config,policy}),now:new Date().toISOString()
-      },()=>{throw Error('UNEXPECTED_TOOL_CALLBACK');},result=>{
+        sessionKey,context:packetContext,...(fixed?{}:{config,policy}),now:requestTime
+      };
+      const noRpc=()=>{throw Error('UNEXPECTED_TOOL_CALLBACK');};
+      const placeEvents={recoverWeatherPlace,continueWeatherPlace:feature=>fullAccess(context,feature)};
+      const result=await this.worker.run(request,noRpc,result=>{
         if(result.kind==='schedule'){
           if(fixed||!fullAccess(context,'scheduledTasks')||!context.applySchedule)return denied();
           return context.applySchedule(result.plan).then(text=>decorate({text},'white',false,'scheduledTasks'));
         }
         if(result.kind==='attachment'){
           const feature=toolFeature(result.tool);
+          if(result.mediaJob && parallel && mediaKind(result.tool) && feature){
+            const args=result.mediaJob, name=result.tool;
+            const allowed=()=>fullAccess(context,feature);
+            if(!allowed())return denied();
+            return {requiredFeature:feature,[deferredMedia]:async()=>{
+              let reply=await this.mediaPool.run(name,args,request.now,allowed);
+              if(!allowed()||reply.cancelled)return null;
+              if(reply.locationError && args.city){
+                const resumeWeather={name,args,error:reply.locationError,text:reply.text};
+                reply=await this.worker.run({...request,parallelMedia:false,resumeWeather},noRpc,
+                  value=>value.reply,authorize,placeEvents);
+              }else if(args.city && (reply.image||reply.video)){
+                // Keep successful follow-up locations on the session worker only.
+                this.worker.run({type:'media_complete',sessionKey,mediaOrder:request.mediaOrder,
+                  context:{currentSpeaker:packetContext.currentSpeaker},city:args.city},noRpc).catch(()=>{});
+              }
+              return allowed()&&reply&&!reply.cancelled?decorate(reply,'white',false,feature):null;
+            }};
+          }
           if(result.reply?.cancelled)return null;
           return feature&&fullAccess(context,feature)?decorate(result.reply,'white',false,feature):denied();
         }
@@ -141,8 +178,7 @@ export class ConversationAgent{
         if(result.kind==='clarify')return result.reason==='restricted_access'?denied():result.reason==='missing_place'?decorate({text:'请告诉我地点。动态天气视频和雷达也支持区域名，例如华北。'},'chat'):result.reason==='unsupported_time'?decorate({text:'预报图可选今天或未来日期，预报视频可选24或48小时。空气单图展示未来48小时，雷达展示当前观测，历史云图展示最近6小时。'},'chat'):null;
         return null;
       },authorize,{
-        recoverWeatherPlace,
-        continueWeatherPlace:feature=>fullAccess(context,feature),
+        ...placeEvents,
         allowed:()=>fullAccess(context,'campus'),
         progress:async stage=>fullAccess(context,'campus')&&(!context.progress||await context.progress(stage))&&fullAccess(context,'campus'),
         saveSession:(grant,state)=>this.campusTools?.saveWorkerSession(grant,state,context)

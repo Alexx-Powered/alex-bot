@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {mediaKind,withRenderKind} from './heavy-work.mjs';
 import {isCityQuery,parseWeatherCommand} from './weather-commands.mjs';
 import {timeoutNotice} from './timeout-notice.mjs';
 import {setTraceParameters,recordRequestFailure} from './telemetry.mjs';
@@ -16,6 +17,9 @@ const schemas={
 export class WeatherToolbox{
   constructor(commands,worker){this.commands=commands;this.worker=worker;}
   async execute(name,args){
+    return withRenderKind(name==='local_weather_briefing'?'image':mediaKind(name),()=>this.#execute(name,args));
+  }
+  async #execute(name,args){
     if(!Object.hasOwn(schemas,name))throw new Error('UNKNOWN_WEATHER_TOOL');
     const a=schemas[name].parse(args);
     setTraceParameters({city:a.city??a.target??a.cities?.join(' / '),day:a.day,hours:a.hours});
@@ -56,7 +60,7 @@ export class WeatherToolbox{
   async handle(text,previousCity){
     const c=parseWeatherCommand(text,this.commands.now?.());if(!c)return null;
     setTraceParameters({city:c.city,layer:c.layer,hours:c.type==='video'&&!c.error?(c.layer==='cloud'?6:c.hours??24):undefined});
-    if(c.type==='video')return this.commands.handle(text,previousCity);
+    if(c.type==='video')return withRenderKind('video',()=>this.commands.handle(text,previousCity));
     if(c.type==='help')return this.commands.handle(text);
     if(c.type==='radar-list')return this.invoke('radar_catalog',{query:c.query});
     if(c.type==='radar')return this.invoke('radar_image',{target:c.city,...(c.source?{source:c.source}:{})});

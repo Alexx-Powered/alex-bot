@@ -15,6 +15,7 @@ import { QQAdapter } from './qq-adapter.mjs';
 import {GroupConnections} from './group-connections.mjs';
 import { WeatherCommands, beijingDay, isCityQuery } from './weather-commands.mjs';
 import {WeatherToolbox} from './weather-tools.mjs';
+import {MediaPool,measureAgent} from './media-pool.mjs';
 import {ConversationAgent} from './conversation-agent.mjs';
 import {AgentConfigStore} from './agent-config.mjs';
 import {PythonAgentWorker} from './python-agent.mjs';
@@ -77,7 +78,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const weatherTools = new WeatherToolbox(weatherCommands,worker);
   const morning = morningReport || new MorningReportService({commands:weatherCommands,home,worker});
   const social=socialService||(prewarm ? new SocialService({home,configStore:socialConfigStore,agentConfigStore}):null);
-  const agent = conversationAgent || new ConversationAgent({campusTools:campus,worker,configStore:agentConfigStore,policyFile:path.join(home,'config','chat-policy.md'),modelBudget:new ModelRequestBudget(home),socialService:social});
+  const mediaPool = new MediaPool({home});
+  const agent = conversationAgent || new ConversationAgent({campusTools:campus,worker,mediaPool,configStore:agentConfigStore,policyFile:path.join(home,'config','chat-policy.md'),modelBudget:new ModelRequestBudget(home),socialService:social});
   const agentStatus = async () => {try{return await agentConfigStore.status();}catch{return {enabled:false,configured:false,code:'AGENT_CONFIG_UNAVAILABLE'};}};
   let core,weatherAlerts,connections;
   const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind},()=>{
@@ -109,7 +111,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
   }, saveState: state => store.saveState(state),
-    send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureSpan('agent',async()=>await weatherAlerts.handle(text,context)??await agent.handle(text,context)) });
+    send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureAgent(async()=>await weatherAlerts.handle(text,context)??await agent.handle(text,context)) });
   await core.init();
   connections=new GroupConnections({core,official:adapter,onMessage:receive,
     onState:(operation,at)=>void monitoring.run({operation,transport:'milky'},()=>milkyTimeline()({stateEventAt:at})).catch(()=>{}),
@@ -539,6 +541,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       connections.close();
       weatherAlerts.close();weatherScheduler.close();
       clearInterval(ragMaintenance);
+      mediaPool.close();
       worker.close();
       weatherCommands.close?.();
       social?.close();

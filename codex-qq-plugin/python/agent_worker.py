@@ -415,7 +415,12 @@ class Runner:
             from weather_place_search import selected_request_place
             place = selected_request_place(place) or place
         key = (packet['sessionKey'], (packet.get('context') or {}).get('currentSpeaker'))
-        self.weather_places[key] = (self.clock(), place)
+        # A slower earlier render must not overwrite a more recent successful place.
+        order = packet.get('mediaOrder', 0)
+        prior = self.weather_places.get(key)
+        if order and prior and len(prior) > 2 and prior[2] > order:
+            return
+        self.weather_places[key] = (self.clock(), place, order)
         self.weather_places.move_to_end(key)
         if len(self.weather_places) > 256:
             self.weather_places.popitem(last=False)
@@ -505,6 +510,10 @@ class Runner:
                 grant = self._authorize(packet, name, args)
                 if grant is None:
                     return clarify("restricted_access")
+                if grant.get("deferMedia") is True and packet.get("parallelMedia") is True:
+                    selected.update(kind="attachment", tool=name, reply={"text":"", "mediaJob":args},
+                                    memory_text=f"{name} {json.dumps(args, ensure_ascii=False)} 已提交生成")
+                    return selected["memory_text"]
                 try:
                     reply = execute(name, args, packet, self.performance, grant)
                 except Exception as exc:
@@ -792,7 +801,13 @@ class Runner:
         if self.gateway is None:
             return {}
         trace = {k:args[k] for k in ("city","target","day","hours","provider") if k in args}
-        result = self.gateway(packet["id"], "authorize", tool=name, trace=trace, **({"feature":feature} if feature else {}))
+        extra = {"feature":feature} if feature else {}
+        if packet.get("parallelMedia") is True and packet.get("type") in ("request", "fixed_request"):
+            from worker_business import PUBLIC_MEDIA
+            # Request-scoped search selections cannot be resolved in a different process.
+            if name in PUBLIC_MEDIA and not args.get("city", "").startswith("amap-"):
+                extra["deferMedia"] = True
+        result = self.gateway(packet["id"], "authorize", tool=name, trace=trace, **extra)
         return result.get("grant", {}) if result.get("allowed") is True else None
 
     def run(self, packet: Any) -> dict:
@@ -832,6 +847,40 @@ class Runner:
                 validate_features(packet.get('context'))
             if not isinstance(request_id, str) or not ID_PATTERN.fullmatch(request_id):
                 raise WorkerError("INVALID_REQUEST")
+            if packet.get('type') == 'match_media':
+                from fixed_commands import parse
+                from worker_business import PUBLIC_MEDIA
+                text = packet.get('text')
+                route = parse(text, _now(packet['now']).date())
+                matched = False
+                if route and route[0] in PUBLIC_MEDIA:
+                    # Only self-contained commands. Leave questions, follow-ups,
+                    # mentions and multi-intent text on the normal model path.
+                    place = route[1].get('city') or route[1].get('target') or ''
+                    matched = bool(re.fullmatch(r"[\w·.'’()-]{1,40}", place)
+                                   and re.fullmatch(r"[\w\s·.'’()-]+", text)
+                                   and re.search(r"\s", text)
+                                   and not re.search(r"同时|然后|以及|顺便|一下|怎么|能否|[吗呢]", text))
+                return {'type':'result', 'id':request_id, 'kind':'ignore', 'matched':matched}
+            if packet.get('type') == 'media_complete':
+                self._remember_weather_place(packet, packet['city'])
+                return {'type':'result', 'id':request_id, 'kind':'ignore'}
+            if packet.get('type') in ('request', 'fixed_request') and 'resumeWeather' in packet:
+                # Only the host can resume a verified location miss. Search and
+                # follow-up choices stay on the original speaker's session worker.
+                from worker_business import PUBLIC_MEDIA
+                job = packet['resumeWeather']
+                name, args, error = job['name'], job['args'], job['error']
+                if (name not in PUBLIC_MEDIA or not args.get('city') or packet.get('parallelMedia')
+                        or error not in ('LOCATION_NOT_FOUND', 'LOCATION_INPUT_INVALID')
+                        or not allows_feature(packet['context'], TOOL_FEATURES[name])):
+                    raise WorkerError('INVALID_REQUEST')
+                grant = self._authorize(packet, name, args)
+                if grant is None:
+                    return {'type':'result', 'id':request_id, 'kind':'ignore'}
+                selected = {'location_failure':(name, args, error, grant), 'reply':{'text':job['text']}}
+                self._recover_weather_place(packet, selected)
+                return {'type':'result', 'id':request_id, 'kind':'attachment', 'tool':name, **selected['reply']}
             if packet.get('type')=='warmup':
                 # Import provider/graph dependencies before accepting QQ events.
                 # No key, model instance, request, tracing or memory write.

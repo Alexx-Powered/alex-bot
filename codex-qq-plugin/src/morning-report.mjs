@@ -30,7 +30,7 @@ export class MorningReportService{
         return r.report;
       });
     }catch{analysis={date:plan.date,city:plan.city,title:'运动建议暂不可用',summary:'分析服务未完成，暂不推荐户外运动时段。',windows:[],recommendation:null,notes:['运动分析暂不可用']};}
-    const image=await withHeavyWork(()=>measureSpan('weather_render',()=>this.chart({inputs:input,analysis,plan})));
+    const image=await withHeavyWork(()=>measureSpan('weather_render',()=>this.chart({inputs:input,analysis,plan})),'image');
     return {ok:true,date:plan.date,cities:[plan.city],text:`${plan.cityName}早安日报：今日天气与户外指数。`,image,analysis,plan,
       ...(brief.morningQuality?{morningQuality:brief.morningQuality,
         pm25Source:input.air?.source?.model==='gefs_aerosols'?'gefs_aerosols':'cams_global'}:{})};
