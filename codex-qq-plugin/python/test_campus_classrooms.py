@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from campus_classrooms import build_query_tool,normalize,CampusError,query_day,SCHEMA,login_failure,browser_collect,_await_login
 import campus_planner as plan
 from campus_report import observations,render_report
+from campus_board import board_data
 from campus_worker import process
 
 CLOCK=datetime(2026,10,29,15,0,tzinfo=timezone(timedelta(hours=8)))
@@ -91,16 +92,27 @@ class CampusTests(unittest.TestCase):
         frame.locator.return_value.is_visible.return_value=True
         self.assertEqual(login_failure(frame),'CAMPUS_INTERACTION_REQUIRED')
 
-    def test_renderer_reuses_six_tier_rules_and_excludes_204_without_skill_execution(self):
+    def test_daily_renderer_uses_only_canvas_and_excludes_204(self):
         from PIL import Image
         data=normalize(PAYLOAD,'2026-10-29',CLOCK)
         with tempfile.TemporaryDirectory() as temp:
-            with patch('subprocess.run',side_effect=AssertionError('no skill or subprocess')):
+            import subprocess
+            run = subprocess.run
+            def only_canvas(command, **kwargs):
+                self.assertEqual(Path(command[1]).name, 'render-worker-media.mjs')
+                self.assertEqual(command[2:], ['campus'])
+                return run(command, **kwargs)
+            with patch('subprocess.run', side_effect=only_canvas) as renderer:
                 summary={}
                 artifact=render_report(data,temp,demo=True,summary=summary)
+            renderer.assert_called_once()
             file=Path(temp)/'campus-output'/(artifact+'.png')
             with Image.open(file) as image:
                 self.assertEqual(image.width,1800);self.assertLessEqual(image.height,16000)
+                rgb = image.convert('RGB')
+                self.assertEqual(rgb.getpixel((86,614)), (200,234,219))
+                self.assertEqual(rgb.getpixel((735,614)), (244,246,243))
+                self.assertEqual(rgb.getpixel((760,614)), (255,255,255))
             result=plan.analyze(observations(data))
             self.assertNotIn('204',result['rooms'])
             top=result['sessions']['下午']['recommendations'][0]
@@ -109,6 +121,73 @@ class CampusTests(unittest.TestCase):
             self.assertEqual(summary['gapPeriods'],4)
             self.assertTrue(file.stat().st_size<1_500_000)
             self.assertEqual(json.loads((file.parent/'latest.json').read_text(encoding='utf-8'))['rooms'],data['rooms'])
+
+    def test_reference_rooms_use_their_own_timetable_only_and_do_not_change_any_plan(self):
+        data = normalize(PAYLOAD, '2026-10-29', CLOCK)
+        def model(snapshot):
+            return board_data(plan.analyze(observations(snapshot)), snapshot)
+        original = model(data)
+        self.assertEqual(original['reference'], [{'name': name, 'slots': '?'*14} for name in ('主201','主219')])
+        extra = [
+            {'building': '主楼', 'room': '主201', 'free_periods': list(range(1,15))},
+            {'building': '主楼', 'room': '主219', 'free_periods': []},
+            {'building': '主楼', 'room': '主北219', 'free_periods': [7]},
+            {'building': '新主楼', 'room': 'A201', 'free_periods': [8]},
+        ]
+        updated = model({**data, 'rooms': data['rooms'] + extra})
+        self.assertEqual(updated['reference'], [{'name': '主201', 'slots': 'F'*14}, {'name': '主219', 'slots': 'B'*14}])
+        for key in ('small', 'other', 'sessions', 'overview'):
+            self.assertEqual(updated[key], original[key])
+
+    def test_overview_matches_continuous_and_partial_windows(self):
+        data = normalize(PAYLOAD, '2026-10-29', CLOCK)
+        data['rooms'] = [{'building': '三号楼', 'room': '105', 'free_periods': [1,2,3,4,5,10,11,12,13,14]},
+                         {'building': '主楼', 'room': '主219', 'free_periods': list(range(1,15))}]
+        data['rooms'][0]['busy_periods'] = sorted(set(range(1,15))-set(data['rooms'][0]['free_periods']))
+        overview = board_data(plan.analyze(observations(data)), data)['overview']
+        self.assertEqual(overview['headline'], '全天有空档，请分时段选择')
+        self.assertEqual(overview['notice'], '第6—9节未查到空闲教室。')
+        self.assertEqual([(p['kind'],p['room'],p['time']) for p in overview['picks']], [
+            ('B 级','105','08:00–12:15'), ('D 级','105','17:25–22:15'), ('A 级','105','18:15–22:15')])
+        data['rooms'][0]['free_periods'] = []
+        data['rooms'][0]['busy_periods'] = sorted(set(range(1,15))-set(data['rooms'][0]['free_periods']))
+        overview = board_data(plan.analyze(observations(data)), data)['overview']
+        self.assertTrue(all(not p['time'] for p in overview['picks']))
+        self.assertEqual(overview['headline'], '全天有空档，请分时段选择')
+
+    def test_daily_board_keeps_reference_grid_and_grades_when_regular_room_owns_the_day(self):
+        from PIL import Image
+        data=normalize(PAYLOAD,'2026-10-29',CLOCK)
+        def row(name,free,building='三号楼'):
+            return dict(room=name,building=building,free_periods=list(free),
+                        busy_periods=sorted(set(range(1,15))-set(free)))
+        data['rooms']=[row('105',range(1,6)), row('201',range(1,15)),
+                       row('主201',[1,14],'主楼'), row('主219',[2],'主楼')]
+        board=board_data(plan.analyze(observations(data)),data)
+        self.assertEqual(board['best']['room'],'201')
+        self.assertEqual(board['allDayCount'],1)
+        self.assertEqual([r['grade'] for r in board['sessions'][0]['plans']],['B','S'])
+        with tempfile.TemporaryDirectory() as temp:
+            artifact=render_report(data,temp)
+            with Image.open(Path(temp)/'campus-output'/(artifact+'.png')) as im:
+                rgb=im.convert('RGB')
+                self.assertEqual(rgb.getpixel((814,642)),(234,229,245))
+                start=494+284+2*58+2*78+124+25+108
+                for j,ref in enumerate(board['reference']):
+                    for n,state in enumerate(ref['slots']):
+                        x=40+113+n*35+12*(n//5)
+                        self.assertEqual(rgb.getpixel((x+15,start+j*78+8)),
+                                         (200,234,219) if state=='F' else (255,255,255))
+
+    def test_render_transfer_day_and_day_without_candidates(self):
+        for periods,expected in [(['1,2,3,4,5,6,7','8,9,10,11,12,13,14'],'route'),(['',''],'gap')]:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temp:
+                data=normalize({'e':0,'d':{'list':{'三号楼':[
+                    {'name':r,'kxsds':p} for r,p in zip(['105','106'],periods)]}}},'2026-10-29',CLOCK)
+                summary={}
+                artifact=render_report(data,temp,summary=summary)
+                self.assertEqual(summary['kind'],expected)
+                self.assertLess((Path(temp)/'campus-output'/(artifact+'.png')).stat().st_size,1_500_000)
 
     def test_dedicated_worker_returns_only_json_and_no_credential_echo(self):
         result=process({'type':'campus','mode':'query','args':{},'credentials':{}},collector=lambda *_a,**_k:PAYLOAD)

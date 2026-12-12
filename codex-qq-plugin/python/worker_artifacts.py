@@ -41,7 +41,7 @@ def publish(request_id, extension, data):
 
 
 def render_canvas(kind, inputs):
-    if kind not in {"weather","air","status","hiking"}:
+    if kind not in {"weather","air","status","hiking","campus"}:
         raise ValueError("UNKNOWN_RENDERER")
     env = {key:os.environ[key] for key in ("PATH","SystemRoot","WINDIR","TEMP","TMP","HOME","USERPROFILE",
                                            "LOCALAPPDATA","QQ_FONT_REGULAR","QQ_FONT_BOLD") if key in os.environ}
