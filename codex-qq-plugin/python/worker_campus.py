@@ -167,7 +167,10 @@ def execute(name, args, packet, performance, grant):
         report = process(lookup)['recommendation']
         info.update(code=report['code'], candidates=len(report['candidates']),regions=report['regions'])
         if report['candidates']:
-            performance.campus_first = report['candidates'][0]['room']
+            first = report['candidates'][0]
+            performance.campus_first = first['room']
+            if first.get('grade'):
+                info.update(topGrade=first['grade'], topUntil=first['usable_until'])
         if not report['ok']:
             return {'text': report['message']}
         if not performance.campus_allowed():

@@ -88,7 +88,7 @@ test('study cards cross the real worker boundary and distinguish a delivered fai
   assert.ok(runs.some(r=>!r.parent_run_id&&r.inputs.message==='我在新主楼F自习'&&r.inputs.decision==='ignore'));
   assert.deepEqual(cards[0].inputs,{message:'我要去新主楼F自习',tool:'buaa_classroom_recommend',regions:['新主楼F座'],
     date:today,session:'now',view:'compact',route:'explicit'});
-  assert.deepEqual(cards[0].outputs,{ok:true,code:'OK',candidates:2});
+  assert.deepEqual(cards[0].outputs,{ok:true,code:'OK',candidates:2,topGrade:'S',topUntil:'22:15'});
   assert.equal(cards[0].error,undefined);
   assert.equal(cards[3].inputs.route,'followup');
   const last=cards.at(-2);
