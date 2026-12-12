@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdir,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir,totalmem} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {setImmediate as turn,setTimeout as sleep} from 'node:timers/promises';
 import {BridgeCore} from '../src/core.mjs';
 import {ConversationAgent} from '../src/conversation-agent.mjs';
 import {PythonAgentWorker} from '../src/python-agent.mjs';
-import {deferredMedia,mediaLimits,withHeavyWork} from '../src/heavy-work.mjs';
+import {createAdmission,deferredMedia,mediaLimits,withHeavyWork} from '../src/heavy-work.mjs';
 import {MediaPool,measureAgent} from '../src/media-pool.mjs';
 
 const fixture=fileURLToPath(new URL('./fixtures/media-burst-worker.py',import.meta.url));
@@ -17,6 +17,8 @@ const group=(id,text,groupId='first')=>({kind:'group',id,groupId,senderId:'membe
 const stamp=new Date().toISOString();
 const always=()=>true;
 const limits=mediaLimits();
+const small=totalmem()<=2*1024**3;
+const slots=small?2:limits.video+limits.image;
 test('operators can lower media slots but cannot exceed either ceiling or deadlock with zero slots',()=>{
   assert.deepEqual(mediaLimits({}),{video:4,image:8});
   assert.deepEqual(mediaLimits({QQ_VIDEO_CONCURRENCY:'1',QQ_IMAGE_CONCURRENCY:'2'}),{video:1,image:2});
@@ -67,11 +69,11 @@ test('16 group messages through LangChain saturate both process pools and send 1
   const burst=Promise.all(texts.map((text,i)=>f.receive(group('m'+i,text,i>=14?'second':'first'))));
   assert.equal((await f.receive(group('over','/ping'))).code,'BUSY');
   try {
-    await until(async()=>routed===16&&(await readdir(started)).length===limits.video+limits.image,30000);
+    await until(async()=>routed===16&&(await readdir(started)).length===slots,30000);
     const jobs=await readdir(started);
-    assert.equal(jobs.filter(x=>x.startsWith('video-')).length,limits.video);
-    assert.equal(jobs.filter(x=>x.startsWith('image-')).length,limits.image);
-    assert.equal(new Set(jobs.map(x=>x.split('-')[1])).size,limits.video+limits.image);
+    if (!small) assert.equal(jobs.filter(x=>x.startsWith('video-')).length,limits.video);
+    if (!small) assert.equal(jobs.filter(x=>x.startsWith('image-')).length,limits.image);
+    assert.equal(new Set(jobs.map(x=>x.split('-')[1])).size,slots);
     assert.equal(f.sends.length,0);
   } finally {await writeFile(join(home,'release'),'');}
   assert.deepEqual((await burst).map(x=>x.code),Array(16).fill('SENT'));
@@ -113,7 +115,8 @@ function simulated(t,render){
   t.after(()=>pool.close());
   return pool;
 }
-for(const [kind,name,limit] of [['video','wind_video',limits.video],['image','weather_image',limits.image]]){
+for(const [kind,name,laneLimit] of [['video','wind_video',limits.video],['image','weather_image',limits.image]]){
+  const limit=small?Math.min(2,laneLimit):laneLimit;
   test('16 unique '+kind+' jobs in two waves use FIFO slots and release on failure',async t=>{
     const order=[],gate=Promise.withResolvers();
     let active=0,peak=0;
@@ -239,4 +242,24 @@ test('a real LangGraph decision and a fixed command share only validated argumen
   assert.equal(decisions,2);assert.equal(jobs.length,2);
   assert.deepEqual(jobs.map(x=>x.args),[{target:'东京',source:'global'},{city:'华北',day:'tomorrow',hours:48}]);
   for(const job of jobs)assert.deepEqual(Object.keys(job).sort(),['args','name','now','replyFormat','type']);
+});
+
+test('2 GiB hosts share two slots across videos and images, retaining queue and lane limits',async()=>{
+  const acquire=createAdmission(2*1024**3,{video:2,image:1});
+  const a=await acquire('video'), b=await acquire('video');
+  const started=[];
+  const jobs=Array.from({length:16},(_,i)=>acquire(i===2?'video':'image').then(done=>{
+    started.push(i);
+    return done;
+  }));
+  await assert.rejects(acquire('video'),{code:'HEAVY_WORK_BUSY'});
+  a();a();
+  const first=await jobs[0];
+  assert.deepEqual(started,[0]);
+  b();
+  const second=await jobs[2];
+  assert.deepEqual(started,[0,2]);
+  first();second();
+  for(const job of jobs)(await job)();
+  assert.equal(started.length,16);
 });
