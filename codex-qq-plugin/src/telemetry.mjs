@@ -60,7 +60,7 @@ export function setTraceMessage(text){
 }
 // Business inputs are projected explicitly. A worker packet can also contain
 // credentials, coordinates, target IDs and chat history; never spread it here.
-export function setTraceParameters({city,layer,hours,day,provider}={}){
+export function setTraceParameters({city,layer,hours,day,provider,decision}={}){
   const trace=activeTrace.getStore();
   if(!trace||trace.closed)return;
   const fields={};
@@ -69,8 +69,34 @@ export function setTraceParameters({city,layer,hours,day,provider}={}){
   if([6,24,48].includes(hours))fields.hours=hours;
   if(['today','tomorrow'].includes(day))fields.day=day;
   if(['openai','deepseek','claude','gemini','kimi','liang'].includes(provider))fields.provider=provider;
+  if(['chat','clarify','ignore'].includes(decision))fields.decision=decision;
   Object.assign(trace.parameters,fields);
 }
+// Only bounded public classroom identifiers and business outcomes go to LangSmith.
+// Local recent.json stays metrics-only. A successfully sent error notice is still a failed lookup.
+export function recordCampusResult(tool,info){
+  const trace=activeTrace.getStore();
+  if(!trace||trace.closed||!info||typeof info!=='object'||
+     !['buaa_classroom_query','buaa_classroom_recommend','buaa_classroom_data'].includes(tool))return;
+  const params={tool};
+  if(['explicit','followup','fixed','model'].includes(info.route))params.route=info.route;
+  if(['full','compact','data'].includes(info.view))params.view=info.view;
+  if(['morning','afternoon','evening','now'].includes(info.session))params.session=info.session;
+  if(typeof info.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(info.date))params.date=info.date;
+  if(Array.isArray(info.regions)&&info.regions.length<=12){
+    params.regions=info.regions.filter(r=>typeof r==='string'&&/^(?:三号楼|主楼|主M|主北|主南|新主楼[A-G]座)$/.test(r));
+  }
+  Object.assign(trace.parameters,params);
+  const code=info.code==='OK'?'OK':typeof info.code==='string'&&info.code.startsWith('CAMPUS_')&&
+    failureDetail('tool',{code:info.code}).code===info.code?info.code:'CAMPUS_QUERY_FAILED';
+  trace.campusResult={ok:code==='OK',code};
+  if(Number.isInteger(info.candidates)&&info.candidates>=0&&info.candidates<=12)trace.campusResult.candidates=info.candidates;
+  if(code!=='OK'){
+    recordRequestFailure({code},'tool');
+    return {code};
+  }
+}
+
 function diagnostic(trace,stage,error,fallback=false){
   // Only inherit a cause observed in this request, even when an exception
   // instance is reused by different queued or concurrent callers.
@@ -319,7 +345,7 @@ export class Telemetry{
       this.#schedulePersist();
       if(this.#queue.length+this.#inFlight>=MAX_PENDING){this.#remote.dropped++;this.#remote.lastCode='QUEUE_FULL';}
       else{
-        const outputs=scheduled?morningOutputs(outcome,trace.failure):pausedReply?{ok:false,code:'PAUSED'}:undefined;
+        const outputs=scheduled?morningOutputs(outcome,trace.failure):pausedReply?{ok:false,code:'PAUSED'}:trace.campusResult;
         this.#queue.push({record,detail:{message:trace.message,inputs:trace.parameters,failure:trace.failure,outputs}});
         if(!this.#busy){this.#busy=true;setImmediate(()=>this.#drain());}
       }
