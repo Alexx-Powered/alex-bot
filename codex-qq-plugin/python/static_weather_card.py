@@ -1,6 +1,4 @@
 """Assemble the single-place static forecast in the LangChain worker."""
-import csv
-import io
 import json
 import re
 import subprocess
@@ -8,7 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from urllib.request import urlopen
+from pm25_observations import observations
 
 from morning_pm25 import choose_morning_pm25, choose_partial_pm25
 from outdoor_index import outdoor_index
@@ -85,28 +83,6 @@ def select_air(cams_data, gefs_data):
     labels = ["NOAA GEFS-Aerosols" if n=="gefs_aerosols" else "CAMS / ECMWF" for n in names]
     return dict(first, source=dict(model="daily_selection",name=" → ".join(labels)),
                 hourly=first["hourly"][:24]+second["hourly"][24:])
-
-
-def observations(place, start, now):
-    if start.date() != now.date():
-        return {}
-    day = start.strftime("%Y%m%d")
-    with urlopen(f"https://quotsoft.net/air/data/china_cities_{day}.csv",timeout=6) as response:
-        raw = response.read(2*1024*1024+1)
-    if len(raw)>2*1024*1024:
-        return {}
-    rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
-    name = place["name"]
-    if not rows.fieldnames or rows.fieldnames[:3] != ["date", "hour", "type"] or name not in rows.fieldnames[3:]:
-        return {}
-    samples = {}
-    for row in rows:
-        if (row["date"] == day and row["type"] == "PM2.5" and re.fullmatch(r"\d{1,2}",row["hour"]) and
-                re.fullmatch(r"\d+(\.\d+)?",row.get(name) or "")):
-            h, value = int(row["hour"]),float(row[name])
-            if h <= now.hour and value <= 5000:
-                samples[h] = value
-    return samples if samples and now-(start+max(samples)*HOUR)<=3*HOUR else {}
 
 
 def warning(place, start, now):

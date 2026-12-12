@@ -66,7 +66,7 @@ class OutdoorIndexTests(unittest.TestCase):
         morning, afternoon = outdoor_index.invoke(data)['periods']
         self.assertEqual(morning['grade'], 'excellent')
         self.assertGreater(morning['score'], afternoon['score'])
-        self.assertIn('09:00实测 18', morning['reason'])
+        self.assertIn('09:00实测站点最高 18', morning['reason'])
         data['red_hazards'] = ['大风']
         self.assertEqual(outdoor_index.invoke(data)['score'], 0)
         for row in data['hours']:

@@ -176,7 +176,7 @@ def assess_period(name, start, end, rows, latest=None, blizzard=False, ignore_ra
         level = "蓝色" if wind_level == "blue" else "黄色"
         reasons.append(f"预报风力达{level}大风门槛，扣{deductions['wind']}分")
     if latest:
-        reasons.append(f"{latest.time[11:16]}实测 {latest.observed:g} μg/m³")
+        reasons.append(f"{latest.time[11:16]}实测站点最高 {latest.observed:g} μg/m³")
     reason = " · ".join(reasons)
     return {**result, "status": "complete", "score": score, "displayScore": round(score, 1), "grade": grade,
             "character": character, "gold": gold, "reason": reason, "deductions": deductions,
@@ -253,6 +253,13 @@ def outdoor_index(date: str, hours: list[OutdoorHour], red_hazards: list[str] | 
 if __name__ == "__main__":
     try:
         packet = json.loads(sys.stdin.buffer.readline(65537))
+        place = packet.pop("observationPlace", None)
+        if place:
+            from pm25_observations import observations
+            start = datetime.fromisoformat(packet["date"] + "T00:00:00+08:00")
+            measured = observations(place, start, datetime.now(start.tzinfo))
+            for row in packet["hours"]:
+                row["observed"] = measured.get(datetime.fromisoformat(row["time"]).hour)
         print(json.dumps(outdoor_index.invoke(packet), ensure_ascii=False, allow_nan=False))
     except Exception:
         print(json.dumps({"error": "OUTDOOR_INDEX_UNAVAILABLE"}))
