@@ -1,8 +1,10 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from datetime import datetime
 from unittest.mock import patch
 
-from pm25_observations import hourly_maxima, observations, station_ids
+from pm25_observations import refresh, hourly_maxima, observations, station_ids
 
 START = datetime.fromisoformat("2026-12-12T00:00:00+08:00")
 NOW = START.replace(hour=15)
@@ -35,10 +37,17 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(hourly_maxima(raw, codes, START, NOW.replace(hour=18)), {})
         self.assertEqual(hourly_maxima(raw, (), START, NOW), {})
 
-    @patch("pm25_observations.urlopen", side_effect=TimeoutError)
-    def test_unknown_point_other_date_and_missing_source(self, fetch):
-        self.assertEqual(observations({"id": "landmark-x", "name": "北京"}, START, NOW), {})
-        self.assertEqual(observations({"id": "beijing"}, START, NOW.replace(day=13)), {})
-        fetch.assert_not_called()
-        self.assertEqual(observations({"id": "beijing"}, START, NOW), {})
-        self.assertEqual(fetch.call_count, 1)
+    def test_background_refresh_and_offline_reads(self):
+        with TemporaryDirectory() as folder, patch("pm25_observations.cache_path",return_value=Path(folder)/"table.csv"), \
+                patch("pm25_observations.urlopen") as fetch:
+            city = {"id": "beijing"}
+            self.assertEqual(observations(city, START, NOW), {})
+            fetch.return_value.__enter__.return_value.read.return_value = CSV
+            self.assertEqual(refresh(NOW), 14)
+            fetch.return_value.__enter__.return_value.read.return_value = b"no data"
+            with self.assertRaises(ValueError):
+                refresh(NOW)
+            self.assertEqual(observations(city, START, NOW), {13: 99, 14: 81})
+            self.assertEqual(observations({"id": "landmark-x", "name": "北京"}, START, NOW), {})
+            self.assertEqual(observations(city, START, NOW.replace(day=13)), {})
+            self.assertEqual(fetch.call_count, 2)

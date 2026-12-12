@@ -77,7 +77,7 @@ export async function summarizeOutdoor({date,city,weather,air,warning},{schedule
   });
   return new Promise(resolveResult=>{
     const child=spawn(pythonExecutable(),['-B',resolve(APP_ROOT,'python/outdoor_index.py')],{
-      windowsHide:true,stdio:['pipe','pipe','pipe'],env:pythonEnvironment(),
+      cwd:process.env.QQ_BRIDGE_HOME||APP_ROOT,windowsHide:true,stdio:['pipe','pipe','pipe'],env:pythonEnvironment(),
     });
     let output='',done=false;
     const finish=result=>{if(done)return;done=true;clearTimeout(timer);resolveResult(result);};

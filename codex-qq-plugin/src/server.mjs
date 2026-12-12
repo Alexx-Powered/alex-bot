@@ -18,7 +18,9 @@ import {WeatherToolbox} from './weather-tools.mjs';
 import {MediaPool,measureAgent} from './media-pool.mjs';
 import {ConversationAgent} from './conversation-agent.mjs';
 import {AgentConfigStore} from './agent-config.mjs';
-import {PythonAgentWorker} from './python-agent.mjs';
+import {execFile} from 'node:child_process';
+import {pythonExecutable} from './runtime-paths.mjs';
+import {PythonAgentWorker,pythonEnvironment} from './python-agent.mjs';
 import {MorningReportService} from './morning-report.mjs';
 import {createCalendarAirQuality} from './morning-pm25.mjs';
 import {loadSendLimits} from './send-limits.mjs';
@@ -564,6 +566,11 @@ if (await isEntrypoint(import.meta.url)) {
       const credentials=await app.readTransportCredentials();
       if(credentials) await app.adapter.connect(credentials);
     }
+    const updateStations=()=>execFile(pythonExecutable(),['-B',path.join(root,'python/pm25_observations.py')],
+      {cwd:process.env.QQ_BRIDGE_HOME||root,env:pythonEnvironment(),windowsHide:true,timeout:180000},
+      error=>{if(error)console.warn('PM25_STATION_REFRESH_FAILED');});
+    updateStations();
+    setInterval(updateStations,15*60*1000).unref();
     console.log('Codex QQ 本地测试服务已启动：http://127.0.0.1:' + port);
     console.log('运行 scripts/open-setup.ps1 打开本机配置页。发送暂停状态会跨重启保留。');
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.close().finally(() => process.exit(0)));

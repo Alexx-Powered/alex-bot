@@ -4,7 +4,8 @@ import io
 import json
 import re
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from tempfile import NamedTemporaryFile
 from functools import lru_cache
 from pathlib import Path
 from urllib.request import urlopen
@@ -74,6 +75,34 @@ def hourly_maxima(raw, codes, start, now):
     return samples if samples and now - (start + max(samples) * HOUR) <= 3 * HOUR else {}
 
 
+def cache_path():
+    return Path.cwd() / ".private" / "pm25-stations.csv"
+
+
+def refresh(now):
+    target = cache_path()
+    day = now.strftime("%Y%m%d")
+    url = f"https://quotsoft.net/air/data/china_sites_{day}.csv"
+    with urlopen(url, timeout=15) as response:
+        raw = response.read(LIMIT + 1)
+    if len(raw) > LIMIT:
+        raise ValueError("oversized station table")
+    rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")))
+    header = next(rows, [])
+    if header[:3] != ["date", "hour", "type"] or not any(re.fullmatch(r"[0-9]{4}A", c) for c in header[3:]):
+        raise ValueError("invalid station header")
+    table = [row for row in rows if len(row) == len(header) and row[0] == day and row[2] == "PM2.5"
+             and re.fullmatch(r"[0-9]{1,2}", row[1]) and int(row[1]) <= now.hour
+             and any(re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", v) for v in row[3:])]
+    if not table:
+        raise ValueError("no station data")
+    target.parent.mkdir(mode=0o700, exist_ok=True)
+    with NamedTemporaryFile("w", encoding="utf8", newline="", dir=target.parent, delete=False) as tmp:
+        csv.writer(tmp).writerows([header, *table])
+    Path(tmp.name).replace(target)
+    return max(int(row[1]) for row in table)
+
+
 def observations(place, start, now):
     if start.date() != now.date():
         return {}
@@ -81,8 +110,11 @@ def observations(place, start, now):
         codes = station_ids(place)
         if not codes:
             return {}
-        url = f"https://quotsoft.net/air/data/china_sites_{start:%Y%m%d}.csv"
-        with urlopen(url, timeout=6) as response:
-            return hourly_maxima(response.read(LIMIT + 1), codes, start, now)
+        with cache_path().open("rb") as handle:
+            return hourly_maxima(handle.read(LIMIT + 1), codes, start, now)
     except (OSError, ValueError, csv.Error):
         return {}
+
+
+if __name__ == "__main__":
+    print(refresh(datetime.now(timezone(8 * HOUR))))
