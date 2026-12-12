@@ -3,7 +3,8 @@ import uuid
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from render_fonts import font_path
-from campus_recommendations import timestamp, verified_explanation, grade_label, window_label
+from campus_recommendations import timestamp, verified_explanation
+from campus_planner import grade_label, window_label, SIZE_POLICY
 
 
 def render_compact(report, private_root, explanation='', *,demo=False):
@@ -29,6 +30,8 @@ def render_compact(report, private_root, explanation='', *,demo=False):
     y=text(f'推荐时间 {current:%m-%d %H:%M}    数据采集 {fetched:%m-%d %H:%M}',45,180,size=22)
     if report.get('regions'):y=text('区域：'+'、'.join(report['regions']),45,y,size=22)+8
     if report.get('missing_regions'):y=text('接口暂无教室数据：'+'、'.join(report['missing_regions']),45,y,size=22,fill='#a85b26')+12
+    if any(item.get('small') for item in report['candidates']):
+        y=text(SIZE_POLICY + '。字母表示空闲时长和覆盖范围。',45,y,size=22,fill='#695749')+10
     for rank,item in enumerate(report['candidates'],1):
         start=y
         region=item.get('region') or item.get('building','三号楼')

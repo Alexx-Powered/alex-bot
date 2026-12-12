@@ -107,6 +107,8 @@ def format_report(report, explanation=''):
     lines = [f"北京时间{now:%m-%d %H:%M}；依据{fetched:%m-%d %H:%M}采集的{report['date']}{report['session']}数据。"]
     if report.get('regions'):lines.append('查询区域：'+'、'.join(report['regions']))
     if report.get('missing_regions'):lines.append('接口暂无教室数据：'+'、'.join(report['missing_regions']))
+    if any(item['small'] for item in report['candidates']):
+        lines.append(plan.SIZE_POLICY + '。字母表示空闲时长和覆盖范围。')
     for item in report['candidates']:
         room_type = ('小' if item['small'] else '普通') if item.get('building','三号楼')=='三号楼' else '容量未提供'
         status = '按课表现在可用' if item['available_now'] else '稍后可用'
@@ -151,6 +153,6 @@ def verified_explanation(report, text):
 def build_recommendation_tool(snapshot, now, request_text=None):
     @tool(args_schema=RecommendationArgs, return_direct=True)
     def cached_classroom_recommendations(date: str='', session: str='now', limit: int=8, exclude_room: str='', building: str='三号楼',regions: list[str]=[]) -> dict:
-        """按北京时间筛选学院路指定区域的教室，按连续空闲覆盖范围分级；只读数据，不联网，不读取凭据。"""
+        """按北京时间筛选学院路指定区域的教室，按连续空闲覆盖范围分级，优先推荐能覆盖所问时段的小教室；只读数据，不联网，不读取凭据。"""
         return recommend(snapshot, dict(date=date, session=session, limit=limit, exclude_room=exclude_room,building=building,regions=regions), now,request_text)
     return cached_classroom_recommendations

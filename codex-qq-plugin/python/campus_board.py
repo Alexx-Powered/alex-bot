@@ -41,7 +41,7 @@ def render_board(result, demo, *, _reference_extra=0):
     text(('星期'+'一二三四五六日'[date.fromisoformat(day).weekday()]) if day else '暂不发送',1370,125,size=27,color='#f4e7df')
     y=245
     unknown=sum(s.count('?') for s in result['rooms'].values())
-    y=text(f"{len(result['rooms'])} 间纳入规划    /    {unknown} 节待确认    /    同级优先小教室",60,y,size=25)
+    y=text(f"{len(result['rooms'])} 间纳入规划    /    {unknown} 节待确认    /    {plan.SIZE_POLICY}",60,y,size=25)
     if demo:y=text('模拟预览',60,y,size=23,color='#a15e32')
     day_plan = result['day_plan']
     y += 12
