@@ -91,6 +91,11 @@ export function recordCampusResult(tool,info){
     failureDetail('tool',{code:info.code}).code===info.code?info.code:'CAMPUS_QUERY_FAILED';
   trace.campusResult={ok:code==='OK',code};
   if(Number.isInteger(info.candidates)&&info.candidates>=0&&info.candidates<=12)trace.campusResult.candidates=info.candidates;
+  if(code==='OK'&&trace.campusResult.candidates>0&&['S','A','B','C','D'].includes(info.topGrade)&&
+     typeof info.topUntil==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(info.topUntil)){
+    trace.campusResult.topGrade=info.topGrade;
+    trace.campusResult.topUntil=info.topUntil;
+  }
   if(code!=='OK'){
     recordRequestFailure({code},'tool');
     return {code};

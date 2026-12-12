@@ -41,39 +41,106 @@ class PriorityTests(unittest.TestCase):
 
 
 class RecommendationTests(unittest.TestCase):
-    def test_small_comfort_beats_released_ordinary_and_retains_levels(self):
-        data=snapshot();set_busy(data,'201',8);set_busy(data,'106',8)
-        report=recommend(data,dict(limit=12),'2026-10-29T16:36:00+08:00')
-        self.assertEqual(report['candidates'][0]['room'],'106')
-        self.assertEqual(report['candidates'][0]['tier'],1)
-        self.assertEqual(next(r for r in report['candidates'] if r['room']=='105')['tier'],2)
-        self.assertEqual(next(r for r in report['candidates'] if r['room']=='201')['tier'],3)
+    @staticmethod
+    def limited(busy, clock='16:30:00', **args):
+        data=snapshot()
+        data['rooms']=[r for r in data['rooms'] if r['room'] in busy]
+        for room,periods in busy.items():
+            set_busy(data,room,*periods)
+        return recommend(data,args,'2026-10-29T'+clock+'+08:00')
 
-    def test_release_ten_minute_boundary_and_no_elapsed_window(self):
-        data=snapshot();set_busy(data,'106',8)
-        for clock,pending,released,tier in [('16:24:59',False,False,5),('16:25:00',True,False,1),('16:35:00',False,True,1),('17:20:00',False,True,1)]:
-            # Isolate the room so the top-N bound cannot hide a short-time option.
-            isolated={**data,'rooms':[r for r in data['rooms'] if r['room']=='106']}
-            row=recommend(isolated,{},'2026-10-29T'+clock+'+08:00')['candidates'][0]
-            self.assertEqual(row['release_pending'],pending)
-            self.assertEqual(row['just_released'],released)
-            self.assertEqual(row['tier'],tier)
-            if pending:self.assertFalse(row['available_now']);self.assertEqual(row['usable_from'],'16:35')
+    def test_f203_actual_all_day_timetable_extends_to_last_period(self):
+        data=envelope('2026-12-12','OK',[
+            dict(building='新主楼',room='F203',free_periods=list(range(1,15)),busy_periods=[])])
+        data['fetched_at']='2026-12-12T07:25:10+08:00'
+        report=recommend(data,dict(regions=['新主楼F座']),'2026-12-12T12:44:28+08:00')
+        row,=report['candidates']
+        self.assertEqual((row['grade'],row['tier'],row['room']),('S',1,'F203'))
+        self.assertEqual((row['usable_from'],row['usable_until']),('12:44','22:15'))
+        self.assertEqual((row['start_period'],row['end_period']),(6,14))
+        self.assertTrue(row['available_now'] and row['complete_remaining'])
+        self.assertIn('S 级 · 全天无课',report['message'])
+        self.assertIn('12:44—22:15',report['message'])
+        self.assertIn('约 9 小时 31 分钟',report['message'])
+        self.assertFalse(verified_explanation(report,'F203 肯定有座。'))
+        self.assertTrue(verified_explanation(report,'可以选新主楼F座203，按课表可用到22:15。'))
+        for text in ['去G203。','新主楼G座203空闲。','F203可用到21:15。','去Ｆ２０３，可用到２３：１５。']:
+            self.assertFalse(verified_explanation(report,text),text)
 
-    def test_same_tier_released_then_pending_then_continuously_free(self):
-        data=snapshot();set_busy(data,'106',11);set_busy(data,'107',10)
-        rows=recommend(data,{},'2026-10-29T19:40:00+08:00')['candidates']
-        self.assertEqual([r['room'] for r in rows[:3]],['107','106','105'])
-        self.assertTrue(rows[0]['just_released']);self.assertTrue(rows[1]['release_pending'])
-        self.assertTrue(all(r['tier']==1 for r in rows[:3]))
+    def test_inconsistent_or_missing_periods_do_not_earn_an_all_day_grade(self):
+        data=snapshot()
+        row=data['rooms'][0]
+        row['busy_periods']=[10]
+        self.assertEqual(recommend(data,{},'2026-10-29T12:44:00+08:00')['code'],'CAMPUS_SCHEMA_CHANGED')
+        row['busy_periods']=[]
+        row['free_periods'].remove(10)
+        self.assertEqual(recommend(data,{},'2026-10-29T12:44:00+08:00')['code'],'CAMPUS_SCHEMA_CHANGED')
+        for field in ['busy_periods','free_periods']:
+            data=snapshot()
+            del data['rooms'][0][field]
+            self.assertEqual(recommend(data,{},'2026-10-29T12:44:00+08:00')['code'],'CAMPUS_SCHEMA_CHANGED')
+
+    def test_five_grades_precede_size_and_release_bonuses(self):
+        result=self.limited({'201':[], '202':[5], '105':[11], '106':[8], '107':[9]})
+        rows=result['candidates']
+        self.assertEqual([(r['room'],r['grade']) for r in rows],
+                         [('201','S'),('202','A'),('105','B'),('106','C'),('107','D')])
+        self.assertEqual([r['tier'] for r in rows],[1,2,3,4,5])
+        self.assertEqual(rows[2]['usable_until'],'18:15')
+        self.assertEqual(rows[3]['usable_from'],'16:35')
+        self.assertFalse(rows[3]['available_now'])
+        self.assertFalse(rows[4]['complete_remaining'])
+
+    def test_pending_and_just_released_boundaries(self):
+        for clock,grade,pending,released in [
+            ('16:24:59','D',False,False),('16:25:00','C',True,False),
+            ('16:34:59','C',True,False),('16:35:00','A',False,True),
+            ('16:45:00','A',False,True),('16:45:01','A',False,False),
+            ('17:20:00','A',False,False)]:
+            row,=self.limited({'106':[8]},clock)['candidates']
+            self.assertEqual((row['grade'],row['release_pending'],row['just_released']),
+                             (grade,pending,released),clock)
+            if pending:
+                self.assertFalse(row['available_now'])
+                self.assertEqual(row['usable_from'],'16:35')
+        row,=self.limited({'106':[8,10]})['candidates']
+        self.assertEqual(row['grade'],'D')  # Another class prevents complete coverage.
+
+    def test_same_grade_release_then_small_then_longer_window(self):
+        rows=self.limited({'201':[8],'106':[1],'202':[2]},'16:36:00')['candidates']
+        self.assertEqual([r['room'] for r in rows],['201','106','202'])
+        self.assertTrue(all(r['grade']=='A' for r in rows))
+        rows=self.limited({'105':[11],'106':[13]},'14:10:00')['candidates']
+        self.assertEqual([(r['room'],r['grade'],r['usable_until']) for r in rows],
+                         [('106','B','20:35'),('105','B','18:15')])
 
     def test_pending_release_crosses_noon_and_evening(self):
         for period,clock,label in [(5,'12:10','下午'),(10,'18:10','晚上')]:
-            data=snapshot();set_busy(data,'106',period)
-            report=recommend(data,{},'2026-10-29T'+clock+':00+08:00')
+            report=self.limited({'106':[period],'105':[]},clock+':00')
             self.assertEqual(report['session'],label)
-            self.assertEqual(report['candidates'][0]['room'],'106')
-            self.assertTrue(report['candidates'][0]['release_pending'])
+            self.assertEqual([r['grade'] for r in report['candidates']],['S','C'])
+            self.assertTrue(report['candidates'][1]['release_pending'])
+
+    def test_no_bridge_across_a_busy_period_and_no_unrequested_late_start(self):
+        for period in range(7,15):
+            row,=self.limited({'105':[period]},'14:05:00')['candidates']
+            self.assertEqual(row['end_period'],period-1)
+            self.assertEqual(row['usable_until'],plan.RULES['periods'][period-2][1])
+        self.assertEqual(self.limited({'105':list(range(6,11))},'12:44:00')['code'],'CAMPUS_NO_CANDIDATES')
+        row,=self.limited({'105':[11]},'19:01:00')['candidates']
+        self.assertEqual(row['grade'],'D')
+        self.assertFalse(row['complete_remaining'])
+
+    def test_future_session_is_not_available_now(self):
+        rows=self.limited({'105':[],'106':[10],'107':[12]},'12:44:00',session='evening')['candidates']
+        self.assertEqual([r['grade'] for r in rows],['S','A','D'])
+        self.assertFalse(any(r['available_now'] for r in rows))
+        self.assertEqual(rows[0]['usable_from'],'18:15')
+        data=snapshot()
+        data['date']='2026-10-30'
+        report=recommend(data,dict(date=data['date'],session='afternoon'),'2026-10-29T16:00:00+08:00')
+        self.assertTrue(report['planned'])
+        self.assertTrue(all(r['grade']=='S' and not r['available_now'] for r in report['candidates']))
 
     def test_many_evening_options_use_unique_real_rooms_and_exclude_current_and_blacklist(self):
         report=recommend(snapshot(),dict(session='evening',limit=12,exclude_room='105'),'2026-10-29T16:00:00+08:00')
@@ -85,6 +152,7 @@ class RecommendationTests(unittest.TestCase):
 
     def test_afternoon_entry_is_previous_lesson_end_not_1400(self):
         data=snapshot();set_busy(data,'106',5)
+        data['rooms']=[r for r in data['rooms'] if r['room']=='106']
         for clock,available,opening in [('11:00:00',False,'12:15'),('12:15:00',True,'12:15'),('13:00:00',True,'13:00'),('14:20:00',True,'14:20')]:
             report=recommend(data,dict(session='afternoon',limit=12),'2026-10-29T'+clock+'+08:00')
             row=next(r for r in report['candidates'] if r['room']=='106')
@@ -105,12 +173,6 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(report['candidates'][0]['start_period'],13)
         self.assertNotEqual(report['candidates'][0]['room'],'105')
         self.assertNotIn('19:00—',report['message'])
-
-    def test_afternoon_cache_rank_has_new_first_tier(self):
-        data=snapshot();set_busy(data,'201',5)
-        report=recommend(data,dict(session='afternoon'),'2026-10-29T15:00:00+08:00')
-        self.assertEqual(report['candidates'][0]['room'],'105');self.assertEqual(report['candidates'][0]['tier'],2)
-        self.assertEqual(report['candidates'][1]['tier'],2)
 
     def test_past_session_day_finished_cache_missing_or_expired_do_not_make_up_options(self):
         for data,args,now,code in [
