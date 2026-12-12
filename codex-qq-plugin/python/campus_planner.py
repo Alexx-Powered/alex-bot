@@ -2,7 +2,7 @@
 import itertools
 import json
 import re
-from datetime import date as date_type
+from datetime import date as date_type, datetime, timedelta, timezone
 from pathlib import Path
 
 RULES = json.loads((Path(__file__).resolve().parents[1] / 'data' / 'building3-rules.json').read_text(encoding='utf-8'))
@@ -126,24 +126,107 @@ def distance(a, b):
 DISTANCE_LABEL = {0: '原教室', 1: '相邻/同一区域', 2: '同层较远', 3: '跨楼层', 4: '位置待确认'}
 
 
-def preference(room, slots, session):
-    a, b = RULES['sessions'][session]
-    item = {'kind': 'full', 'room': room, 'start': a, 'end': b, 'session': session}
-    return (recommendation_tier(item, {room: slots}), room not in SMALL, session == '下午' and slots[4] != 'B', int(room))
+GRADE_ORDER = 'SABCD'
+GRADE_LABELS = {
+    'S': '全天无课',
+    'A': '连续空闲至末节',
+    'B': '覆盖本时段剩余课节',
+    'C': '10 分钟内下课，之后可用至本时段结束',
+    'D': '部分时段可用',
+}
 
 
-def recommendation_tier(item, rooms):
-    """Preference tiers, not a probability of finding an actual seat."""
-    session = item.get('session') or next(label for label, (a, b) in RULES['sessions'].items() if a <= item['start'] <= b)
-    afternoon = session == '下午'
-    if item['kind'] == 'route':
-        return 4 if afternoon else 3
-    if item['kind'] == 'partial':
-        return 5 if afternoon else 4
-    slots = rooms[item['room']]
-    if afternoon and item['room'] in SMALL and slots[4] == 'B' and full_free(slots, 6, 10):
-        return 1
-    return (1 if item['room'] in SMALL else 2) + int(afternoon)
+def window_label(item):
+    start, end = item['usable_from'], item['usable_until']
+    # Match minute precision on the card, including breaks between free classes.
+    minutes = (int(end[:2]) - int(start[:2])) * 60 + int(end[3:]) - int(start[3:])
+    hours, rest = divmod(minutes,60)
+    duration = (f'{hours} 小时' if hours else '') + (f' {rest} 分钟' if rest else '')
+    return f'{start}—{end}  ·  约 {duration.strip()}'
+
+
+def grade_label(item):
+    grade = item.get('grade')
+    if grade not in GRADE_LABELS:
+        return f"优先级 {item['tier']}"
+    return f"{grade} 级 · {GRADE_LABELS[grade]}"
+
+
+def period_states(row):
+    free, busy = row.get('free_periods'), row.get('busy_periods')
+    if (not isinstance(free, list) or not isinstance(busy, list)
+            or any(type(p) is not int for p in free + busy)
+            or sorted(free + busy) != list(range(1, len(RULES['periods'])+1))):
+        raise ValueError('CAMPUS_SCHEMA_CHANGED')
+    return ''.join('F' if p in free else 'B' for p in range(1, len(RULES['periods'])+1))
+
+
+def lesson_times(day):
+    def at(hhmm):
+        return datetime.fromisoformat(day + 'T' + hhmm).replace(tzinfo=timezone(timedelta(hours=8)))
+    return [(at(start), at(end)) for start, end in RULES['periods']]
+
+
+def rank_rooms(rooms, identities, label, periods, current, *, immediate=False, exclude_room=''):
+    """One best continuous window per room, before applying the caller's display limit."""
+    # Only consider windows touching the requested session. Their end may
+    # extend through subsequent sessions, but never through an occupied period.
+    first, last = RULES['sessions'][label]
+    a = next((p for p in range(first, last + 1) if periods[p-1][1] > current), None)
+    if a is None:
+        return None, False
+    # For a planned visit grade against the requested start. This does not
+    # make a future session available now. An imminent release takes precedence.
+    requested = periods[first-1][0]
+    planned = current < requested and (not immediate or current < periods[0][0])
+    candidates = []
+    for room, slots in rooms.items():
+        room_building, display_room, region = identities[room]
+        small = room_building == '三号楼' and room in SMALL
+        if display_room == exclude_room:
+            continue
+        choices = []
+        for free_start, end in runs(p for p, state in enumerate(slots, 1) if state == 'F'):
+            if end < a or free_start > last:
+                continue
+            start = max(a, free_start)
+            # A break is usable as soon as the preceding class ends. Explicit
+            # afternoon/evening requests should not advertise a morning start.
+            entry = free_start if immediate else max(first, free_start)
+            opening = periods[entry-2][1] if entry > 1 else periods[0][0]
+            if entry > 1 and slots[entry-2] == '?':
+                opening = periods[entry-1][0]
+            closing = periods[end-1][1]
+            usable_from = max(current, opening)
+            available = opening <= current < closing
+            previous = periods[free_start-2] if free_start > 1 and slots[free_start-2] == 'B' else None
+            pending = bool(previous and previous[0] <= current < previous[1]
+                           and previous[1] == opening and opening-current <= timedelta(minutes=10))
+            released = bool(available and previous and timedelta(0) <= current-previous[1] <= timedelta(minutes=10))
+            complete = start == a and end >= last
+            ready = available or (planned and not pending and opening <= requested)
+            if pending and end >= last:
+                grade = 'C'
+            elif complete and ready and end == len(periods):
+                grade = 'S' if free_start == 1 else 'A'
+            elif complete and ready:
+                grade = 'B'
+            else:
+                grade = 'D'
+            tier = GRADE_ORDER.index(grade) + 1
+            candidate = dict(room=display_room, building=room_building, region=region, small=small,
+                             grade=grade, tier=tier, start_period=start, end_period=end,
+                             usable_from=usable_from.strftime('%H:%M'), usable_until=closing.strftime('%H:%M'),
+                             available_now=available, complete_remaining=complete,
+                             period5_busy=slots[4]=='B', full_afternoon=full_free(slots,6,10),
+                             just_released=released, release_pending=pending)
+            score = (tier, not available, not released, not small, -(closing-usable_from).total_seconds(),
+                     usable_from, room_building, display_room)
+            choices.append((score, candidate))
+        if choices:
+            candidates.append(min(choices, key=lambda pair: pair[0]))
+    candidates.sort(key=lambda pair: pair[0])
+    return [row for _, row in candidates], planned
 
 
 def compress_path(path, start):
@@ -206,124 +289,101 @@ def find_routes(rooms, a, b, limit=MIN_RECOMMENDATIONS):
     return routes, []
 
 
-def recommendation_reason(item, label):
-    kind = item['kind']
-    reasons = []
-    if kind == 'full':
-        reasons.append(f"第{item['start']}—{item['end']}节整段空闲，无需换教室")
-        if label == '下午':
-            reasons.append({'B': '第5节有课，可在下课后进入；建议12:15下课后尽早去占座',
-                            'F': '第5节也空闲，属于下午整段可用的备选',
-                            '?': '第5节未识别清楚，按下午整段可用备选处理'}[item['period5']])
-        elif label == '晚上':
-            reasons.append('覆盖19:00开始的完整晚上，也覆盖你常用的第12—14节')
-    elif kind == 'evening':
-        reasons.append('第12—14节连续空闲，覆盖你通常19:50—22:15的自习习惯，无需换教室')
-        reasons.append('第11节有课，等19:45下课后再进入' if item['period11'] == 'B' else '第11节未识别清楚，从19:50开始使用')
-    elif kind == 'route':
-        reasons.append(f"各段均为空闲且衔接无空档，连续覆盖第{item['start']}—{item['end']}节，只需换{item['moves']}次教室")
-        distances = [distance(t['from'], t['to']) for t in item['transfers']]
-        if all(d == 1 for d in distances):
-            reasons.append('换房均在同层相邻教室之间，符合优先就近换房的偏好')
-        elif any(d == 4 for d in distances):
-            reasons.append('部分位置关系待确认，实际步行路线需核对')
-        elif any(d == 3 for d in distances):
-            reasons.append('可补足整段单间方案的数量，但需跨楼层换房')
+def session_plans(rooms, singles, label):
+    first, last = RULES['sessions'][label]
+    full, partial = [], []
+    for row in singles:
+        start, end = row['start_period'], row['end_period']
+        if row['complete_remaining']:
+            kind = 'full'
+            reason = '本时段不用换座，可连续自习到' + row['usable_until'] + '。'
+        elif label == '晚上' and [start, end] == RULES['usual_evening']:
+            kind = 'evening'
+            reason = '覆盖常用的第12—14节，第11节不可用。'
         else:
-            reasons.append('换房均在同层，其中有较远教室，排在相邻路线之后')
-        small_periods = sum(s['end']-s['start']+1 for s in item['segments'] if s['room'] in SMALL)
-        if small_periods:
-            reasons.append(f'其中{small_periods}节在你偏好的小教室')
-    else:
-        reasons.append('这是该教室在目标时段内最长的连续空闲区间，供完整方案不足时短时自习')
-        reasons.append('不能覆盖整个目标时段，不能当作整段方案')
-    if kind != 'route':
-        reasons.append('属于你优先选择的小教室' if item['room'] in SMALL else '普通教室，作为同档小教室之后的备选')
-    return '；'.join(reasons) + '。'
+            kind = 'partial'
+            reason = '仅覆盖本时段的一部分，请留意起止时间。'
+        item = dict(row, kind=kind, start=start, end=end, reason=reason)
+        (full if kind == 'full' else partial).append(item)
+
+    gaps = [p for p in range(first, last+1) if not any(s[p-1] == 'F' for s in rooms.values())]
+    routes = []
+    # A route is a separate fallback, never a grade for a single room.
+    if not full and not gaps:
+        routes, _ = find_routes(rooms, first, last, limit=1)
+    usual_routes = []
+    usual_start, usual_end = RULES['usual_evening']
+    if (label == '晚上' and not full and not routes
+            and not any(row['kind']=='evening' for row in partial)
+            and not any(p >= usual_start for p in gaps)):
+        usual_routes, _ = find_routes(rooms, usual_start, usual_end, limit=1)
+    recommendations = full[:MIN_RECOMMENDATIONS]
+    if routes:
+        recommendations.append(dict(routes[0], kind='route', start=first, end=last,
+                                    reason='可覆盖整个时段，已按换座次数和教室距离择优。'))
+    elif usual_routes:
+        recommendations.append(dict(usual_routes[0], kind='route', start=usual_start, end=usual_end,
+                                    reason='仅覆盖常用的第12—14节，第11节没有已确认的空闲教室。'))
+    recommendations.extend(partial[:MIN_RECOMMENDATIONS-len(recommendations)])
+    result = dict(full=full, routes=routes, uncovered_periods=gaps,
+                  evening_alternatives=[row for row in partial if row['kind']=='evening'],
+                  partial_options=[row for row in recommendations if row['kind']=='partial'],
+                  recommendations=recommendations, complete_count=min(len(full), MIN_RECOMMENDATIONS)+len(routes),
+                  shortfall=MIN_RECOMMENDATIONS-len(recommendations))
+    if label == '晚上':
+        result['usual_uncovered_periods'] = [p for p in gaps if p >= usual_start]
+        result['usual_routes'] = usual_routes
+    return result
+
+
+def day_plan(rooms, sessions):
+    all_day = [r for r in sessions['上午']['full'] if r['grade'] == 'S']
+    gaps = [p for session in sessions.values() for p in session['uncovered_periods']]
+    if all_day:
+        return dict(kind='single', rooms=[r['room'] for r in all_day], moves=0,
+                    headline=f"全天免换座 · 首选 {all_day[0]['room']}",
+                    detail=f"{window_label(all_day[0])}，共 {len(all_day)} 间 S 级。")
+    if gaps:
+        return dict(kind='gap', uncovered_periods=gaps, headline='全天有空档，请分时段选择',
+                    detail=period_text(gaps) + '未查到空闲教室。')
+    # Optimize the whole day jointly. Three independent picks can add avoidable transfers.
+    routes, _ = find_routes(rooms, 1, len(RULES['periods']), limit=1)
+    route = routes[0]
+    detail = ' → '.join(f"{s['room']}（{RULES['periods'][s['start']-1][0]}—{RULES['periods'][s['end']-1][1]}）"
+                        for s in route['segments'])
+    return dict(route, kind='route', headline=f"全天最少换座 {route['moves']} 次", detail=detail)
+
+
+def daily_trace(result):
+    day = result['day_plan']
+    summary = {'kind': day['kind'], 'allDayRooms': len(day.get('rooms', [])),
+               'gapPeriods': len(day.get('uncovered_periods', []))}
+    if 'moves' in day:
+        summary['moves'] = day['moves']
+    for key, label in [('morning','上午'), ('afternoon','下午'), ('evening','晚上')]:
+        items = result['sessions'][label]['recommendations']
+        if items:
+            first = items[0]
+            if first['kind'] == 'route':
+                summary[key] = {'moves': first['moves']}
+            else:
+                summary[key] = {'topGrade': first['grade'], 'topUntil': first['usable_until']}
+    return summary
 
 
 def analyze(data):
     rooms, conflicts, missing, dropped = load_observations(data)
+    identities = {room: ('三号楼', room, '三号楼') for room in rooms}
+    # A daily report always starts with lesson one, independent of when it was generated.
+    periods = lesson_times(data.get('date') or '2000-01-01')
     sessions = {}
-    for label, (a, b) in RULES['sessions'].items():
-        full = sorted((r for r, s in rooms.items() if full_free(s, a, b)),
-                      key=lambda r: preference(r, rooms[r], label))
-        ranked = []
-        for room in full:
-            info = {'room': room, 'small': room in SMALL, 'start': a, 'end': b}
-            if label == '下午':
-                info['period5'] = rooms[room][4]
-                info['arrive_early'] = rooms[room][4] == 'B'
-            if label == '晚上':
-                info['period10'] = rooms[room][9]
-            ranked.append(info)
-        alternatives = []
-        if label == '晚上':
-            for room in sorted(rooms, key=lambda r: (r not in SMALL, int(r))):
-                if full_free(rooms[room], 12, 14) and room not in full:
-                    alternatives.append({'room': room, 'small': room in SMALL, 'start': 12, 'end': 14,
-                                         'period11': rooms[room][10]})
-        gaps = [n for n in range(a, b+1) if not any(s[n-1] == 'F' for s in rooms.values())]
-        recommendations = []
-        keys = set()
-
-        def append(item):
-            if item['kind'] == 'route':
-                key = ('route', tuple(s['room'] for s in item['segments']))
-            else:
-                key = ('single', item['room'])
-            if len(recommendations) < MIN_RECOMMENDATIONS and key not in keys:
-                item['reason'] = recommendation_reason(item, label)
-                recommendations.append(item)
-                keys.add(key)
-
-        singles = [{'kind': 'full', **item} for item in ranked] + [{'kind': 'evening', **item} for item in alternatives]
-        # Rank before truncation; only afternoon considers period 5 occupancy.
-        # Within a tier, retain complete evening coverage before 12-14 only.
-        singles.sort(key=lambda item: (recommendation_tier(item, rooms), item['room'] not in SMALL, item['kind'] != 'full', label == '下午' and rooms[item['room']][4] != 'B', int(item['room'])))
-        for item in singles:
-            append(item)
-        routes = []
-        usual_routes = []
-        # For evening the user's usual 12-14 window takes precedence among
-        # transfer alternatives. Offer 11-14 routes too when more options help.
-        windows = [(12, 14), (11, 14)] if label == '晚上' else [(a, b)]
-        for start, end in windows:
-            if len(recommendations) >= MIN_RECOMMENDATIONS:
-                break
-            pool = {r: s for r, s in rooms.items() if not full_free(s, start, end)}
-            found, _ = find_routes(pool, start, end, limit=MIN_RECOMMENDATIONS)
-            if label == '晚上' and start == 12:
-                usual_routes = found
-            else:
-                routes = found
-            for route in found:
-                if route['moves']:
-                    append({'kind': 'route', 'start': start, 'end': end, **route})
-        # Last resort: longest confirmed contiguous interval per room, clearly
-        # labelled as partial rather than claiming it covers the whole session.
-        partial = []
-        partial_start = 12 if label == '晚上' else a
-        for room, slots in rooms.items():
-            intervals = runs(n for n in range(partial_start, b+1) if slots[n-1] == 'F')
-            if intervals and not full_free(slots, partial_start, b):
-                start, end = min(intervals, key=lambda span: (-(span[1]-span[0]+1), span[0]))
-                partial.append({'room': room, 'start': start, 'end': end})
-        partial.sort(key=lambda x: (-(x['end']-x['start']+1), x['room'] not in SMALL, int(x['room']), x['start']))
-        for item in partial:
-            append({'kind': 'partial', **item})
-        sessions[label] = {'full': ranked, 'evening_alternatives': alternatives,
-                           'routes': routes, 'uncovered_periods': gaps,
-                           'partial_options': [x for x in recommendations if x['kind'] == 'partial'],
-                           'recommendations': recommendations,
-                           'complete_count': sum(x['kind'] != 'partial' for x in recommendations),
-                           'shortfall': max(0, MIN_RECOMMENDATIONS-len(recommendations))}
-        if label == '晚上':
-            sessions[label]['usual_routes'] = usual_routes
-            sessions[label]['usual_uncovered_periods'] = [n for n in range(12, 15) if not any(s[n-1] == 'F' for s in rooms.values())]
+    for label in RULES['sessions']:
+        singles, _ = rank_rooms(rooms, identities, label, periods, periods[0][0])
+        sessions[label] = session_plans(rooms, singles, label)
+    day = day_plan(rooms, sessions)
     return {'date': data.get('date'), 'suggested_title': task_title(data.get('date')),
             'date_note': data.get('date_note', ''), 'building': '三号楼',
-            'rooms': rooms, 'sessions': sessions, 'conflicts': conflicts, 'missing_small_rooms': missing,
+            'rooms': rooms, 'sessions': sessions, 'day_plan': day, 'conflicts': conflicts, 'missing_small_rooms': missing,
             'excluded_seen': dropped, 'unmapped_rooms': sorted(set(rooms)-KNOWN, key=int),
             'notes': data.get('notes', []), 'sources': sorted({str(r.get('source','未标注截图来源')) for r in data['rows']})}
 

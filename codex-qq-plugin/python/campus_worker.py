@@ -63,15 +63,16 @@ def _process(packet,private,collector,on_stage):
     # ECS has no display; its login check uses the same bounded headless flow.
     data=build_query_tool(packet.get('credentials'),private,interactive=packet['mode']=='login' and sys.platform=='win32',collector=collector).invoke(packet['args'])
     artifact=None
+    summary={}
     if data['ok'] and packet['mode']=='report':
         try:
             with campus_stage(on_stage,'campus_render',error_code='CAMPUS_RENDER_FAILED'):
                 from campus_regions import resolve_regions
                 from campus_report import render_report,render_region_day
                 selected,_=resolve_regions(data,packet.get('building') or '三号楼',packet.get('regions'),packet.get('request_text'))
-                artifact=render_report(data,private,save_latest=not packet.get('cache_snapshot')) if selected==['三号楼'] else render_region_day(data,private,selected)
+                artifact=render_report(data,private,save_latest=not packet.get('cache_snapshot'),summary=summary) if selected==['三号楼'] else render_region_day(data,private,selected)
         except Exception:return {'kind':'campus','data':data,'artifact_id':None,'render_error':True}
-    return {'kind':'campus','data':data,'artifact_id':artifact,**({'session_state':session['state']} if 'state' in session else {})}
+    return {'kind':'campus','data':data,'artifact_id':artifact,**({'dayPlan':summary} if summary else {}),**({'session_state':session['state']} if 'state' in session else {})}
 
 def main():
     logging.disable(logging.CRITICAL)

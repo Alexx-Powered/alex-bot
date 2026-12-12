@@ -14,13 +14,16 @@ def observations(data):
     rows=[]
     for room in data['rooms']:
         if room['building']!='三号楼':continue
-        free=set(room['free_periods'])
-        rows.append({'room':room['room'],'slots':''.join('F' if p in free else 'B' for p in range(1,15)),
+        try:
+            slots = planner.period_states(room)
+        except ValueError as exc:
+            raise CampusError('CAMPUS_SCHEMA_CHANGED') from exc
+        rows.append({'room':room['room'],'slots':slots,
             'source':'校园空教室接口'})
     if not rows:raise CampusError('CAMPUS_RENDER_FAILED')
     return {'building':'三号楼','date':data['date'],'rows':rows}
 
-def render_report(data,private_root,*,demo=False,save_latest=True):
+def render_report(data,private_root,*,demo=False,save_latest=True,summary=None):
     result=planner.analyze(observations(data))
     board=render_board(result,demo=demo)
     strip=Image.new('RGB',(1800,110),'#f6f3ed');draw=ImageDraw.Draw(strip)
@@ -33,6 +36,8 @@ def render_report(data,private_root,*,demo=False,save_latest=True):
     artifact=uuid.uuid4().hex
     path=output/(artifact+'.png');image.save(path,optimize=True)
     if path.stat().st_size>1_500_000:path.unlink();raise CampusError('CAMPUS_RENDER_FAILED')
+    if summary is not None:
+        summary.update(planner.daily_trace(result))
     if save_latest:
         (output/'latest.json').write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
     return artifact

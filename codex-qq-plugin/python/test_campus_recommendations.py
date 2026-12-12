@@ -22,22 +22,83 @@ def set_busy(data,room,*periods):
     row.update(free_periods=[p for p in range(1,15) if p not in periods],busy_periods=list(periods))
 
 
-class PriorityTests(unittest.TestCase):
-    def test_morning_evening_ignore_preceding_busy_and_small_is_tier_one(self):
-        rooms={'105':'F'*14,'201':'F'*9+'B'+'F'*4}
-        self.assertEqual(plan.recommendation_tier(dict(kind='full',room='105',start=1,end=5),rooms),1)
-        self.assertEqual(plan.recommendation_tier(dict(kind='full',room='105',start=11,end=14),rooms),1)
-        self.assertEqual(plan.recommendation_tier(dict(kind='full',room='201',start=11,end=14),rooms),2)
-        self.assertEqual(plan.recommendation_tier(dict(kind='evening',room='105',start=12,end=14),rooms),1)
+class DailyTests(unittest.TestCase):
+    @staticmethod
+    def daily(slots):
+        return plan.analyze({'building':'三号楼','date':'2026-10-29',
+                             'rows':[dict(room=r,slots=s) for r,s in slots.items()]})
 
-    def test_afternoon_size_precedes_fifth_period_bonus(self):
-        rooms={'105':'F'*14,'106':'F'*4+'B'+'F'*9,'201':'F'*4+'B'+'F'*9,'202':'F'*4+'?'+'F'*9}
-        tiers=lambda room:plan.recommendation_tier(dict(kind='full',room=room,start=6,end=10),rooms)
-        self.assertEqual([tiers(r) for r in rooms],[2,1,3,3])
-        result=plan.analyze({'building':'三号楼','date':'2026-10-29','rows':[dict(room=r,slots=s) for r,s in rooms.items()]})
-        self.assertEqual([r['room'] for r in result['sessions']['下午']['recommendations'][:4]],['106','105','201','202'])
-        self.assertEqual(plan.recommendation_tier(dict(kind='route',start=6,end=10),rooms),4)
-        self.assertEqual(plan.recommendation_tier(dict(kind='partial',room='105',start=6,end=8),rooms),5)
+    def test_same_rank_and_windows_at_the_daily_anchor_for_all_sessions(self):
+        from campus_report import observations
+        data = snapshot()
+        data['fetched_at'] = '2026-10-29T07:25:00+08:00'
+        data['rooms'] = data['rooms'][:4] + [data['rooms'][10]]
+        for room, busy in [('105',[5]), ('106',[11]), ('107',[7,9]), ('117',[1,5,12])]:
+            set_busy(data, room, *busy)
+        result = plan.analyze(observations(data))
+        self.assertEqual(result['day_plan']['rooms'], ['201'])
+        self.assertEqual(result['day_plan']['moves'], 0)
+        for label, session in [('上午','morning'), ('下午','afternoon'), ('晚上','evening')]:
+            direct = build_recommendation_tool(data,'2026-10-29T08:00:00+08:00').invoke({'session':session})
+            fields = ('room','grade','tier','usable_from','usable_until','start_period','end_period')
+            def values(rows):
+                return [tuple(r[k] for k in fields) for r in rows]
+            rows = result['sessions'][label]['recommendations']
+            self.assertEqual(values(rows),values(direct['candidates']))
+            self.assertEqual((rows[0]['room'],rows[0]['grade']),('201','S'))
+        self.assertEqual([r['grade'] for r in result['sessions']['下午']['recommendations'][:3]],['S','A','B'])
+
+    def test_day_avoids_two_independent_transfers_and_never_crosses_a_class(self):
+        result = self.daily({'105':'F'*5+'B'*9, '106':'B'*5+'F'*5+'B'*4,
+                             '201':'F'*10+'B'*4, '202':'B'*10+'F'*4, '204':'F'*14})
+        day = result['day_plan']
+        self.assertEqual((day['kind'],day['moves']),('route',1))
+        self.assertEqual([(s['room'],s['start'],s['end']) for s in day['segments']],
+                         [('201',1,10),('202',11,14)])
+        self.assertEqual(day['transfers'][0]['leave_after'],'18:15')
+        trace = plan.daily_trace(result)
+        self.assertEqual(trace['morning'],{'topGrade':'B','topUntil':'12:15'})
+        self.assertEqual(trace['evening'],{'topGrade':'A','topUntil':'22:15'})
+        self.assertNotIn('201',str(trace))
+
+    def test_gap_unknown_and_conflicting_records_never_become_full_day(self):
+        result = self.daily({'105':'F'*5+'?'+'F'*8})
+        self.assertEqual(result['day_plan']['uncovered_periods'],[6])
+        self.assertNotIn('moves',plan.daily_trace(result))
+        row = result['sessions']['下午']['recommendations'][0]
+        self.assertEqual((row['grade'],row['usable_from']), ('D','14:50'))
+        result = plan.analyze({'building':'三号楼','rows':[dict(room='105',slots='F'*14),
+                             dict(room='105',slots='?'*10+'B'+'?'*3)]})
+        self.assertEqual(result['day_plan']['uncovered_periods'], [11])
+        self.assertEqual(result['sessions']['下午']['full'][0]['usable_until'],'18:15')
+        self.assertEqual(result['sessions']['晚上']['recommendations'][0]['kind'],'evening')
+        empty = self.daily({'105':'B'*14})
+        self.assertEqual(plan.daily_trace(empty),{'kind':'gap','gapPeriods':14,'allDayRooms':0})
+
+    def test_session_route_has_no_single_room_grade_and_prefers_nearby(self):
+        result = self.daily({'105':'FF'+'B'*12, '106':'BB'+'F'*12, '201':'BB'+'F'*12})
+        pick = result['sessions']['上午']['recommendations'][0]
+        self.assertEqual((pick['kind'],pick['moves']),('route',1))
+        self.assertNotIn('grade',pick)
+        self.assertEqual(pick['segments'][1]['room'],'106')
+        self.assertEqual(plan.daily_trace(result)['morning'],{'moves':1})
+
+    def test_late_evening_route_does_not_cover_a_gap_in_period_eleven(self):
+        result = self.daily({'105':'B'*11+'FBB', '106':'B'*12+'FF'})
+        session = result['sessions']['晚上']
+        self.assertEqual(session['uncovered_periods'],[11])
+        self.assertEqual(session['complete_count'],0)
+        pick = session['recommendations'][0]
+        self.assertEqual((pick['kind'],pick['start'],pick['end'],pick['moves']),('route',12,14,1))
+
+    def test_report_refuses_incomplete_api_periods(self):
+        from campus_classrooms import CampusError
+        from campus_report import observations
+        data = snapshot()
+        data['rooms'][0]['busy_periods'] = [1]
+        with self.assertRaises(CampusError) as caught:
+            observations(data)
+        self.assertEqual(caught.exception.code, 'CAMPUS_SCHEMA_CHANGED')
 
 
 class RecommendationTests(unittest.TestCase):

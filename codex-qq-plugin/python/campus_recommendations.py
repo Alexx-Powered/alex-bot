@@ -6,35 +6,12 @@ from typing import Annotated, Literal
 from langchain.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 import campus_planner as plan
+from campus_planner import grade_label, window_label
 from campus_classrooms import CampusError
 from campus_regions import resolve_regions,room_region,room_address,REGIONS
 
 TZ = timezone(timedelta(hours=8))
 SCHEMA = 'buaa-recommendations.v1'
-GRADE_ORDER = 'SABCD'
-GRADE_LABELS = {
-    'S': '全天无课',
-    'A': '连续空闲至末节',
-    'B': '覆盖本时段剩余课节',
-    'C': '10 分钟内下课，之后可用至本时段结束',
-    'D': '部分时段可用',
-}
-
-
-def window_label(item):
-    start, end = item['usable_from'], item['usable_until']
-    # Match minute precision on the card, including breaks between free classes.
-    minutes = (int(end[:2]) - int(start[:2])) * 60 + int(end[3:]) - int(start[3:])
-    hours, rest = divmod(minutes,60)
-    duration = (f'{hours} 小时' if hours else '') + (f' {rest} 分钟' if rest else '')
-    return f'{start}—{end}  ·  约 {duration.strip()}'
-
-
-def grade_label(item):
-    grade = item.get('grade')
-    if grade not in GRADE_LABELS:
-        return f"优先级 {item['tier']}"
-    return f"{grade} 级 · {GRADE_LABELS[grade]}"
 
 
 class RecommendationArgs(BaseModel):
@@ -89,90 +66,33 @@ def recommend(snapshot, args, now, request_text=None):
             room=plan.normalize_room(room)
             if room in plan.EXCLUDED:continue
         key=room if row['building']=='三号楼' else row['building']+'\0'+room
-        free, busy = row.get('free_periods'), row.get('busy_periods')
-        if (not isinstance(free, list) or not isinstance(busy, list)
-                or any(type(p) is not int for p in free + busy)
-                or sorted(free + busy) != list(range(1, 15))):
+        try:
+            rooms[key] = plan.period_states(row)
+        except ValueError:
             return fail('CAMPUS_SCHEMA_CHANGED', '课表存在冲突或缺少课节，请重新查询。')
-        rooms[key]=''.join('F' if p in free else 'B' for p in range(1,15))
         identities[key]=(row['building'],room,region)
     if not rooms:return fail('CAMPUS_NO_CANDIDATES','所选区域没有可推荐的教室记录：'+'、'.join(selected))
 
-    def at(hhmm):
-        return datetime.fromisoformat(day + 'T' + hhmm).replace(tzinfo=TZ)
-
+    periods = plan.lesson_times(day)
     labels = {'morning': '上午', 'afternoon': '下午', 'evening': '晚上'}
     if args.session == 'now':
         label = next((label for label, (_, b) in plan.RULES['sessions'].items()
-                      if at(plan.RULES['periods'][b-1][1]) > current), None)
+                      if periods[b-1][1] > current), None)
         if label is None:
             return fail('CAMPUS_DAY_FINISHED', '按当前北京时间，今天第14节已经结束，没有剩余自习时段；请查询明天。')
         labels_in_order=list(plan.RULES['sessions'])
         index=labels_in_order.index(label)
-        session_end=at(plan.RULES['periods'][plan.RULES['sessions'][label][1]-1][1])
+        session_end=periods[plan.RULES['sessions'][label][1]-1][1]
         if index+1<len(labels_in_order) and timedelta(0)<session_end-current<=timedelta(minutes=10):
             label=labels_in_order[index+1]
     else:
         label = labels[args.session]
     result['session'] = label
-    periods = [(at(start), at(end)) for start, end in plan.RULES['periods']]
-    # Only consider windows touching the requested session. Their end may
-    # extend through subsequent sessions, but never through an occupied period.
-    first, last = plan.RULES['sessions'][label]
-    a = next((p for p in range(first, last + 1) if periods[p-1][1] > current), None)
-    if a is None:
+    candidates, result['planned'] = plan.rank_rooms(
+        rooms, identities, label, periods, current, immediate=args.session == 'now', exclude_room=args.exclude_room)
+    if candidates is None:
         return fail('CAMPUS_SESSION_FINISHED', f'按当前北京时间，今天{label}已经结束，请改问后续时段。')
-    # For a planned visit grade against the requested start. This does not
-    # make a future session available now. An imminent release takes precedence.
-    requested = periods[first-1][0]
-    planned = current < requested and (args.session != 'now' or current < periods[0][0])
-    result['planned'] = planned
-    candidates = []
-    for room, slots in rooms.items():
-        room_building, display_room, region = identities[room]
-        small = room_building == '三号楼' and room in plan.SMALL
-        if display_room == args.exclude_room:
-            continue
-        choices = []
-        for free_start, end in plan.runs(p for p, state in enumerate(slots, 1) if state == 'F'):
-            if end < a or free_start > last:
-                continue
-            start = max(a, free_start)
-            # A break is usable as soon as the preceding class ends. Explicit
-            # afternoon/evening requests should not advertise a morning start.
-            entry = free_start if args.session == 'now' else max(first, free_start)
-            opening = periods[entry-2][1] if entry > 1 else periods[0][0]
-            closing = periods[end-1][1]
-            usable_from = max(current, opening)
-            available = opening <= current < closing
-            previous = periods[free_start-2] if free_start > 1 else None
-            pending = bool(previous and previous[0] <= current < previous[1]
-                           and previous[1] == opening and opening-current <= timedelta(minutes=10))
-            released = bool(available and previous and timedelta(0) <= current-previous[1] <= timedelta(minutes=10))
-            complete = start == a and end >= last
-            ready = available or (planned and not pending and opening <= requested)
-            if pending and end >= last:
-                grade = 'C'
-            elif complete and ready and end == len(periods):
-                grade = 'S' if free_start == 1 else 'A'
-            elif complete and ready:
-                grade = 'B'
-            else:
-                grade = 'D'
-            tier = GRADE_ORDER.index(grade) + 1
-            candidate = dict(room=display_room, building=room_building, region=region, small=small,
-                             grade=grade, tier=tier, start_period=start, end_period=end,
-                             usable_from=usable_from.strftime('%H:%M'), usable_until=closing.strftime('%H:%M'),
-                             available_now=available, complete_remaining=complete,
-                             period5_busy=slots[4]=='B', full_afternoon=plan.full_free(slots,6,10),
-                             just_released=released, release_pending=pending)
-            score = (tier, not available, not released, not small, -(closing-usable_from).total_seconds(),
-                     usable_from, room_building, display_room)
-            choices.append((score, candidate))
-        if choices:
-            candidates.append(min(choices, key=lambda pair: pair[0]))
-    candidates.sort(key=lambda pair: pair[0])
-    result['candidates'] = [candidate for _, candidate in candidates[:args.limit]]
+    result['candidates'] = candidates[:args.limit]
     if not result['candidates']:
         return fail('CAMPUS_NO_CANDIDATES', f'缓存中没有{label}剩余时段内可推荐的{building}教室；未使用排除教室或已结束时段凑数。')
     result.update(ok=True, code='OK', message='')
