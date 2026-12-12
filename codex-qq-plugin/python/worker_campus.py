@@ -104,7 +104,11 @@ def _classroom_source(args, packet, performance, grant, trace):
             with performance.span('fuzzy_source_lookup'):
                 try:
                     found = read(filters)
+                    if isinstance(getattr(performance,'campus_info',None),dict):
+                        performance.campus_info['code'] = 'OK' if 'evidence' in found else 'CAMPUS_QUERY_FAILED'
                 except (ValueError, CampusError, OSError):
+                    if isinstance(getattr(performance,'campus_info',None),dict):
+                        performance.campus_info['code'] = 'CAMPUS_QUERY_FAILED'
                     return {'error': '未能取得该日期可核实的课表，仅支持今天至未来七天。'}
                 if found.get('cancelled') or not allowed():
                     return {'error': '本轮查询授权已结束。'}
@@ -118,7 +122,11 @@ def execute(name, args, packet, performance, grant):
     evidence = name == 'buaa_classroom_data'
     if not evidence and name not in {'buaa_classroom_query', 'buaa_classroom_recommend'}:
         raise ValueError('UNKNOWN_TOOL')
+    info = getattr(performance,'campus_info',None)
+    if not isinstance(info,dict):
+        info = {}
     code = grant.get('code', 'CAMPUS_CONFIG_UNAVAILABLE')
+    info['code'] = code
     if code == 'CAMPUS_OWNER_ONLY':
         return {'text': '', 'cancelled': True}
     if code != 'OK':
@@ -134,6 +142,8 @@ def execute(name, args, packet, performance, grant):
     lookup = {'type': 'campus', 'mode': 'recommend', 'args': args}
     try:
         if evidence:
+            # A data request is only fulfilled if the reader actually consulted a source.
+            info['code'] = 'CAMPUS_QUERY_FAILED'
             return _classroom_source(args, packet, performance, grant, trace)
         if name == 'buaa_classroom_query':
             compact = args.get('view') == 'compact'
@@ -146,6 +156,7 @@ def execute(name, args, packet, performance, grant):
                 return {'text': '', 'cancelled': True}
             data = result['data']
             if not data['ok']:
+                info['code'] = data['code']
                 return _failure(data)
             if not compact:
                 return _media(packet['id'], result.get('artifact_id'))
@@ -154,6 +165,9 @@ def execute(name, args, packet, performance, grant):
 
         lookup['now'] = datetime.now(TZ).isoformat()
         report = process(lookup)['recommendation']
+        info.update(code=report['code'], candidates=len(report['candidates']),regions=report['regions'])
+        if report['candidates']:
+            performance.campus_first = report['candidates'][0]['room']
         if not report['ok']:
             return {'text': report['message']}
         if not performance.campus_allowed():
@@ -167,6 +181,7 @@ def execute(name, args, packet, performance, grant):
             return _media(packet['id'], result['artifact_id'])
     except (OSError, ValueError, CampusError) as error:
         code = error.code if isinstance(error, CampusError) else 'CAMPUS_QUERY_FAILED'
+        info['code'] = code
         if evidence:
             return {'text': '校园接口只提供今天到未来七天的课表。' if code == 'CAMPUS_INVALID_DATE' else '未能取得可核实的校园课表。'}
         return _failure(envelope(code=code))

@@ -7,7 +7,7 @@ import {toolFeature} from './group-features.mjs';
 import {validVideo} from './video-media.mjs';
 import {acquireHeavyWork} from './heavy-work.mjs';
 import {APP_ROOT,pythonExecutable} from './runtime-paths.mjs';
-import {beginSpan,hasActiveTrace,recordTiming,recordRequestFailure,setTraceOperation,setTraceParameters,videoWorkerStages,campusWorkerStages} from './telemetry.mjs';
+import {beginSpan,hasActiveTrace,recordTiming,recordRequestFailure,recordCampusResult,setTraceOperation,setTraceParameters,videoWorkerStages,campusWorkerStages} from './telemetry.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
 export function pythonEnvironment(source=process.env){
   const env={};for(const key of ['SystemRoot','WINDIR','PATH','TEMP','TMP','TMPDIR','HOME','USERPROFILE','LOCALAPPDATA','APPDATA','PLAYWRIGHT_BROWSERS_PATH','QQ_FONT_REGULAR','QQ_FONT_BOLD','QQ_RAG_CONFIG'])if(source[key])env[key]=source[key];
@@ -218,7 +218,9 @@ export class PythonAgentWorker{
     const ragResult=value.kind==='rag'||(value.kind==='attachment'&&value.tool==='hiking_trip_card');
     const ragFailure=ragResult&&['unavailable','denied','invalid','rejected'].includes(value.status);
     const ragError=ragResult&&RAG_ERRORS.has(value.errorCode)?{code:value.errorCode}:undefined;
-    const workerError=task.toolError??(value.kind==='error'?{reason:value.code}:ragFailure?(ragError??{code:'RAG_STORE_UNAVAILABLE'}):value.data?.ok===false?{code:value.data.code}:undefined);
+    const campusError=value.kind==='attachment'&&value.tool===task.authorizedTool&&toolFeature(value.tool)==='campus'
+      ?task.campusResult(value.tool,value.campusTrace):undefined;
+    const workerError=task.toolError??campusError??(value.kind==='error'?{reason:value.code}:ragFailure?(ragError??{code:'RAG_STORE_UNAVAILABLE'}):value.data?.ok===false?{code:value.data.code}:undefined);
     task.workerSpan?.end('error',undefined,workerError);
     task.record('worker_total',performance.now()-task.startedAt,{status:workerError?'error':'ok',error:workerError});
     if(Number.isFinite(value.startupMs))task.record('worker_startup',value.startupMs,{startedAtMs:task.sentAtMs});
@@ -258,6 +260,8 @@ export class PythonAgentWorker{
         value.reply.weatherPlaceClarified=true;
       }
     }
+    if(task.requestType==='request'&&!task.authorizedTool&&['chat','clarify','ignore'].includes(value.kind))
+      task.traceDecision({decision:value.kind});
     const output=value.kind==='tool'?task.artifact:task.finish(value);
     clearTimeout(task.timer);this.#current=null;task.resolve(output);
   }
@@ -277,6 +281,7 @@ export class PythonAgentWorker{
         const id=randomUUID(),sentAtMs=Date.now();
         const limitMs=payload.type==='campus'&&payload.timeout_profile==='morning'?this.toolTimeouts.campusMorning??this.timeoutMs:this.timeoutMs;
         this.#current={id,sentAtMs,startedAt:performance.now(),record:AsyncLocalStorage.bind(recordTiming),failTrace:AsyncLocalStorage.bind(recordRequestFailure),
+          campusResult:AsyncLocalStorage.bind(recordCampusResult),traceDecision:AsyncLocalStorage.bind(setTraceParameters),
           begin:AsyncLocalStorage.bind(beginSpan),traceTool:AsyncLocalStorage.bind((tool,params={})=>{
             setTraceOperation(workerOperations[tool]);
             setTraceParameters({...params,city:params.city??params.target});

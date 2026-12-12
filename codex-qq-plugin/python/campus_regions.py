@@ -36,7 +36,7 @@ def resolve_regions(snapshot,building='三号楼',regions=None,text=None):
         if value in ('全部','所有','全部教学楼'):return REGIONS[:]
         if value=='新主楼':return REGIONS[5:]
         if value in _ALIASES:return [_ALIASES[value]]
-        match=re.fullmatch(r'新主楼\s*([A-G])(?:座|区)?',value)
+        match=re.fullmatch(r'(?:新主楼\s*)?([A-G])(?:座|区)?',value)
         return ['新主楼'+match[1]+'座'] if match else [value]
     if text is None:
         selected=[r for value in (regions or [building]) for r in direct(value)]
