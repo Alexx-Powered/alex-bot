@@ -4,7 +4,8 @@ import uuid
 from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 import campus_planner as planner
-from campus_board import render_board
+from campus_board import board_data, period_states
+from worker_artifacts import render_canvas
 from render_fonts import font_path
 from campus_classrooms import CampusError,SCHEMA
 
@@ -25,17 +26,17 @@ def observations(data):
 
 def render_report(data,private_root,*,demo=False,save_latest=True,summary=None):
     result=planner.analyze(observations(data))
-    board=render_board(result,demo=demo)
-    strip=Image.new('RGB',(1800,110),'#f6f3ed');draw=ImageDraw.Draw(strip)
-    font=ImageFont.truetype(font_path(),23)
-    draw.text((60,12),'数据：北航学院路空教室接口  /  获取时间：'+data['fetched_at'][:19].replace('T',' '),font=font,fill='#71685e')
-    draw.text((60,56),'绿色为空闲 · 白色为有课',font=font,fill='#71685e')
-    if board.height+strip.height>16000:raise CampusError('CAMPUS_RENDER_FAILED')
-    image=Image.new('RGB',(1800,board.height+110),'#f6f3ed');image.paste(board,(0,0));image.paste(strip,(0,board.height))
+    png=render_canvas('campus',board_data(result,data,demo))
+    if len(png)>1_500_000:
+        import io
+        with Image.open(io.BytesIO(png)) as image:
+            output_png=io.BytesIO()
+            image.convert('RGB').quantize(colors=128,dither=Image.Dither.NONE).save(output_png,format='PNG',optimize=True)
+            png=output_png.getvalue()
+    if len(png)>1_500_000:raise CampusError('CAMPUS_RENDER_FAILED')
     output=Path(private_root)/'campus-output';output.mkdir(parents=True,exist_ok=True)
     artifact=uuid.uuid4().hex
-    path=output/(artifact+'.png');image.save(path,optimize=True)
-    if path.stat().st_size>1_500_000:path.unlink();raise CampusError('CAMPUS_RENDER_FAILED')
+    path=output/(artifact+'.png');path.write_bytes(png)
     if summary is not None:
         summary.update(planner.daily_trace(result))
     if save_latest:
