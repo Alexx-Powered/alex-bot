@@ -126,7 +126,9 @@ def distance(a, b):
 DISTANCE_LABEL = {0: '原教室', 1: '相邻/同一区域', 2: '同层较远', 3: '跨楼层', 4: '位置待确认'}
 
 
+# Grades and their numeric tiers describe time coverage, independent of room size.
 GRADE_ORDER = 'SABCD'
+SIZE_POLICY = '覆盖所问时段的小教室优先'
 GRADE_LABELS = {
     'S': '全天无课',
     'A': '连续空闲至末节',
@@ -220,7 +222,11 @@ def rank_rooms(rooms, identities, label, periods, current, *, immediate=False, e
                              available_now=available, complete_remaining=complete,
                              period5_busy=slots[4]=='B', full_afternoon=full_free(slots,6,10),
                              just_released=released, release_pending=pending)
-            score = (tier, not available, not released, not small, -(closing-usable_from).total_seconds(),
+            # A short window or a wait that eats into the requested time
+            # cannot outrank full coverage. For future visits use the target start.
+            preferred = small and complete and (available or (planned and opening <= requested))
+            score = (not preferred, tier, not available, not released, not small,
+                     -(closing-usable_from).total_seconds(),
                      usable_from, room_building, display_room)
             choices.append((score, candidate))
         if choices:

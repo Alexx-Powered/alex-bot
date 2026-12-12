@@ -45,8 +45,10 @@ class DailyTests(unittest.TestCase):
                 return [tuple(r[k] for k in fields) for r in rows]
             rows = result['sessions'][label]['recommendations']
             self.assertEqual(values(rows),values(direct['candidates']))
-            self.assertEqual((rows[0]['room'],rows[0]['grade']),('201','S'))
-        self.assertEqual([r['grade'] for r in result['sessions']['下午']['recommendations'][:3]],['S','A','B'])
+            self.assertTrue(rows[0]['small'] and rows[0]['complete_remaining'])
+        self.assertEqual([(r['room'], r['grade']) for r in result['sessions']['下午']['recommendations']],
+                         [('105','A'), ('117','B'), ('106','B'), ('201','S'), ('107','D')])
+        self.assertEqual(plan.daily_trace(result)['afternoon'],{'topGrade':'A','topUntil':'22:15'})
 
     def test_day_avoids_two_independent_transfers_and_never_crosses_a_class(self):
         result = self.daily({'105':'F'*5+'B'*9, '106':'B'*5+'F'*5+'B'*4,
@@ -141,16 +143,44 @@ class RecommendationTests(unittest.TestCase):
             del data['rooms'][0][field]
             self.assertEqual(recommend(data,{},'2026-10-29T12:44:00+08:00')['code'],'CAMPUS_SCHEMA_CHANGED')
 
-    def test_five_grades_precede_size_and_release_bonuses(self):
+    def test_complete_small_precedes_full_day_regular_but_short_or_waiting_does_not(self):
         result=self.limited({'201':[], '202':[5], '105':[11], '106':[8], '107':[9]})
         rows=result['candidates']
         self.assertEqual([(r['room'],r['grade']) for r in rows],
-                         [('201','S'),('202','A'),('105','B'),('106','C'),('107','D')])
-        self.assertEqual([r['tier'] for r in rows],[1,2,3,4,5])
-        self.assertEqual(rows[2]['usable_until'],'18:15')
+                         [('105','B'),('201','S'),('202','A'),('106','C'),('107','D')])
+        self.assertEqual([r['tier'] for r in rows],[3,1,2,4,5])
+        self.assertEqual(rows[0]['usable_until'],'18:15')
         self.assertEqual(rows[3]['usable_from'],'16:35')
         self.assertFalse(rows[3]['available_now'])
         self.assertFalse(rows[4]['complete_remaining'])
+
+    def test_five_minutes_left_loses_to_regular_and_promotion_happens_before_limit(self):
+        rooms={'201':[], '105':[9]}
+        rows=self.limited(rooms,'16:30:00')['candidates']
+        self.assertEqual([(r['room'],r['usable_until']) for r in rows],[('201','22:15'),('105','16:35')])
+        self.assertEqual(self.limited(rooms,limit=1)['candidates'][0]['room'],'201')
+        rooms['105']=[11]
+        report=self.limited(rooms,limit=1)
+        self.assertEqual(report['candidates'][0]['room'],'105')
+        self.assertIn(plan.SIZE_POLICY,report['message'])
+        self.assertEqual(self.limited(rooms,exclude_room='105')['candidates'][0]['room'],'201')
+
+    def test_daily_top_five_keeps_full_session_small_rooms_before_regular_all_day(self):
+        slots={str(n):'F'*14 for n in [201,202,203,214,215]}
+        slots.update({'105':'F'*5+'B'*9,'106':'B'*5+'F'*5+'B'*4,'107':'B'*10+'F'*4})
+        result=DailyTests.daily(slots)
+        self.assertEqual(result['day_plan']['rooms'],['201','202','203','214','215'])
+        for session,room in zip(result['sessions'].values(),['105','106','107']):
+            self.assertEqual([r['room'] for r in session['recommendations']],[room,'201','202','203','214'])
+
+    def test_planned_start_and_immediate_wait_have_different_coverage(self):
+        rooms={'201':[], '105':[10]}
+        planned=self.limited(rooms,'18:10:00',session='evening')['candidates']
+        self.assertEqual(planned[0]['room'],'105')
+        self.assertFalse(planned[0]['available_now'])
+        self.assertEqual(planned[0]['usable_from'],'18:15')
+        self.assertEqual(self.limited(rooms,'18:10:00')['candidates'][0]['room'],'201')
+        self.assertEqual(self.limited(rooms,'18:15:00')['candidates'][0]['room'],'105')
 
     def test_pending_and_just_released_boundaries(self):
         for clock,grade,pending,released in [
@@ -167,9 +197,9 @@ class RecommendationTests(unittest.TestCase):
         row,=self.limited({'106':[8,10]})['candidates']
         self.assertEqual(row['grade'],'D')  # Another class prevents complete coverage.
 
-    def test_same_grade_release_then_small_then_longer_window(self):
+    def test_same_grade_complete_small_before_just_released_regular(self):
         rows=self.limited({'201':[8],'106':[1],'202':[2]},'16:36:00')['candidates']
-        self.assertEqual([r['room'] for r in rows],['201','106','202'])
+        self.assertEqual([r['room'] for r in rows],['106','201','202'])
         self.assertTrue(all(r['grade']=='A' for r in rows))
         rows=self.limited({'105':[11],'106':[13]},'14:10:00')['candidates']
         self.assertEqual([(r['room'],r['grade'],r['usable_until']) for r in rows],
