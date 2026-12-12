@@ -96,14 +96,17 @@ class CampusTests(unittest.TestCase):
         data=normalize(PAYLOAD,'2026-10-29',CLOCK)
         with tempfile.TemporaryDirectory() as temp:
             with patch('subprocess.run',side_effect=AssertionError('no skill or subprocess')):
-                artifact=render_report(data,temp,demo=True)
+                summary={}
+                artifact=render_report(data,temp,demo=True,summary=summary)
             file=Path(temp)/'campus-output'/(artifact+'.png')
             with Image.open(file) as image:
                 self.assertEqual(image.width,1800);self.assertLessEqual(image.height,16000)
             result=plan.analyze(observations(data))
             self.assertNotIn('204',result['rooms'])
             top=result['sessions']['下午']['recommendations'][0]
-            self.assertEqual(top['room'],'105');self.assertEqual(plan.recommendation_tier(top,result['rooms']),1)
+            self.assertEqual((top['room'],top['grade'],top['usable_until']),('105','A','22:15'))
+            self.assertEqual(summary,plan.daily_trace(result))
+            self.assertEqual(summary['gapPeriods'],4)
             self.assertTrue(file.stat().st_size<1_500_000)
             self.assertEqual(json.loads((file.parent/'latest.json').read_text(encoding='utf-8'))['rooms'],data['rooms'])
 

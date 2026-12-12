@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {createCanvas} from '@napi-rs/canvas';
 import {CampusService,campusFailure,validateCampusData} from '../src/campus-service.mjs';
 import {createBridgeServer} from '../src/server.mjs';
+import {Telemetry,recordCampusResult} from '../src/telemetry.mjs';
 import {PythonAgentWorker} from '../src/python-agent.mjs';
 import {fileURLToPath} from 'node:url';
 
@@ -111,4 +112,42 @@ test('only host-owned scheduled reports receive the fixed extended campus budget
   assert.deepEqual(calls[3].args,{date:''});
   assert.equal((await service.run({scheduledMorning:true},'report')).data.code,'CAMPUS_INVALID_DATE');
   assert.equal(calls.length,4);
+});
+
+test('scheduled and manual reports export the same bounded plan without room names',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'qq-campus-day-'));
+  const script=join(home,'offline.py');
+  await writeFile(script,[
+    'import sys','sys.path.insert(0,'+JSON.stringify(fileURLToPath(new URL('../python',import.meta.url)))+')',
+    'import campus_worker',
+    'def school(*args, **kwargs):',
+    "    assert kwargs['timeout_profile']=='morning'",
+    "    return {'e':0,'d':{'list':{'三号楼':[{'name':'(三)105','kxsds':'1,2,3,4,5,6,7'},{'name':'(三)106','kxsds':'8,9,10,11,12,13,14'}]}}}",
+    'campus_worker.browser_collect=school',
+    'campus_worker.main()'
+  ].join('\n'));
+  const worker=new PythonAgentWorker({home,workerPath:script});
+  t.after(()=>{worker.close();return rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:100});});
+  const expected={kind:'route',allDayRooms:0,gapPeriods:0,moves:1,morning:{topGrade:'B',topUntil:'15:35'},
+    afternoon:{moves:1},evening:{topGrade:'A',topUntil:'22:15'}};
+  const dayPlan={...expected,room:'private-room',evening:{...expected.evening,room:'private-room'}};
+  const service=new CampusService({home,configStore:config,worker});
+  const requests=[];
+  const telemetry=new Telemetry({home,configStore:{read:async()=>({enabled:true,project:'test',
+    apiKey:'offline-only',endpoint:'https://api.smith.langchain.com',workspaceId:'abcdef12-1234-4567-8901-123456789012'})},
+    fetchImpl:async(_url,r)=>{requests.push(JSON.parse(r.body));return {ok:true,status:202};}});
+  await telemetry.run({operation:'morning.prepare',date:'2026-10-29'},async()=>{
+    const report=await service.run({},'report',{scheduledMorning:true});
+    assert.ok(report.image,report.data.code);
+    assert.equal(report.dayPlan,undefined);
+    return {ok:true,code:'MORNING_PREPARED',prepared:1};
+  });
+  await telemetry.run({scope:'group'},async()=>{
+    recordCampusResult('buaa_classroom_query',{view:'full',code:'OK',dayPlan});
+  });
+  for(let i=0;i<300&&requests.filter(r=>!r.parent_run_id).length<2;i++)await new Promise(r=>setTimeout(r,10));
+  const roots=requests.filter(r=>!r.parent_run_id);
+  assert.equal(roots.length,2);
+  for(const r of roots)assert.deepEqual(r.outputs.dayPlan,expected);
+  assert.doesNotMatch(JSON.stringify(requests),/private-room|offline-student/);
 });

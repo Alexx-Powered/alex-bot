@@ -159,7 +159,10 @@ def execute(name, args, packet, performance, grant):
                 info['code'] = data['code']
                 return _failure(data)
             if not compact:
-                return _media(packet['id'], result.get('artifact_id'))
+                media = _media(packet['id'], result.get('artifact_id'))
+                if result.get('dayPlan'):
+                    info['dayPlan'] = result['dayPlan']
+                return media
             # Use this collection even if a scheduled job immediately refreshes the shared snapshot.
             lookup.update(snapshot=data, args={'date': data['date'], 'session': args.get('session', 'now'), **region})
 

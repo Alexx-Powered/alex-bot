@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {studyImage} from './study-briefing.mjs';
 import {z} from 'zod';
 import {fullAccess} from './access-policy.mjs';
+import {recordDayPlan} from './telemetry.mjs';
 import {withHeavyWork} from './heavy-work.mjs';
 
 const source='https://app.buaa.edu.cn/site/classRoomQuery/index';
@@ -128,9 +129,11 @@ export class CampusService{
         if((await fs.stat(file)).size>1_500_000)throw Error('CAMPUS_RENDER_FAILED');
         const buffer=await fs.readFile(file);
         const image=await studyImage(buffer);
-        return {data,image};
+        return {data,image,dayPlan:value.dayPlan};
       });
-      this.#last=result.data;return result;
+      const {dayPlan,...reply}=result;
+      if(scheduled&&reply.image)recordDayPlan(dayPlan);
+      this.#last=reply.data;return reply;
   }
   close(){this.worker.close();}
 }

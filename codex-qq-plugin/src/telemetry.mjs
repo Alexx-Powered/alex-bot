@@ -74,6 +74,28 @@ export function setTraceParameters({city,layer,hours,day,provider,decision}={}){
 }
 // Only bounded public classroom identifiers and business outcomes go to LangSmith.
 // Local recent.json stays metrics-only. A successfully sent error notice is still a failed lookup.
+function roomSummary(info){
+  if(['S','A','B','C','D'].includes(info?.topGrade)&&
+      typeof info.topUntil==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(info.topUntil)){
+    return {topGrade:info.topGrade,topUntil:info.topUntil};
+  }
+}
+
+export function recordDayPlan(info){
+  const trace=activeTrace.getStore();
+  if(!trace||trace.closed||!['single','route','gap'].includes(info?.kind))return;
+  const bounded=(value,max)=>Number.isInteger(value)&&value>=0&&value<=max;
+  if(!bounded(info.allDayRooms,600)||!bounded(info.gapPeriods,14))return;
+  const plan={kind:info.kind,allDayRooms:info.allDayRooms,gapPeriods:info.gapPeriods};
+  if(bounded(info.moves,13))plan.moves=info.moves;
+  for(const key of ['morning','afternoon','evening']){
+    const row=info[key], single=roomSummary(row);
+    if(single)plan[key]=single;
+    else if(bounded(row?.moves,4))plan[key]={moves:row.moves};
+  }
+  trace.dayPlan=plan;
+}
+
 export function recordCampusResult(tool,info){
   const trace=activeTrace.getStore();
   if(!trace||trace.closed||!info||typeof info!=='object'||
@@ -91,11 +113,8 @@ export function recordCampusResult(tool,info){
     failureDetail('tool',{code:info.code}).code===info.code?info.code:'CAMPUS_QUERY_FAILED';
   trace.campusResult={ok:code==='OK',code};
   if(Number.isInteger(info.candidates)&&info.candidates>=0&&info.candidates<=12)trace.campusResult.candidates=info.candidates;
-  if(code==='OK'&&trace.campusResult.candidates>0&&['S','A','B','C','D'].includes(info.topGrade)&&
-     typeof info.topUntil==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(info.topUntil)){
-    trace.campusResult.topGrade=info.topGrade;
-    trace.campusResult.topUntil=info.topUntil;
-  }
+  if(code==='OK'&&trace.campusResult.candidates>0)Object.assign(trace.campusResult,roomSummary(info));
+  if(code==='OK'&&tool==='buaa_classroom_query'&&info.view==='full')recordDayPlan(info.dayPlan);
   if(code!=='OK'){
     recordRequestFailure({code},'tool');
     return {code};
@@ -351,6 +370,7 @@ export class Telemetry{
       if(this.#queue.length+this.#inFlight>=MAX_PENDING){this.#remote.dropped++;this.#remote.lastCode='QUEUE_FULL';}
       else{
         const outputs=scheduled?morningOutputs(outcome,trace.failure):pausedReply?{ok:false,code:'PAUSED'}:trace.campusResult;
+        if(trace.dayPlan&&outputs)outputs.dayPlan=trace.dayPlan;
         this.#queue.push({record,detail:{message:trace.message,inputs:trace.parameters,failure:trace.failure,outputs}});
         if(!this.#busy){this.#busy=true;setImmediate(()=>this.#drain());}
       }
