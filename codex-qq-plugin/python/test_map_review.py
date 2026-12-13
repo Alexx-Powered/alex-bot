@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP/'ops'))
-from map_review import require_map_review, check_glow_maps
+from map_review import require_map_review, require_base_map_review, check_glow_maps
 
 
 class MapReviewTests(unittest.TestCase):
@@ -22,8 +22,8 @@ class MapReviewTests(unittest.TestCase):
         self.assertGreater(wrong['fractionInsideOfficialTibet'],.99)
 
     def test_hold_blocks_changed_assets_but_allows_identical_map_revision(self):
-        require_map_review(APP)
-        require_map_review(APP,APP)
+        require_base_map_review(APP)
+        require_base_map_review(APP,APP)
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);(root/'data').mkdir()
             (root/'data/weather-map.zip').write_bytes(b'changed')
@@ -31,6 +31,23 @@ class MapReviewTests(unittest.TestCase):
                 'state':'approved','items':[],'additionalChecks':[],'approvedAssetHashes':{}}))
             with self.assertRaisesRegex(ValueError,'MAP_PUBLICATION_ON_HOLD'):
                 require_map_review(root,APP)
+
+    def test_light_maps_require_separate_review_even_with_same_basemap(self):
+        from unittest.mock import patch
+        import map_review
+        for current in (None, APP):
+            with self.subTest(current=current):
+                if map_review.APPROVED_LIGHT_MAP is None:
+                    with self.assertRaisesRegex(ValueError, 'MAP_PUBLICATION_ON_HOLD: unreviewed light-pollution'):
+                        require_map_review(APP, current)
+                else:
+                    require_map_review(APP, current)
+        original = map_review.digest
+        for file in map_review.LIGHT_MAP_FILES:
+            with self.subTest(file=file), patch.object(map_review, 'digest',
+                    side_effect=lambda p: '0' * 64 if p == APP / file else original(p)):
+                with self.assertRaisesRegex(ValueError, 'MAP_PUBLICATION_ON_HOLD: unreviewed light-pollution'):
+                    require_map_review(APP, APP)
 
     def test_glow_guard_includes_the_dawn_source_and_scoring_rules(self):
         from unittest.mock import patch

@@ -64,7 +64,33 @@ def check_glow_maps(candidate, current):
         raise ValueError(HOLD+': unreviewed glow revision')
 
 
+# The sky-brightness grid has its own edition and renderer. A matching
+# weather basemap alone must never authorize a new light-pollution layer.
+LIGHT_MAP_FILES = ('data/light-pollution-2025.json', 'python/light_atlas.py',
+                   'python/light_pollution.py', 'src/light-pollution.mjs')
+APPROVED_LIGHT_MAP = None
+
+
+def check_light_maps(candidate, current):
+    files = [candidate / name for name in LIGHT_MAP_FILES]
+    if not any(path.exists() or path.is_symlink() for path in files):
+        if current is not None and any((current / name).exists() for name in LIGHT_MAP_FILES):
+            raise ValueError(HOLD + ': missing light-pollution maps')
+        return
+    if not all(path.is_file() and not path.is_symlink() for path in files):
+        raise ValueError(HOLD + ': incomplete light-pollution maps')
+    inventory = {name: digest(candidate / name) for name in LIGHT_MAP_FILES}
+    revision = hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    if revision != APPROVED_LIGHT_MAP:
+        raise ValueError(HOLD + ': unreviewed light-pollution revision ' + revision)
+
+
 def require_map_review(candidate, current=None):
+    require_base_map_review(candidate, current)
+    check_light_maps(candidate, current)
+
+
+def require_base_map_review(candidate, current=None):
     if not candidate.is_dir():raise ValueError(HOLD+': candidate directory missing')
     check_glow_maps(candidate, current)
     hashes=asset_hashes(candidate)

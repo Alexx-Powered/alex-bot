@@ -34,6 +34,7 @@ import {RagHealthCheck} from './rag-health.mjs';
 import {ResearchHealthCheck} from './research-health.mjs';
 import {HikingHealthCheck,indexWhenIdle} from './hiking-health.mjs';
 import {GlowService} from './glow.mjs';
+import {LightPollutionService} from './light-pollution.mjs';
 import {WeatherAlertsService} from './weather-alerts.mjs';
 import {OrdinaryQQControl} from './ordinary-qq-control.mjs';
 
@@ -84,6 +85,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const mediaPool = new MediaPool({home});
   const agent = conversationAgent || new ConversationAgent({campusTools:campus,worker,mediaPool,configStore:agentConfigStore,policyFile:path.join(home,'config','chat-policy.md'),modelBudget:new ModelRequestBudget(home),socialService:social});
   const agentStatus = async () => {try{return await agentConfigStore.status();}catch{return {enabled:false,configured:false,code:'AGENT_CONFIG_UNAVAILABLE'};}};
+  const lightPollution=new LightPollutionService({home});
   let core,weatherAlerts,glow,connections;
   const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind},()=>{
     if(channel==='milky')milkyTimeline()(times??{});
@@ -114,7 +116,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
   }, saveState: state => store.saveState(state),
-    send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureAgent(async()=>await weatherAlerts.handle(text,context)??await glow.handle(text,context)??await agent.handle(text,context)) });
+    send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureAgent(async()=>await weatherAlerts.handle(text,context)??await glow.handle(text,context)??await lightPollution.handle(text,context)??await agent.handle(text,context)) });
   await core.init();
   connections=new GroupConnections({core,official:adapter,onMessage:receive,
     onState:(operation,at)=>void monitoring.run({operation,transport:'milky'},()=>milkyTimeline()({stateEventAt:at})).catch(()=>{}),
@@ -548,7 +550,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     async close() {
       clearInterval(scheduledTimer);
       connections.close();
-      weatherAlerts.close();glow.close();weatherScheduler.close();
+      weatherAlerts.close();glow.close();lightPollution.close();weatherScheduler.close();
       clearInterval(ragMaintenance);
       mediaPool.close();
       worker.close();

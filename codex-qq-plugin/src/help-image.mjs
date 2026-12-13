@@ -50,6 +50,7 @@ export function prepareHelpContent({features = {}, words = [], privateChat = fal
   const weather = WEATHER_TOOLS.filter(t=>enabled(t.feature)&&!hiddenWeatherTools.has(t.tool)).flatMap(t=>{
     const command=weatherLabels[t.tool]?.command || t.command;
     const rows=[{command:prefix()+command,tag:weatherLabels[t.tool]?.tag || t.title}];
+    if(t.tool==='weather_image') rows.push({command:prefix()+'发 光污染地图 北京',tag:'天顶亮度'});
     if(t.tool==='cloud_video') rows.push({command:prefix()+'发 历史云图 南京',tag:'近 6 小时观测'});
     return rows;
   });
