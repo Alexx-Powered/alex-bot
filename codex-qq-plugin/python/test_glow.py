@@ -71,8 +71,10 @@ class TestGlow(unittest.TestCase):
         self.assertEqual(result["map"]["count"], 1)
         self.assertNotIn("大烧", result["matches"])
         self.assertIn("中到大烧", result["matches"])
-        self.assertLess(result["opens"], NOW.timestamp() * 1000)
-        self.assertGreater(result["closes"], NOW.timestamp() * 1000)
+        self.assertEqual(
+            datetime.fromtimestamp(result["eventMs"] / 1000, glow.TZ).strftime("%H:%M"),
+            "16:53",
+        )
         self.assertNotIn(1, result["matches"])
 
     def test_tie(self):

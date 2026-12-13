@@ -6,7 +6,7 @@ from pathlib import Path
 
 APP=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(APP/'ops'))
-from map_review import require_map_review
+from map_review import require_map_review, check_glow_maps
 
 
 class MapReviewTests(unittest.TestCase):
@@ -31,3 +31,14 @@ class MapReviewTests(unittest.TestCase):
                 'state':'approved','items':[],'additionalChecks':[],'approvedAssetHashes':{}}))
             with self.assertRaisesRegex(ValueError,'MAP_PUBLICATION_ON_HOLD'):
                 require_map_review(root,APP)
+
+    def test_glow_guard_includes_the_dawn_source_and_scoring_rules(self):
+        from unittest.mock import patch
+        import map_review
+        check_glow_maps(APP, APP)
+        original = map_review.digest
+        for file in ('python/glow_morning.py', 'python/glow_score.py', 'src/glow-image.mjs', 'data/glow/tj-cells.json'):
+            with self.subTest(file=file), patch.object(map_review, 'digest',
+                    side_effect=lambda p: '0' * 64 if p == APP / file else original(p)):
+                with self.assertRaisesRegex(ValueError, 'MAP_PUBLICATION_ON_HOLD'):
+                    check_glow_maps(APP, APP)

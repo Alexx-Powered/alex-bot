@@ -25,8 +25,17 @@
       <div id="workspace" class="hidden">
         <section class="status">
           <div>
-            <span id="connectionDot" class="dot"></span><strong id="connection">正在检查本地服务</strong
-            ><small id="stateDetails"></small>
+            <div class="channel-summary" aria-label="连接状态">
+              <strong
+                ><span id="ordinaryDot" class="dot"></span
+                ><span id="ordinaryConnection">普通 QQ 检查中</span></strong
+              >
+              <strong
+                ><span id="connectionDot" class="dot"></span
+                ><span id="connection">官方 QQ Bot 检查中</span></strong
+              >
+            </div>
+            <small id="stateDetails"></small>
           </div>
           <button id="refresh" class="subtle">刷新状态</button>
         </section>
@@ -154,51 +163,76 @@
               aria-labelledby="nav-connection"
             >
               <h2>连接与账号</h2>
-              <section class="ordinary-account" aria-labelledby="ordinaryTitle">
-                <h3 id="ordinaryTitle">普通 QQ（ECS）</h3>
-                <p id="ordinaryState" role="status" aria-live="polite">正在检查普通 QQ 连接…</p>
-                <p id="ordinaryServices" class="help"></p>
-                <div class="actions">
-                  <button type="button" id="ordinaryRefresh" class="subtle">检查状态</button
-                  ><button type="button" id="ordinaryLogin" class="secondary">重新登录</button>
-                </div>
-                <figure id="ordinaryScan" class="hidden">
-                  <canvas id="ordinaryQr" role="img" aria-label="本次普通 QQ 登录二维码"></canvas>
-                  <figcaption>用测试 QQ 的手机端扫码，并在手机上确认登录。</figcaption>
-                </figure>
-              </section>
-              <h3>官方 QQ Bot</h3>
-              <p id="officialSetupHint">
-                在
-                <a href="https://q.qq.com/" target="_blank" rel="noreferrer">QQ 开放平台</a>
-                创建机器人，将自己加入内部体验号码，事件回调选择 <strong>WebSocket</strong>。AI
-                服务可以先跳过。
-              </p>
-              <form id="credentials">
-                <label
-                  >AppID<input
-                    id="appId"
-                    name="appId"
-                    inputmode="numeric"
-                    autocomplete="off"
-                    required
-                    placeholder="机器人应用编号" /></label
-                ><label
-                  >AppSecret<input
-                    id="appSecret"
-                    name="appSecret"
-                    type="password"
-                    autocomplete="off"
-                    required
-                    placeholder="仅在本页填写，不要发到聊天"
-                /></label>
-                <p class="help">密钥会由 Windows 当前用户加密保存。页面不会读取或展示已保存的密钥。</p>
-                <div class="actions"><button type="submit">保存凭据</button></div>
-              </form>
-              <div class="actions">
-                <button type="button" id="connect" class="secondary">连接 QQ</button
-                ><button type="button" id="disconnect" class="subtle">断开连接</button>
+              <p class="panel-intro">分别管理两种连接。每个群使用哪个账号，可在「群聊与功能」中设置。</p>
+              <div class="account-grid">
+                <section class="account-card" aria-labelledby="ordinaryTitle">
+                  <div class="account-heading">
+                    <h3 id="ordinaryTitle">普通 QQ</h3>
+                    <span id="ordinaryBadge" class="account-badge" role="status">检查中</span>
+                  </div>
+                  <p id="ordinaryState" class="account-description" aria-live="polite">正在检查登录状态…</p>
+                  <div class="actions">
+                    <button type="button" id="ordinaryRefresh" class="secondary">检查状态</button>
+                    <button type="button" id="ordinaryLogin" class="subtle">重新登录</button>
+                  </div>
+                  <figure id="ordinaryScan" class="hidden">
+                    <canvas id="ordinaryQr" role="img" aria-label="本次普通 QQ 登录二维码"></canvas>
+                    <figcaption>用普通 QQ 的手机端扫码，并在手机上确认登录。</figcaption>
+                  </figure>
+                  <details>
+                    <summary>服务详情</summary>
+                    <p id="ordinaryServices" class="help"></p>
+                  </details>
+                </section>
+                <section class="account-card" aria-labelledby="officialTitle">
+                  <div class="account-heading">
+                    <h3 id="officialTitle">官方 QQ Bot</h3>
+                    <span id="officialBadge" class="account-badge" role="status">检查中</span>
+                  </div>
+                  <p id="officialState" class="account-description" aria-live="polite">
+                    正在检查官方 Bot 连接…
+                  </p>
+                  <div class="actions">
+                    <button type="button" id="connect" class="secondary">连接 Bot</button>
+                    <button type="button" id="disconnect" class="subtle" aria-describedby="disconnectEffect">
+                      断开连接
+                    </button>
+                  </div>
+                  <details id="officialCredentials">
+                    <summary>配置凭据</summary>
+                    <p class="help" id="officialSetupHint">
+                      在
+                      <a href="https://q.qq.com/" target="_blank" rel="noreferrer">QQ 开放平台</a>
+                      创建机器人，将自己加入内部体验号码，事件回调选择 <strong>WebSocket</strong>。
+                    </p>
+                    <form id="credentials">
+                      <label
+                        >AppID<input
+                          id="appId"
+                          name="appId"
+                          inputmode="numeric"
+                          autocomplete="off"
+                          required
+                          placeholder="机器人应用编号" /></label
+                      ><label
+                        >AppSecret<input
+                          id="appSecret"
+                          name="appSecret"
+                          type="password"
+                          autocomplete="off"
+                          required
+                          placeholder="仅在本页填写，不要发到聊天"
+                      /></label>
+                      <p class="help">凭据加密保存。页面不会读取或展示已保存的密钥。</p>
+                      <div class="actions"><button type="submit">保存凭据</button></div>
+                    </form>
+                  </details>
+                </section>
               </div>
+              <p id="disconnectEffect" class="help account-note">
+                重新登录普通 QQ 会短暂断开该账号。断开官方 Bot
+                或更换其凭据会暂停所有消息发送，可在「消息与发送」中恢复。
+              </p>
             </section>
             <section
               id="panel-pairing"
@@ -338,8 +372,8 @@
                   </div>
                   <p id="glowFeedback" role="status" class="help"></p>
                   <p class="help">
-                    按北京时间，每 10 分钟检查一次。从当地日出或日落前 120 分钟到前 10
-                    分钟，同一会话、城市、时段每天最多推送一组。错过不补发。
+                    按北京时间，18:00 预报明天朝霞，11:00
+                    预报今天晚霞。达到门槛才推送，同一会话、城市、时段每天最多一组。错过不补发。
                   </p>
                   <p id="glowHealth" class="help"></p>
                 </form>
@@ -356,7 +390,7 @@
                     </div>
                   </div>
                   <p id="glowResult" class="help" role="status">
-                    查看今日预报与门槛判断。预览不会保存或发送消息。
+                    预览明日朝霞或今日晚霞。不会保存或发送消息。
                   </p>
                   <div id="glowOutput" hidden>
                     <div id="glowMessage"></div>
@@ -373,12 +407,27 @@
               <details class="glow-notes">
                 <summary>数据来源与等级说明</summary>
                 <p>
-                  <a href="https://www.foto360.cn/fotoplan/glow-map" target="_blank" rel="noreferrer"
-                    >光候地图</a
-                  >为粗网格。只对市内能明确归区的网格中心排序，按色带估读五档等级。小区可能没有独立网格，空白、过淡或过期时跳过。青色轮廓标出高值区，白点指向代表性最强点。
+                  <strong>明日朝霞</strong>使用
+                  <a href="https://open-meteo.com/en/docs" target="_blank" rel="noreferrer">Open-Meteo</a> 的
+                  ECMWF IFS 和 NOAA GFS 逐小时数据。参考
+                  <a href="https://github.com/AirLumiere/golden-hour-radar" target="_blank" rel="noreferrer"
+                    >霞光雷达</a
+                  >
+                  的方法，根据分层云量、能见度、降水、湿度、风和日出方向遮挡分别估分，取同一点的较低分。一套数据不完整就跳过。分数衡量拍摄条件，没有概率含义。
                 </p>
                 <p>
-                  区县指数按 16 区当日公开预报取最高值，保留并列，可能含同日缓存。可自定 1 至 100
+                  朝霞采用本机分档。13 分起为微微烧，40 分起为小烧，60 分起为小到中烧，70 分起为中到大烧，82
+                  分起为大烧。地图比较市内网格采样点和 16
+                  个区代表点，插值只用于显示。区县模式只比较各区代表点，可设置分数门槛。
+                </p>
+                <p>
+                  <strong>今日晚霞</strong>使用
+                  <a href="https://www.foto360.cn/fotoplan/glow-map" target="_blank" rel="noreferrer"
+                    >光候地图</a
+                  >的粗网格。只对市内能明确归区的网格中心排序，按色带估读五档等级。小区可能没有独立网格，空白、过淡或过期时跳过。青色轮廓标出高值区，白点指向代表性最强点。
+                </p>
+                <p>
+                  晚霞区县指数按 16 区当日公开预报取最高值，保留并列，可能含同日缓存。可自定 1 至 100
                   的百分比门槛。光候最高标注为「大烧」，未定义「史诗级大烧」的数值。
                 </p>
               </details>

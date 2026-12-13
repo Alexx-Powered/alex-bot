@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { pythonExecutable } from './runtime-paths.mjs';
 import { withHeavyWork } from './heavy-work.mjs';
 
-export const localDay = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+import { localDay, bulletinFor } from './glow-schedule.mjs';
 const unavailable = () => new Error('GLOW_UNAVAILABLE');
 
 // One bounded generation at a time. The active gateway keeps only small source
@@ -25,14 +25,20 @@ export class GlowWorker {
   }
   #run(python, input) {
     if (this.#closed) throw unavailable();
-    const script = fileURLToPath(new URL(python ? '../python/glow.py' : './glow-image.mjs', import.meta.url));
+    const morning = python && input.kind === '朝霞' && input.mode !== 'wide';
+    const script = fileURLToPath(
+      new URL(
+        !python ? './glow-image.mjs' : morning ? '../python/glow_morning.py' : '../python/glow.py',
+        import.meta.url,
+      ),
+    );
     return new Promise((resolve, reject) => {
       const proc = execFile(
         python ? pythonExecutable() : process.execPath,
         python ? ['-B', script] : [script],
         {
           windowsHide: true,
-          timeout: python && input.mode === 'district' ? 48000 : 20000,
+          timeout: morning ? 75000 : python && input.mode === 'district' ? 48000 : 20000,
           maxBuffer: python ? 3000000 : 5300000,
           encoding: 'buffer',
           env: { ...process.env, PYTHONUTF8: '1' },
@@ -48,13 +54,49 @@ export class GlowWorker {
       proc.stdin.end(JSON.stringify(input));
     });
   }
-  async fetch({ city, kind, mode }) {
+  async #sunrise(city, mode) {
+    const now = Date.now();
+    const day = bulletinFor('朝霞', now).day;
+    // One bounded regional request, shared by both cities, both modes
+    // and all recipients. Never mix a day-0 query or yesterday's batch.
+    let batch = this.#cache.get('tomorrow');
+    if (!batch || batch.day !== day || batch.until <= now) {
+      const item = { day, until: now + 15 * 60000 };
+      item.job = this.#queue(async () => {
+        const result = JSON.parse(await this.#run(true, { kind: '朝霞' }));
+        if (
+          !result.ok ||
+          result.scenes?.length !== 4 ||
+          result.scenes.some(
+            (s) =>
+              !s.ok ||
+              s.issuedDay !== localDay(Date.now()) ||
+              s.day !== day ||
+              s.kind !== '朝霞' ||
+              s.modelEstimate !== true,
+          )
+        )
+          throw unavailable();
+        return result.scenes;
+      }).catch((error) => {
+        item.until = Date.now() + 90000;
+        throw error;
+      });
+      batch = item;
+      this.#cache.set('tomorrow', item);
+    }
+    const scene = (await batch.job).find((s) => s.city === city && s.mode === mode);
+    if (!scene || scene.day !== bulletinFor('朝霞', Date.now()).day) throw unavailable();
+    return scene;
+  }
+  async fetch({ city, kind, mode, runAt }) {
+    if (kind === '朝霞' && mode !== 'wide') return this.#sunrise(city, mode);
     const now = Date.now(),
       day = localDay(now);
     const key = [city, kind, mode].join('/');
     const old = this.#cache.get(key);
-    if (old?.until > now && old.day === day) return old.job;
-    const item = { day, until: now + 9 * 60000 };
+    if (old?.until > now && old.day === day && (!runAt || old.started >= runAt)) return old.job;
+    const item = { day, started: now, until: now + 9 * 60000 };
     item.job = this.#queue(async () => {
       const raw = await this.#run(true, { city, kind, mode });
       const data = JSON.parse(raw);

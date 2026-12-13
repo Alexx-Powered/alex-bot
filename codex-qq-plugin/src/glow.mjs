@@ -3,7 +3,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicJson } from './storage.mjs';
 import { deferredMedia } from './heavy-work.mjs';
-import { GlowWorker, localDay } from './glow-worker.mjs';
+import { GlowWorker } from './glow-worker.mjs';
+import { localDay, bulletinFor, dueBulletin, untilNextBulletin } from './glow-schedule.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const cities = ['北京', '天津'],
   kinds = ['朝霞', '晚霞'];
@@ -36,8 +38,10 @@ const retryable = new Set([
   'ALERT_CANCELLED',
 ]);
 const deliveryKey = (key, city, kind, day) => sha([key, city, kind, day].join('/'));
-const current = (scene, now) => scene.day === localDay(now) && (!scene.expires || scene.expires > now);
-const windowOpen = (scene, now) => current(scene, now) && now >= scene.opens && now < scene.closes;
+const current = (scene, now, day = localDay(now)) =>
+  scene.day === day && (!scene.expires || scene.expires > now);
+const withinBatch = (scene, job, now) =>
+  now >= job.run && now < job.deadline && current(scene, now, job.day) && scene.kind === job.kind;
 
 function validate(s) {
   if (
@@ -78,9 +82,9 @@ export class GlowService {
   #poll;
   #closed = false;
   #health = {};
-  #windows = new Map();
-  constructor({ home, core, adapter, worker = new GlowWorker(), now = Date.now }) {
-    Object.assign(this, { core, adapter, worker, now });
+  #abort = new AbortController();
+  constructor({ home, core, adapter, worker = new GlowWorker(), now = Date.now, wait = delay }) {
+    Object.assign(this, { core, adapter, worker, now, wait });
     this.file = path.join(home, '.private', 'glow-subscriptions.json');
   }
   async init() {
@@ -167,17 +171,20 @@ export class GlowService {
     )
       throw Error('INVALID_INPUT');
     try {
+      const job = bulletinFor(data.kind, this.now());
       const scene = await this.worker.fetch(data);
       const image = await this.worker.render(scene);
       const now = this.now();
-      if (!current(scene, now)) throw Error();
+      if (!current(scene, now, job.day) || job.day !== bulletinFor(data.kind, now).day) throw Error();
       return {
         ok: true,
         caption: scene.caption,
         day: scene.day,
         updated: scene.update,
         hit: scene.matches.includes(data.minimum),
-        past: scene.eventMs > 0 && now >= scene.closes,
+        past: now >= job.run + 60000,
+        runAt: job.run,
+        source: scene.source || '光候 FotoPlan',
         rows: data.mode === 'district' ? scene.rows : [],
         cached: scene.cached,
         image: 'data:' + image.mimeType + ';base64,' + image.buffer.toString('base64'),
@@ -212,17 +219,21 @@ export class GlowService {
   start() {
     if (this.#timer || this.#closed) return;
     const tick = () => {
-      void this.poll().catch(() => {
-        this.#health.code = 'GLOW_STORAGE';
-      });
+      if (this.#closed) return;
+      const now = this.now();
+      this.#timer = setTimeout(tick, untilNextBulletin(now));
+      this.#timer.unref();
+      if (dueBulletin(now))
+        void this.poll().catch(() => {
+          this.#health.code = 'GLOW_STORAGE';
+        });
     };
-    this.#timer = setInterval(tick, 10 * 60000);
-    this.#timer.unref();
     tick();
   }
   close() {
     this.#closed = true;
-    clearInterval(this.#timer);
+    clearTimeout(this.#timer);
+    this.#abort.abort();
     this.worker.close();
   }
   poll() {
@@ -237,12 +248,9 @@ export class GlowService {
   async #scan() {
     await this.init();
     if (!this.#ready()) return;
-    const now = this.now(),
-      day = localDay(now),
-      hour = new Date(now + 8 * 3600000).getUTCHours();
-    // A cheap guard for the reviewed cities. The actual interval comes from each local card.
-    const kind = hour >= 2 && hour < 9 ? '朝霞' : hour >= 14 && hour < 21 ? '晚霞' : null;
-    if (!kind) return;
+    const job = dueBulletin(this.now());
+    if (!job) return;
+    const { kind, day } = job;
     const jobs = new Map();
     const revision = this.#state.revision;
     for (const [key, entries] of Object.entries(this.#state.targets)) {
@@ -265,17 +273,13 @@ export class GlowService {
     }
     for (const query of jobs.values()) {
       if (!query.targets.some((t) => t.active())) continue;
-      const bucket = [query.city, kind, query.mode].join('/');
-      const window = this.#windows.get(bucket);
-      if (window?.day === day && (now < window.opens - 600000 || now >= window.closes + 600000)) continue;
+      if (this.now() >= job.deadline) break;
       this.#health.checkedAt = this.now();
       let scene, image;
       try {
-        scene = await this.worker.fetch({ city: query.city, kind, mode: query.mode });
+        scene = await this.worker.fetch({ city: query.city, kind, mode: query.mode, runAt: job.run });
         this.#health.code = 'OK';
-        if (scene.eventMs)
-          this.#windows.set(bucket, { day: scene.day, opens: scene.opens, closes: scene.closes });
-        if (!windowOpen(scene, this.now()) || scene.day !== day || !scene.caption) continue;
+        if (!withinBatch(scene, job, this.now()) || !scene.caption) continue;
         query.targets = query.targets.filter((t) => t.active() && scene.matches.includes(t.rule.minimum));
         if (!query.targets.length) continue;
         image = await this.worker.render(scene);
@@ -287,14 +291,14 @@ export class GlowService {
         JSON.stringify([scene.caption, scene.mode, scene.update, scene.rows, scene[scene.mode]]),
       );
       for (const t of query.targets) {
-        const authorize = () => t.active() && windowOpen(scene, this.now());
+        const authorize = () => t.active() && withinBatch(scene, job, this.now());
         if (!authorize()) continue;
         const previous = this.#state.history[t.id];
         if (previous && previous.edition !== edition) continue;
         const common = {
           targetKey: t.key,
           authorize,
-          deliveryDeadline: Math.min(scene.closes, this.now() + 120000),
+          deliveryDeadline: job.deadline,
         };
         if (!previous && !(await this.#send(t.id, edition, 'text', { ...common, text: scene.caption })))
           continue;
@@ -311,10 +315,21 @@ export class GlowService {
       for (const [key, h] of Object.entries(s.history)) if (h.at < at - 3 * 86400000) delete s.history[key];
       s.history[id] = { at, edition, state: part + 'Claim' };
     });
-    const result = await this.core.notifyWeatherAlert({
-      ...request,
-      idempotencyKey: 'glow:' + id + ':' + part,
-    });
+    let result,
+      waits = 0;
+    // A rate limit is a pre-submission rejection. Keep the same edition and
+    // idempotency key while waiting for the existing rolling QQ quota.
+    do {
+      result = await this.core.notifyWeatherAlert({ ...request, idempotencyKey: 'glow:' + id + ':' + part });
+      if (
+        !['RATE_LIMIT_MINUTE', 'RATE_LIMIT_TARGET'].includes(result.code) ||
+        !request.authorize() ||
+        this.now() + 61000 >= request.deliveryDeadline ||
+        waits++ >= 4
+      )
+        break;
+      await this.wait(61000, undefined, { signal: this.#abort.signal }).catch(() => {});
+    } while (request.authorize());
     const sent = result.code === 'SENT';
     await this.#update((s) => {
       const entry = s.history[id];

@@ -537,11 +537,11 @@ async function closeup(d) {
   text(c, title, 697, 37, title.length > 11 ? 22 : 23.5, 700, '#fff2cd', 'right', 0.95);
   const sub = heat
     ? top
-      ? '按图例估读   ·   ' + (evening ? '日落 ' : '日出 ') + top.at
+      ? (d.modelEstimate ? '双模式估算   ·   ' : '按图例估读   ·   ') + (evening ? '日落 ' : '日出 ') + top.at
       : '图层未显示清晰的着色区域'
     : '最高指数 ' +
       obs.score +
-      '%   ·   ' +
+      (d.modelEstimate ? ' 分   ·   ' : '%   ·   ') +
       (obs.names.length > 1 ? '并列 ' + obs.names.length + ' 区' : '全市 16 区');
   text(c, sub, 697, 64, 15, 400, '#e3eef6', 'right');
   if (heat) {
@@ -561,9 +561,11 @@ async function closeup(d) {
       text(c, s, 77 + i * 113, 683, 15.2, 500, 'white', 'center');
     });
   }
-  const source = heat
-    ? '光候 FotoPlan  ·  粗网格  ' + d.map.updated + ' 更新'
-    : '光候 FotoPlan  ·  分区指数' + (d.cached ? '  ·  含缓存' : '');
+  const source = d.modelEstimate
+    ? 'Open-Meteo  ·  ECMWF IFS + NOAA GFS  ·  双模式估算'
+    : heat
+      ? '光候 FotoPlan  ·  粗网格  ' + d.map.updated + ' 更新'
+      : '光候 FotoPlan  ·  分区指数' + (d.cached ? '  ·  含缓存' : '');
   text(c, source, 22, 708, 12.8, 500, '#d4e2eb');
   text(c, '区划  DataV   ·   地形  Mapzen / USGS', 698, 708, 12.2, 400, '#bacfdd', 'right');
 

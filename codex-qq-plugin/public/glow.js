@@ -8,7 +8,7 @@ function createGlowPanel({ api, refresh }) {
     reset = $('glowReset');
   const feedback = $('glowFeedback'),
     result = $('glowResult');
-  const hint = '预览仅显示当日预报，不会保存或发送消息。';
+  const hint = '预览明日朝霞或今日晚霞，不会保存或发送消息。';
   const drafts = new Map(),
     fields = new Map();
   let snapshot,
@@ -86,7 +86,13 @@ function createGlowPanel({ api, refresh }) {
     };
     fields.set(kind, f);
     find('legend').textContent = kind;
-    find('.glow-switch span').textContent = kind;
+    const sunrise = kind === '朝霞';
+    find('.glow-switch span').textContent = sunrise ? '朝霞 · 前一天 18:00' : '晚霞 · 当天 11:00';
+    f.enabled.setAttribute('aria-label', kind);
+    if (sunrise) {
+      find('.glow-number').firstChild.textContent = '最低条件分（1–100）';
+      f.mode.options[1].textContent = '区县评分';
+    }
     for (const [field, name] of [
       [f.mode, '判断依据'],
       [f.minimum, '最低门槛'],
@@ -208,7 +214,8 @@ function createGlowPanel({ api, refresh }) {
     clearPreview();
     const version = request;
     preview.disabled = true;
-    result.textContent = '正在获取光候预报并生成图片…';
+    result.textContent =
+      kind === '朝霞' ? '正在核对明早 IFS 和 GFS 预报…' : '正在获取光候晚霞预报并生成图片…';
     try {
       const reply = await api('glow/preview', {
         city: city.value,
@@ -219,7 +226,8 @@ function createGlowPanel({ api, refresh }) {
       if (version !== request) return;
       if (!reply.ok) throw Error();
       result.textContent = [
-        reply.day,
+        reply.day + ' ' + kind,
+        reply.source,
         reply.hit ? '达到门槛' : '未达到门槛',
         !rule.enabled ? '订阅未开启' : '',
         reply.past ? '已过推送时段' : '',
@@ -235,12 +243,22 @@ function createGlowPanel({ api, refresh }) {
         ...reply.rows.map((row) => {
           const item = document.createElement('div');
           item.textContent =
-            row.name + '  ' + row.index + '% · ' + row.grade + (row.cached ? '（缓存）' : '');
+            row.name +
+            '  ' +
+            row.index +
+            (kind === '朝霞' ? ' 分' : '%') +
+            ' · ' +
+            row.grade +
+            (kind === '朝霞' ? '（IFS ' + row.ifs + '，GFS ' + row.gfs + '）' : row.cached ? '（缓存）' : '');
           return item;
         }),
       );
     } catch {
-      if (version === request) result.textContent = '光候当日数据不完整或已过期，请稍后再试。';
+      if (version === request)
+        result.textContent =
+          kind === '朝霞'
+            ? '明早的两套气象预报暂不完整，本次不推送。'
+            : '光候当天晚霞数据不完整或已过期，请稍后再试。';
     } finally {
       if (version === request) preview.disabled = false;
     }

@@ -7,20 +7,19 @@ import { createBridgeServer } from '../src/server.mjs';
 
 import { BridgeCore } from '../src/core.mjs';
 import { GlowService } from '../src/glow.mjs';
+import { bulletinFor, dueBulletin, untilNextBulletin } from '../src/glow-schedule.mjs';
 import { defaultGroupFeatures } from '../src/group-features.mjs';
 const image = { buffer: Buffer.alloc(128), mimeType: 'image/png' };
 const rule = (enabled = true) => ({ mode: 'map', minimum: '中到大烧', enabled });
 const rules = { 朝霞: rule(false), 晚霞: rule() };
 const day = '2026-12-13';
-const now = Date.parse(day + 'T15:45:00+08:00');
+const now = Date.parse(day + 'T11:00:00+08:00');
 const scene = {
   ok: true,
   city: '北京',
   kind: '晚霞',
   mode: 'map',
   day,
-  opens: now - 3600000,
-  closes: now + 3600000,
   caption: '今日「北京市延庆区」晚霞预计达到「中到大烧」（按光候地图估读）。当地日落 16:53，方位 240°。',
   matches: ['中到大烧'],
   rows: [],
@@ -233,7 +232,7 @@ test('shared snapshot, separate targets and thresholds, no late replay', async (
   assert.equal(a.messages.length, 2);
   assert.equal(a.messages[0].groupId, undefined);
   await a.enable();
-  a.setTime(scene.closes);
+  a.setTime(now + 60000);
   await a.service.poll();
   assert.equal(a.messages.length, 2);
 });
@@ -259,13 +258,13 @@ test('ambiguous text blocks image and replay', async (t) => {
   await a.service.poll();
   assert.equal(calls, 1);
 });
-test('a quota rejection before image can retry only that same edition', async (t) => {
+test('an offline rejection before image can retry only that same edition', async (t) => {
   const a = await setup(t);
   await a.enable();
   const parts = [];
   a.core.notifyWeatherAlert = async (r) => {
     parts.push(r.text ? 'text' : 'image');
-    return { code: parts.length === 2 ? 'RATE_LIMIT_MINUTE' : 'SENT' };
+    return { code: parts.length === 2 ? 'NOT_CONNECTED' : 'SENT' };
   };
   await a.service.poll();
   a.worker.fetch = async () => ({ ...scene, caption: 'revised' });
@@ -325,4 +324,105 @@ test('malformed subscription file fails closed and does not overwrite it', async
   assert.equal(a.fetches, 0);
   assert.equal(await fs.readFile(a.service.file, 'utf8'), '{bad');
   next.close();
+});
+
+test('fixed Beijing slots, independent of process time zone, advance across leap day and New Year', () => {
+  for (const [date, next] of [
+    ['2026-12-13', '2026-12-14'],
+    ['2026-12-31', '2027-01-01'],
+    ['2028-02-28', '2028-02-29'],
+    ['2028-02-29', '2028-03-01'],
+  ]) {
+    const eleven = Date.parse(date + 'T03:00:00Z'),
+      eighteen = Date.parse(date + 'T10:00:00Z');
+    for (const [tick, kind, day] of [
+      [eleven, '晚霞', date],
+      [eighteen, '朝霞', next],
+    ]) {
+      assert.equal(untilNextBulletin(tick - 1), 1);
+      assert.equal(dueBulletin(tick - 1), null);
+      assert.equal(dueBulletin(tick).kind, kind);
+      assert.equal(dueBulletin(tick + 59999).day, day);
+      assert.equal(dueBulletin(tick + 60000), null);
+      assert.equal(dueBulletin(tick + 2 * 3600000), null);
+    }
+    assert.equal(untilNextBulletin(eleven), 7 * 3600000);
+    assert.equal(untilNextBulletin(eighteen), 17 * 3600000);
+  }
+});
+test('18:00 queries tomorrow only, refuses day-zero data and deduplicates by target date', async (t) => {
+  const a = await setup(t);
+  const morning = {
+    ...scene,
+    kind: '朝霞',
+    day: '2026-12-14',
+    caption: '明日「天津市东丽区」朝霞预计达到「中到大烧」。',
+  };
+  let queries = 0;
+  await a.enable(a.group, { 朝霞: rule(), 晚霞: rule(false) });
+  a.worker.fetch = async (p) => {
+    assert.equal(p.kind, '朝霞');
+    queries++;
+    return queries === 1 ? { ...morning, day } : morning;
+  };
+  await a.service.poll();
+  assert.equal(queries, 0);
+  a.setTime(now + 7 * 3600000 - 1);
+  await a.service.poll();
+  assert.equal(queries, 0);
+  a.setTime(now + 7 * 3600000);
+  await a.service.poll();
+  assert.equal(a.messages.length, 0);
+  await a.service.poll();
+  await a.service.poll();
+  assert.equal(a.messages.length, 2);
+  assert.equal(a.messages[0].text, morning.caption);
+  const restart = new GlowService(a.options);
+  await restart.poll();
+  restart.close();
+  assert.equal(a.messages.length, 2);
+  a.setTime(now + 19 * 3600000);
+  await a.service.poll();
+  assert.equal(queries, 2);
+});
+test('preview has the same issue day as dispatch and leaves manual same-day commands untouched', async (t) => {
+  const a = await setup(t);
+  const data = { kind: '朝霞', city: '北京', mode: 'map', minimum: '中到大烧' };
+  assert.equal((await a.service.preview(data)).ok, false);
+  a.worker.fetch = async () => ({ ...scene, day: '2026-12-14', kind: '朝霞', caption: '明日朝霞' });
+  const preview = await a.service.preview(data);
+  assert.equal(preview.day, '2026-12-14');
+  assert.equal(preview.runAt, now + 7 * 3600000);
+  assert.equal(preview.past, false);
+  assert.equal(a.messages.length, 0);
+});
+test('a slow stale render cannot issue after the five-minute delivery deadline', async (t) => {
+  const a = await setup(t);
+  await a.enable();
+  a.worker.render = async () => {
+    a.setTime(now + 300000);
+    return image;
+  };
+  await a.service.poll();
+  assert.equal(a.messages.length, 0);
+});
+test('minute quota delays only the same image and never resends its text', async (t) => {
+  const a = await setup(t);
+  await a.enable();
+  let waits = 0;
+  a.service.wait = async (ms) => {
+    assert.equal(ms, 61000);
+    waits++;
+    a.setTime(now + ms);
+  };
+  const sends = [];
+  a.core.notifyWeatherAlert = async (r) => {
+    sends.push(r.idempotencyKey);
+    return { code: sends.length === 2 ? 'RATE_LIMIT_MINUTE' : 'SENT' };
+  };
+  await a.service.poll();
+  assert.equal(waits, 1);
+  assert.equal(sends.length, 3);
+  assert.equal(sends[1], sends[2]);
+  assert.notEqual(sends[0], sends[1]);
 });

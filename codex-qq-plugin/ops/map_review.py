@@ -46,7 +46,10 @@ def government_sheet(sheet):
 def check_glow_maps(candidate, current):
     # Additional, independent gate for the two accepted city views (2026-12-13).
     # Existing map evidence and the checks below remain mandatory.
-    paths = [candidate/'src/glow-image.mjs', candidate/'python/glow.py']
+    # Owner accepted the Dec 14 two-model dawn sample on 2026-12-13.
+    # Bind both model files and the renderer to the reviewed city assets.
+    paths = [candidate/'src/glow-image.mjs', candidate/'python/glow.py',
+             candidate/'python/glow_morning.py', candidate/'python/glow_score.py']
     assets = candidate/'data/glow'
     if not assets.exists() and not any(p.exists() for p in paths):
         if (current and (current/'data/glow').is_dir()) or (candidate/'src/glow.mjs').exists():
@@ -57,7 +60,7 @@ def check_glow_maps(candidate, current):
         raise ValueError(HOLD+': incomplete glow maps')
     inventory = {p.relative_to(candidate).as_posix(): digest(p) for p in paths}
     key = hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    if key != '3a361c87519ccd075ea274c7e9e49a9e5d9be0163592b545526fad5ade4fe695':
+    if key != '6749102f5999830a64a72e4d7b78859613bc090394b87e11375867699ff47c45':
         raise ValueError(HOLD+': unreviewed glow revision')
 
 

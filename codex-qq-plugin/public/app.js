@@ -11,11 +11,11 @@ function startConsole() {
   }
   let pendingGroupKey = null;
   const states = {
-    disconnected: 'QQ 未连接',
-    connecting: '正在连接 QQ',
-    connected: 'QQ 已连接',
-    reconnecting: '正在重新连接',
-    blocked: '平台关闭了连接',
+    disconnected: '未连接',
+    connecting: '连接中',
+    connected: '已连接',
+    reconnecting: '重连中',
+    blocked: '平台已断开',
     error: '连接异常',
   };
   const refresh = createRefresh(() => api('status'), render);
@@ -43,6 +43,7 @@ function startConsole() {
     if (key === 'monitoring') void refreshMonitoring();
   });
   let agentEdited = false;
+  let credentialPanelInitialized = false;
   $('agentConfig').addEventListener('input', () => {
     agentEdited = true;
   });
@@ -69,15 +70,34 @@ function startConsole() {
       $('agentEnabled').checked = agent.enabled === true;
       $('agentModel').value = agent.model || 'deepseek-flash';
     }
-    $('connection').textContent = states[transport.state] || '状态未知';
-    $('connectionDot').className = 'dot' + (transport.state === 'connected' ? ' online' : '');
+    const official = states[transport.state] || '状态未知';
+    const ordinary = state.groupConnections?.online;
+    $('ordinaryConnection').textContent =
+      '普通 QQ ' + (ordinary === true ? '已连接' : ordinary === false ? '未连接' : '状态未知');
+    $('ordinaryDot').classList.toggle('online', ordinary === true);
+    $('connection').textContent = '官方 QQ Bot ' + official;
+    $('connectionDot').classList.toggle('online', transport.state === 'connected');
     $('stateDetails').textContent =
-      (state.configured ? '凭据已保存' : '尚未配置凭据') +
-      ' · ' +
-      (core.paired ? '已配对本人' : '尚未配对') +
-      ' · ' +
-      (core.paused ? '发送暂停' : '发送可用') +
-      (transport.code ? ' · ' + transport.code : '');
+      (core.paired ? '已配对本人' : '尚未配对') + ' · ' + (core.paused ? '发送暂停' : '发送可用');
+    $('officialBadge').textContent = official;
+    $('officialBadge').dataset.state =
+      transport.state === 'connected'
+        ? 'online'
+        : ['connecting', 'reconnecting'].includes(transport.state)
+          ? 'pending'
+          : ['error', 'blocked'].includes(transport.state)
+            ? 'error'
+            : 'offline';
+    $('officialState').textContent =
+      (!state.configured
+        ? '还没有保存凭据，请先配置 AppID 和 AppSecret。'
+        : transport.state === 'connected'
+          ? '已通过 WebSocket 连接，可接收官方 Bot 的群聊与私聊消息。'
+          : '已保存机器人凭据。使用下方按钮连接官方 Bot。') + (transport.code ? ' · ' + transport.code : '');
+    if (!credentialPanelInitialized) {
+      $('officialCredentials').open = !state.configured;
+      credentialPanelInitialized = true;
+    }
     $('pairStatus').textContent = core.paired
       ? '已绑定本人 ' + (core.ownerHint || '')
       : core.pendingPairing
@@ -114,7 +134,7 @@ function startConsole() {
     event.preventDefault();
     const value = { appId: $('appId').value.trim(), appSecret: $('appSecret').value.trim() };
     $('appSecret').value = '';
-    await action('config', value);
+    if ((await action('config', value))?.ok) $('officialCredentials').open = false;
   });
   $('connect').onclick = () => action('connect');
   $('disconnect').onclick = () => action('disconnect');

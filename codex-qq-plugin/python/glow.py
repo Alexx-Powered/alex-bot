@@ -298,14 +298,12 @@ def forecast(city, kind, mode, now):
         matches=matched,
         caption=describe(city, kind, mode, item, rows),
         eventMs=event_ms,
-        opens=event_ms - 120 * 60000,
-        closes=event_ms - 10 * 60000,
     )
 
 
 @tool(args_schema=Query)
 def glow_forecast(city, kind, mode):
-    """读取京津当日光候朝晚霞预报，区分地图估读和区县指数，计算可命中的门槛与投递时间。"""
+    """读取京津当日光候朝晚霞预报，区分地图估读和区县指数，计算可命中的门槛并返回日出或日落时间。"""
     return forecast(city, kind, mode, datetime.now(TZ))
 
 

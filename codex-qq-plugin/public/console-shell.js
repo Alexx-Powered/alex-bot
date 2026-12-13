@@ -36,11 +36,11 @@ const descriptions = {
   AGENT_CONFIG_SAVED: '模型设置已保存，下次请求生效。',
   AGENT_CONFIG_INVALID: '请检查模型名、Key 格式；首次启用需要填写 Key。',
   AGENT_CONFIG_UNAVAILABLE: '模型配置暂不可用，请检查本机加密存储。',
-  CONFIG_SAVED: '凭据已加密保存。现在可以连接 QQ。',
-  CONNECTING: '正在连接 QQ，请稍候。',
+  CONFIG_SAVED: '凭据已加密保存。现在可以连接官方 QQ Bot。',
+  CONNECTING: '正在连接官方 QQ Bot，请稍候。',
   CONNECT_CANCELLED: '连接请求已被断开操作取消。',
   CONFIG_BUSY: '上一项操作仍在进行，请等待完成后再操作。',
-  DISCONNECTED: '已断开连接，发送已暂停。',
+  DISCONNECTED: '官方 QQ Bot 已断开，所有消息发送已暂停。',
   PAIRING_STARTED: '配对码已生成，请用自己的 QQ 私聊机器人。',
   PAIRING_PENDING: '收到了配对请求，请确认本次是你自己的操作。',
   PAIRED: '配对成功。现在可以发送 /ping 或测试通知。',
@@ -165,7 +165,16 @@ function createRefresh(read, render) {
               const state = await read();
               if (!again) render(state);
             } catch {
-              if (!again) $('connection').textContent = '本地服务不可达';
+              if (!again) {
+                $('connection').textContent = '官方 QQ Bot 状态未知';
+                $('ordinaryConnection').textContent = '普通 QQ 状态未知';
+                $('connectionDot').classList.remove('online');
+                $('ordinaryDot').classList.remove('online');
+                $('stateDetails').textContent = '本地服务不可达';
+                $('officialBadge').textContent = '状态未知';
+                $('officialBadge').dataset.state = 'offline';
+                $('officialState').textContent = '无法读取连接状态，请稍后刷新。';
+              }
             }
           }
         } finally {
