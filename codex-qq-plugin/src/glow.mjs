@@ -119,6 +119,19 @@ export class GlowService {
   #target(key) {
     return this.core.weatherAlertTargets().find((t) => t.key === key);
   }
+  async helpSubscriptions(groupKey) {
+    const target = this.core.weatherAlertTargets().find((t) =>
+      groupKey ? t.groupKey === groupKey : t.scope === 'c2c',
+    );
+    if (!target?.allowed) return {};
+    try {
+      await this.init();
+      return structuredClone(this.#state.targets[target.key] || {});
+    } catch {
+      // A damaged subscription file must not take away the command guide.
+      return {};
+    }
+  }
   async status() {
     try {
       await this.init();

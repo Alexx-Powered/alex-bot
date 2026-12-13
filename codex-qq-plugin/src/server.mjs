@@ -111,7 +111,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       }
     },
   });
-  core = new BridgeCore({ loadState: async () => {
+  core = new BridgeCore({ helpSubscriptions:groupKey=>glow?.helpSubscriptions(groupKey)??{}, loadState: async () => {
     const raw = await store.loadState();
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
@@ -279,6 +279,12 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
         if(!/^[a-f0-9]{64}$/.test(data.groupKey||''))throw new Error('INVALID_INPUT');
         if(pathname.endsWith('/remove'))await glow.forget(data.groupKey);
         return json(res,200,await(pathname.endsWith('/remove')?core.removeAllowedGroup({groupKey:data.groupKey}):core.setGroupAccess({groupKey:data.groupKey,access:'gray'})));
+      }
+      if (pathname==='/api/group/help/owner-copy') {
+        if(!admin || Object.keys(data).length!==2 || !Object.hasOwn(data,'groupKey') || !Object.hasOwn(data,'requestId'))
+          throw Error('INVALID_INPUT');
+        const delivery=await core.sendGroupHelpToOwner(data);
+        return json(res,delivery.code==='INVALID_INPUT'?400:200,delivery);
       }
       if (pathname==='/api/group/wake-words') {
         if (Object.keys(data).some(k=>!['groupKey','disabledWakeWords','revision'].includes(k))) throw Error('INVALID_INPUT');

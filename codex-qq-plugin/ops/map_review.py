@@ -68,7 +68,8 @@ def check_glow_maps(candidate, current):
 # weather basemap alone must never authorize a new light-pollution layer.
 LIGHT_MAP_FILES = ('data/light-pollution-2025.json', 'python/light_atlas.py',
                    'python/light_pollution.py', 'src/light-pollution.mjs')
-APPROVED_LIGHT_MAP = None
+# Owner approved the Lorenz 2025 preview on the existing basemap, 2026-12-13.
+APPROVED_LIGHT_MAP = '1ee4793e23b6378f34de34e2c0e89d85fbab1417b026430f5ee0aac7f886862e'
 
 
 def check_light_maps(candidate, current):

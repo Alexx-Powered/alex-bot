@@ -293,6 +293,7 @@ export class BridgeCore {
   #groupCandidate = null;
   #pendingGroupJoins = new Set();
   #commandHandler;
+  #helpSubscriptions;
   #pauseRequested = false;
   #limits;
   #groupContexts = new Map();
@@ -311,7 +312,7 @@ export class BridgeCore {
   #removedEntries;
   #removedKeys=new Set();
 
-  constructor({ loadState, saveState, send, now = Date.now, commandHandler = null, observeMessage = null, limits = {} }) {
+  constructor({ loadState, saveState, send, now = Date.now, commandHandler = null, observeMessage = null, helpSubscriptions = () => ({}), limits = {} }) {
     if (![loadState, saveState, send, now].every((fn) => typeof fn === 'function')) {
       throw new TypeError('INVALID_CORE_DEPENDENCIES');
     }
@@ -320,6 +321,7 @@ export class BridgeCore {
     this.#send = send;
     this.#now = now;
     this.#commandHandler = commandHandler;
+    this.#helpSubscriptions = helpSubscriptions;
     this.observeMessage = observeMessage;
     this.#limits = sendingLimits(limits);
   }
@@ -1255,8 +1257,7 @@ export class BridgeCore {
       if (['帮助', '菜单', '/help'].includes(command)) {
         const budgetCode=this.#budgetCode(this.#time(),{reply:true,target:senderId});
         if (budgetCode) return result(false,budgetCode);
-        const {renderHelpImage}=await import('./help-image.mjs');
-        const image=renderHelpImage({features:{...defaultGroupFeatures('white'),scheduledTasks:true},privateChat:true});
+        const image=await this.#helpImage();
         return this.#notify({text:'私聊使用指南',image,idempotencyKey:`reply:${incomingKey}`},replyTarget);
       }
       if (this.#commandHandler) {
@@ -1338,10 +1339,8 @@ export class BridgeCore {
     if (['帮助', '菜单', '/help'].includes(command)) {
       const budgetCode=this.#budgetCode(this.#time(),{reply:true,target:groupId});
       if (budgetCode) return result(false,budgetCode);
-      const {renderHelpImage}=await import('./help-image.mjs');
+      const image=await this.#helpImage(groupId);
       if (!this.groupEnabled(groupId)||this.#groupRevisions.get(groupId)!==revision) return result(false,'GROUP_ACCESS_DENIED');
-      const image=renderHelpImage({features:this.groupFeatures(groupId),words:this.#enabledWakeWords(groupId).map(word=>word.text),
-        helpNote:this.#state.groupHelpNotes?.[groupKeyFor(groupId)]});
       return this.#notify({
         image,requiredAccess:'chat',text:'本群使用指南',idempotencyKey:`reply:${incomingKey}`,
       }, target, groupId);
@@ -1413,6 +1412,36 @@ export class BridgeCore {
       try{return await this.#notify({text:'群连接核验 '+nonce,idempotencyKey:'group-probe:'+nonce,
         requiredAccess:'white',requiredFeature:'connectionProbe',deliveryDeadline:deadline},undefined,route.id,true);}
       finally{this.#groupProbe=undefined;}
+    });
+  }
+
+  async #helpImage(groupId) {
+    const {renderHelpImage}=await import('./help-image.mjs');
+    const groupKey=groupId===undefined ? undefined : groupKeyFor(groupId);
+    const subscriptions=await this.#helpSubscriptions(groupKey);
+    if(groupId===undefined) return renderHelpImage({
+      features:{...defaultGroupFeatures('white'),scheduledTasks:true},privateChat:true,subscriptions,
+    });
+    return renderHelpImage({
+      features:this.groupFeatures(groupId),words:this.#enabledWakeWords(groupId).map(word=>word.text),
+      helpNote:this.#state.groupHelpNotes?.[groupKey],morningSchedule:this.#state.groupMorningSchedules?.[groupKey],
+      subscriptions,
+    });
+  }
+
+  // The admin selects a guide. Only the paired owner can receive its copy.
+  async sendGroupHelpToOwner({groupKey,requestId}={}) {
+    if(!validGroupKey(groupKey)||typeof requestId!=='string'||!/^[a-f0-9]{32}$/.test(requestId))
+      return result(false,'INVALID_INPUT');
+    return this.#enqueue(async()=>{
+      const group=this.#editableGroup(groupKey);
+      if(!group||!this.groupEnabled(group.id))return result(false,'GROUP_ACCESS_DENIED');
+      if(!this.sendingEnabled())return result(false,'PAUSED');
+      const revision=this.#groupRevisions.get(group.id);
+      const image=await this.#helpImage(group.id);
+      if(!this.groupEnabled(group.id)||this.#groupRevisions.get(group.id)!==revision)
+        return result(false,'GROUP_ACCESS_DENIED');
+      return this.#notify({text:'',image,idempotencyKey:'group-help-owner:'+requestId});
     });
   }
 

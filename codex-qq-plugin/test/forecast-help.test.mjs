@@ -56,3 +56,38 @@ test('help examples draw from all enabled two-character wake words',()=>{
   }
   assert.equal(prepareHelpContent({features}).weather[0].command,'@机器人 发 云图 南京');
 });
+
+test('glow and sky brightness follow weather permissions on both help menus',()=>{
+  for(const privateChat of [true,false]) {
+    for(const weather of [true,false]) {
+      const model=prepareHelpContent({privateChat,features:{weather},words:['大肥鱼']});
+      for(const cmd of ['发 晚霞 北京','发 朝霞 天津','发 光污染地图 北京']) {
+        const command=(privateChat?'':'大肥鱼 ')+cmd;
+        assert.equal(model.weather.filter(r=>r.command===command).length,Number(weather));
+      }
+      assert.deepEqual(model.scheduled,[]);
+    }
+  }
+});
+
+test('automated rows use the current target alone, including its location, time and threshold',()=>{
+  const input={
+    features:{weather:true,morningWeather:true,morningCampus:true},
+    morningSchedule:{place:{name:'北京'},time:'07:45'},
+    subscriptions:{
+      北京:{晚霞:{enabled:true,minimum:'中到大烧'},朝霞:{enabled:true,minimum:'大烧'}},
+      天津:{晚霞:{enabled:false,minimum:80}},
+    },
+  };
+  const model=prepareHelpContent(input);
+  assert.deepEqual(model.scheduled.map(r=>[r.command,r.tag]),[
+    ['北京 · 早间天气','每天 07:45'],['三号楼自习简报','每天 07:30'],['北京 · 晚霞','11:00 检查'],
+  ]);
+  assert.match(model.scheduled[2].detail,/中到大烧/);
+  assert.doesNotMatch(JSON.stringify(model.scheduled),/朝霞|天津/);
+  assert.deepEqual(prepareHelpContent({...input,features:{weather:false}}).scheduled,[]);
+  input.subscriptions.天津.晚霞.enabled=true;
+  const owner=prepareHelpContent({...input,privateChat:true});
+  assert.equal(owner.scheduled.length,2);
+  assert.match(owner.scheduled[1].detail,/指数达到 80/);
+});

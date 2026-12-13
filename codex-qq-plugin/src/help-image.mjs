@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {CHINESE_FONT} from './render-fonts.mjs';
 import {DEFAULT_CHAT_OFF_HELP_NOTE,GROUP_FEATURES} from './group-features.mjs';
 import {WEATHER_TOOLS} from './weather-catalog.mjs';
+import {defaultMorningTime} from './morning-settings.mjs';
 
 // The console mascot keeps its original colors and proportions.
 const logo = await loadImage(fileURLToPath(new URL('../public/logo.png', import.meta.url)));
@@ -14,19 +15,33 @@ const boldFamily = boldPath && existsSync(boldPath) && GlobalFonts.registerFromP
   ? 'Alex Help Bold, ' + CHINESE_FONT : CHINESE_FONT;
 
 const tools = [
-  {feature:'scheduledTasks', group:'校园与生活', command:'十分钟后提醒我交作业', tag:'定时消息与提醒', example:'我有哪些定时任务？'},
   {feature:'status', group:'AI 服务', command:'查 OpenAI 状态', tag:'AI 服务状态',
     detail:'支持 OpenAI、DeepSeek、Gemini、Claude、Kimi', example:'ChatGPT 现在正常吗？'},
+  {feature:'scheduledTasks', group:'校园与生活', command:'十分钟后提醒我交作业', tag:'定时消息与提醒', example:'我有哪些定时任务？'},
   {feature:'campus', group:'校园与生活', command:'发 三号楼空教室情况', tag:'空教室', example:'今晚三号楼哪里能自习？'},
   {feature:'conversion', group:'校园与生活', command:'换算 1 马里 公里', tag:'固定换算', example:'1 马里是多少公里？'},
   {feature:'status', group:'校园与生活', command:'查滑动变祖器状态', tag:'梁系评分', example:'滑动变祖器现在几级了？'},
   {feature:'images', group:'图片与语音', command:'/识图', tag:'先发图片', example:'这张图里写了什么？'},
 ];
-const daily = [
-  {feature:'morningWeather', command:'早间天气', tag:'天气与运动'},
-  {feature:'morningCampus', command:'三号楼自习简报', tag:'空教室'},
-];
-const known = new Set(['chat','voice','memory','balance',...tools.map(t=>t.feature),...daily.map(t=>t.feature),...WEATHER_TOOLS.map(t=>t.feature)]);
+const daily = ['morningWeather','morningCampus'];
+function subscriptionRows(enabled,privateChat,schedule,subscriptions) {
+  const rows=[];
+  if(!privateChat && enabled('morningWeather')) {
+    const site=schedule?.place?.name;
+    rows.push({command:site ? site+' · 早间天气' : '早间天气',tag:'每天 '+(schedule?.time||defaultMorningTime)});
+  }
+  if(!privateChat && enabled('morningCampus')) {
+    rows.push({command:'三号楼自习简报',tag:'每天 '+defaultMorningTime});
+  }
+  if(enabled('weather')) for (const [city,rules] of Object.entries(subscriptions)) {
+    const rule=rules.晚霞;
+    if(!rule?.enabled)continue;
+    const threshold=typeof rule.minimum==='number'?'指数达到 '+rule.minimum:'达到「'+rule.minimum+'」或以上';
+    rows.push({command:city+' · 晚霞',tag:'11:00 检查',detail:threshold+'时推送当日预报。'});
+  }
+  return rows;
+}
+const known = new Set(['chat','voice','memory','balance',...tools.map(t=>t.feature),...daily,...WEATHER_TOOLS.map(t=>t.feature)]);
 const hiddenWeatherTools = new Set(['air_quality_image','radar_catalog']);
 const weatherLabels = {
   radar_image: {command:'发 雷达 华北', tag:'支持全球'},
@@ -34,7 +49,7 @@ const weatherLabels = {
 };
 
 /** Permission-driven copy. This catalogue describes capabilities; it never enables them. */
-export function prepareHelpContent({features = {}, words = [], privateChat = false, helpNote} = {}, random = Math.random) {
+export function prepareHelpContent({features = {}, words = [], privateChat = false, helpNote, morningSchedule, subscriptions = {}} = {}, random = Math.random) {
   const enabled = key => features[key] === true;
   const actualWords = privateChat ? [] : [...new Set(words)];
   const shortWords = actualWords.filter(word=>[...word].length===2);
@@ -50,14 +65,18 @@ export function prepareHelpContent({features = {}, words = [], privateChat = fal
   const weather = WEATHER_TOOLS.filter(t=>enabled(t.feature)&&!hiddenWeatherTools.has(t.tool)).flatMap(t=>{
     const command=weatherLabels[t.tool]?.command || t.command;
     const rows=[{command:prefix()+command,tag:weatherLabels[t.tool]?.tag || t.title}];
-    if(t.tool==='weather_image') rows.push({command:prefix()+'发 光污染地图 北京',tag:'天顶亮度'});
+    if(t.tool==='weather_image') rows.push(
+      {command:prefix()+'发 晚霞 北京',tag:'北京、天津'},
+      {command:prefix()+'发 朝霞 天津',tag:'北京、天津 · 手动查询'},
+      {command:prefix()+'发 光污染地图 北京',tag:'天顶亮度',detail:'可查城市或区县。年度模型估算，数值越大，夜空越暗。'},
+    );
     if(t.tool==='cloud_video') rows.push({command:prefix()+'发 历史云图 南京',tag:'近 6 小时观测'});
     return rows;
   });
   const activeTools = tools.filter(t=>enabled(t.feature));
   const utilities = activeTools.map(t=>({...t,command:prefix()+t.command}));
   if (enabled('voice')) utilities.push({group:'图片与语音',command:'发语音，说出问题',tag:'语音理解'});
-  const scheduled = privateChat ? [] : daily.filter(t=>enabled(t.feature));
+  const scheduled = subscriptionRows(enabled,privateChat,morningSchedule,subscriptions);
   const extra = GROUP_FEATURES.filter(t=>!t.hidden&&enabled(t.key)&&!known.has(t.key)).map(t=>({command:t.label,tag:'已开启'}));
   const examples = [];
   if (enabled('weather')) examples.push(prefix()+'北京天气如何？');
@@ -228,9 +247,9 @@ export function renderHelpImage(input, random) {
     y-=10;sectionEnd(top);
   }
   if(model.scheduled.length) {
-    const top=sectionStart('每天 07:30','本群已订阅');
+    const top=sectionStart('自动推送',model.privateChat?'私聊已订阅':'本群已订阅');
     model.scheduled.forEach(item=>row(item,color.daily));
-    y+=label('按本群订阅自动推送',36,y+2,368,11,18,color.secondary);
+    y-=10;
     sectionEnd(top);
   }
   if(model.extra.length) {
