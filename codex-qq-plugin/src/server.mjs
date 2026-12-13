@@ -33,6 +33,7 @@ import {Telemetry,milkyTimeline,measureSpan} from './telemetry.mjs';
 import {RagHealthCheck} from './rag-health.mjs';
 import {ResearchHealthCheck} from './research-health.mjs';
 import {HikingHealthCheck,indexWhenIdle} from './hiking-health.mjs';
+import {GlowService} from './glow.mjs';
 import {WeatherAlertsService} from './weather-alerts.mjs';
 import {OrdinaryQQControl} from './ordinary-qq-control.mjs';
 
@@ -83,7 +84,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const mediaPool = new MediaPool({home});
   const agent = conversationAgent || new ConversationAgent({campusTools:campus,worker,mediaPool,configStore:agentConfigStore,policyFile:path.join(home,'config','chat-policy.md'),modelBudget:new ModelRequestBudget(home),socialService:social});
   const agentStatus = async () => {try{return await agentConfigStore.status();}catch{return {enabled:false,configured:false,code:'AGENT_CONFIG_UNAVAILABLE'};}};
-  let core,weatherAlerts,connections;
+  let core,weatherAlerts,glow,connections;
   const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind},()=>{
     if(channel==='milky')milkyTimeline()(times??{});
     return core.handleMessage(message,expires,channel);
@@ -113,13 +114,14 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
   }, saveState: state => store.saveState(state),
-    send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureAgent(async()=>await weatherAlerts.handle(text,context)??await agent.handle(text,context)) });
+    send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureAgent(async()=>await weatherAlerts.handle(text,context)??await glow.handle(text,context)??await agent.handle(text,context)) });
   await core.init();
   connections=new GroupConnections({core,official:adapter,onMessage:receive,
     onState:(operation,at)=>void monitoring.run({operation,transport:'milky'},()=>milkyTimeline()({stateEventAt:at})).catch(()=>{}),
     socketPath:process.env.QQ_GROUP_CHANNEL_SOCKET});
   const groupTransport={status:()=>adapter.status().state==='connected'||core.groupRoutes().some(r=>r.active==='milky'&&connections.available(r,'milky'))
     ? {state:'connected'} : {state:'disconnected'}};
+  glow=new GlowService({home,core,adapter:groupTransport});
   weatherAlerts=new WeatherAlertsService({home,core,adapter:groupTransport});
   const morningOptions={core,adapter:groupTransport,morning,campus,
     runRetry:(context,work)=>monitoring.run(context,work),now:groupMorningNow,sleep:groupMorningSleep};
@@ -136,7 +138,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const expectedHost = '127.0.0.1:' + boundPort;
     const expectedOrigin = 'http://' + expectedHost;
     if (req.headers.host !== expectedHost) return json(res, 403, { ok: false, code: 'HOST_DENIED' });
@@ -173,6 +175,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     assets['/ordinary-qq.js']=['ordinary-qq.js','text/javascript'];
     assets['/mcp-devices.js']=['mcp-devices.js','text/javascript'];
     assets['/wake-words.js']=['wake-words.js','text/javascript'];
+    for(const name of ['console-shell.js','console-monitoring.js','console-campus.js','glow.js'])assets['/'+name]=[name,'text/javascript'];
     assets['/weather-alerts.js']=['weather-alerts.js','text/javascript'];
     if (req.method === 'GET' && assets[pathname]) {
       const [file, type] = assets[pathname];
@@ -194,8 +197,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, { ok: true, version: '0.2.1', configured, transport: adapter.status(), core: core.status({includeHelpNotes:admin}), agent:await agentStatus(), campus:await campus.status(),
         groupMorning:{...await morningScheduleStatus(),preparation:groupMorning.status(),enabledGroups:core.captureMorningTargets().length,
           weatherGroups:core.captureMorningTargets('morningWeather').length,campusGroups:core.captureMorningTargets('morningCampus').length},
-        ...(admin?{weatherAlerts:await weatherAlerts.status(),groupConnections:connections.summary()}:{} ) });
+        ...(admin?{weatherAlerts:await weatherAlerts.status(),glow:await glow.status(),groupConnections:connections.summary()}:{} ) });
       if (req.method === 'GET' && pathname === '/api/ordinary-qq/status') return json(res, 200, await ordinaryQQ.status());
+      if(req.method==='GET'&&pathname==='/api/glow/status')return json(res,200,await glow.status());
       if(req.method==='GET'&&pathname==='/api/weather-alerts/status')return json(res,200,await weatherAlerts.status());
       if (req.method === 'GET' && pathname === '/api/monitoring/status') return json(res,200,{ok:true,config:await monitoringConfigStore.status(),telemetry:await monitoring.status(),transportDiagnostics:adapter.diagnostics?.()});
       if (req.method === 'GET' && pathname === '/api/social/status') return json(res,200,{ok:true,config:await socialConfigStore.status()});
@@ -227,6 +231,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
           await core.selectGroupRoute(data,(route,channel)=>connections.available(route,channel));
         return json(res,200,result);
       }
+      if(pathname==='/api/glow/configure')return json(res,200,await glow.configure(data));
+      if(pathname==='/api/glow/preview')return json(res,200,await glow.preview(data));
       if(pathname==='/api/weather-alerts/search'){
         if(Object.keys(data).some(k=>k!=='query')||typeof data.query!=='string'||data.query.length>48)throw Error('INVALID_INPUT');
         return json(res,200,await weatherAlerts.search(data.query));
@@ -269,6 +275,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       }
       if(pathname==='/api/group/remove'||(pathname==='/api/group/access'&&data.access==='gray')){
         if(!/^[a-f0-9]{64}$/.test(data.groupKey||''))throw new Error('INVALID_INPUT');
+        if(pathname.endsWith('/remove'))await glow.forget(data.groupKey);
         return json(res,200,await(pathname.endsWith('/remove')?core.removeAllowedGroup({groupKey:data.groupKey}):core.setGroupAccess({groupKey:data.groupKey,access:'gray'})));
       }
       if (pathname==='/api/group/wake-words') {
@@ -525,13 +532,13 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 3000;
   return {
-    server, core, adapter, store, monitoring, readTransportCredentials, weatherAlerts,
+    server, core, adapter, store, monitoring, readTransportCredentials, weatherAlerts, glow,
     async listen() {
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
       boundPort = server.address().port;
       connections.start();
       if(prewarm){
-        weatherAlerts.start();weatherScheduler.start();
+        weatherAlerts.start();glow.start();weatherScheduler.start();
         scheduledTimer=setInterval(tickScheduled,5000);scheduledTimer.unref();
         tickScheduled();
       }
@@ -541,7 +548,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     async close() {
       clearInterval(scheduledTimer);
       connections.close();
-      weatherAlerts.close();weatherScheduler.close();
+      weatherAlerts.close();glow.close();weatherScheduler.close();
       clearInterval(ragMaintenance);
       mediaPool.close();
       worker.close();

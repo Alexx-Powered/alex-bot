@@ -1429,8 +1429,17 @@ export class BridgeCore {
         allowed:this.groupEnabled(g.id)&&this.canUseFeature(g.id,'weather')}))];
   }
 
+  weatherTargetGuard(targetKey) {
+    const epoch=this.#pauseEpoch, owner=this.#state.ownerId;
+    const group=this.#state.allowedGroups.find(g=>hash('chat-scope-group:'+g.id)===targetKey);
+    const revision=this.#groupRevisions.get(group?.id);
+    return ()=>epoch===this.#pauseEpoch&&this.#state.ownerId===owner&&
+      (!group||this.#groupRevisions.get(group.id)===revision)&&
+      this.weatherAlertTargets().some(t=>t.key===targetKey&&t.allowed);
+  }
+
   /** A local subscription grant, never a recipient supplied by a model or QQ text. */
-  notifyWeatherAlert({targetKey,image,idempotencyKey,authorize,deliveryDeadline}={}){
+  notifyWeatherAlert({targetKey,text='',image,idempotencyKey,authorize,deliveryDeadline}={}){
     const owner=this.#state.ownerId&&hash('chat-scope-c2c:'+this.#state.ownerId)===targetKey;
     const group=this.#state.allowedGroups.find(g=>hash('chat-scope-group:'+g.id)===targetKey);
     if((!owner&&!group)||typeof authorize!=='function')return Promise.resolve(result(false,'ALERT_TARGET_DENIED'));
@@ -1439,7 +1448,7 @@ export class BridgeCore {
       (!group||this.#groupRevisions.get(group.id)===revision)};
     this.#weatherAlertPermits.add(permit);
     return this.#enqueue(()=>!permit.current()?result(false,'ALERT_CANCELLED'):
-      this.#notify({text:'',image,idempotencyKey,requiredFeature:'weather',deliveryDeadline,weatherAlertPermit:permit},undefined,group?.id,Boolean(group)))
+      this.#notify({text,image,idempotencyKey,requiredFeature:'weather',deliveryDeadline,weatherAlertPermit:permit},undefined,group?.id,Boolean(group)))
       .finally(()=>this.#weatherAlertPermits.delete(permit));
   }
 

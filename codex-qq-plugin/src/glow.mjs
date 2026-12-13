@@ -1,0 +1,331 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { atomicJson } from './storage.mjs';
+import { deferredMedia } from './heavy-work.mjs';
+import { GlowWorker, localDay } from './glow-worker.mjs';
+
+const cities = ['北京', '天津'],
+  kinds = ['朝霞', '晚霞'];
+const grades = ['微微烧', '小烧', '小到中烧', '中到大烧', '大烧'];
+const sha = (value) => createHash('sha256').update(value).digest('hex');
+const keyOK = (k) => typeof k === 'string' && /^[a-f0-9]{64}$/.test(k);
+const exact = (v, fields) =>
+  v &&
+  typeof v === 'object' &&
+  !Array.isArray(v) &&
+  Object.keys(v).length === fields.length &&
+  fields.every((k) => Object.hasOwn(v, k));
+const validMode = (m) => ['map', 'district'].includes(m);
+const validMinimum = (mode, m) =>
+  grades.includes(m) || (mode === 'district' && Number.isInteger(m) && m >= 1 && m <= 100);
+const validRule = (r) =>
+  exact(r, ['enabled', 'mode', 'minimum']) &&
+  typeof r.enabled === 'boolean' &&
+  validMode(r.mode) &&
+  validMinimum(r.mode, r.minimum);
+const validRules = (r) => exact(r, kinds) && kinds.every((k) => validRule(r[k]));
+const failure = (code) => ({ ok: false, code });
+const retryable = new Set([
+  'PAUSED',
+  'NOT_CONNECTED',
+  'RATE_LIMIT_MINUTE',
+  'RATE_LIMIT_TARGET',
+  'RATE_LIMIT_DAY',
+  'REQUEST_EXPIRED',
+  'ALERT_CANCELLED',
+]);
+const deliveryKey = (key, city, kind, day) => sha([key, city, kind, day].join('/'));
+const current = (scene, now) => scene.day === localDay(now) && (!scene.expires || scene.expires > now);
+const windowOpen = (scene, now) => current(scene, now) && now >= scene.opens && now < scene.closes;
+
+function validate(s) {
+  if (
+    !exact(s, ['version', 'revision', 'targets', 'history']) ||
+    s.version !== 1 ||
+    !Number.isSafeInteger(s.revision) ||
+    s.revision < 0 ||
+    !s.targets ||
+    typeof s.targets !== 'object' ||
+    Array.isArray(s.targets) ||
+    !s.history ||
+    typeof s.history !== 'object' ||
+    Array.isArray(s.history)
+  )
+    throw Error();
+  for (const [key, entries] of Object.entries(s.targets)) {
+    if (!keyOK(key) || !entries || typeof entries !== 'object' || Array.isArray(entries)) throw Error();
+    for (const [city, rules] of Object.entries(entries))
+      if (!cities.includes(city) || !validRules(rules)) throw Error();
+  }
+  for (const [key, h] of Object.entries(s.history)) {
+    if (
+      !keyOK(key) ||
+      !keyOK(h?.edition) ||
+      !Number.isSafeInteger(h.at) ||
+      !['textClaim', 'textSent', 'imageClaim', 'sent', 'failed'].includes(h.state)
+    )
+      throw Error();
+  }
+  return s;
+}
+
+export class GlowService {
+  #state = { version: 1, revision: 0, targets: {}, history: {} };
+  #loading;
+  #tail = Promise.resolve();
+  #timer;
+  #poll;
+  #closed = false;
+  #health = {};
+  #windows = new Map();
+  constructor({ home, core, adapter, worker = new GlowWorker(), now = Date.now }) {
+    Object.assign(this, { core, adapter, worker, now });
+    this.file = path.join(home, '.private', 'glow-subscriptions.json');
+  }
+  async init() {
+    this.#loading ??= fs.readFile(this.file, 'utf8').then(
+      (raw) => {
+        this.#state = validate(JSON.parse(raw));
+      },
+      (err) => {
+        if (err.code !== 'ENOENT') throw err;
+      },
+    );
+    return this.#loading;
+  }
+  #update(edit) {
+    const task = this.#tail.then(async () => {
+      await this.init();
+      const next = structuredClone(this.#state);
+      const result = edit(next);
+      if (result?.ok === false) return result;
+      await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+      await atomicJson(this.file, validate(next));
+      this.#state = next;
+      return result;
+    });
+    this.#tail = task.catch(() => {});
+    return task;
+  }
+  #target(key) {
+    return this.core.weatherAlertTargets().find((t) => t.key === key);
+  }
+  async status() {
+    try {
+      await this.init();
+    } catch {
+      return failure('GLOW_STORAGE');
+    }
+    return {
+      ok: true,
+      revision: this.#state.revision,
+      health: { ...this.#health },
+      cities,
+      kinds,
+      grades,
+      targets: this.core
+        .weatherAlertTargets()
+        .map((t) => ({ ...t, subscriptions: structuredClone(this.#state.targets[t.key] || {}) })),
+    };
+  }
+  async configure(data) {
+    if (
+      !exact(data, ['targetKey', 'city', 'revision', 'rules']) ||
+      !keyOK(data.targetKey) ||
+      !cities.includes(data.city) ||
+      !Number.isSafeInteger(data.revision) ||
+      !validRules(data.rules)
+    )
+      throw Error('INVALID_INPUT');
+    const { targetKey, city, revision, rules } = data;
+    return this.#update((s) => {
+      if (s.revision !== revision) return failure('GLOW_CONFLICT');
+      const target = this.#target(targetKey);
+      if (!target || (!target.allowed && kinds.some((k) => rules[k].enabled))) return failure('GLOW_DENIED');
+      (s.targets[targetKey] ??= {})[city] = structuredClone(rules);
+      return { ok: true, revision: ++s.revision };
+    });
+  }
+  async forget(groupKey) {
+    const key = this.core.weatherAlertTargets().find((t) => t.groupKey === groupKey)?.key;
+    if (!key) return;
+    await this.init();
+    if (this.#state.targets[key])
+      await this.#update((s) => {
+        delete s.targets[key];
+        s.revision++;
+      });
+  }
+  async preview(data) {
+    if (
+      !exact(data, ['city', 'kind', 'mode', 'minimum']) ||
+      !cities.includes(data.city) ||
+      !kinds.includes(data.kind) ||
+      !validMode(data.mode) ||
+      !validMinimum(data.mode, data.minimum)
+    )
+      throw Error('INVALID_INPUT');
+    try {
+      const scene = await this.worker.fetch(data);
+      const image = await this.worker.render(scene);
+      const now = this.now();
+      if (!current(scene, now)) throw Error();
+      return {
+        ok: true,
+        caption: scene.caption,
+        day: scene.day,
+        updated: scene.update,
+        hit: scene.matches.includes(data.minimum),
+        past: scene.eventMs > 0 && now >= scene.closes,
+        rows: data.mode === 'district' ? scene.rows : [],
+        cached: scene.cached,
+        image: 'data:' + image.mimeType + ';base64,' + image.buffer.toString('base64'),
+      };
+    } catch {
+      return failure('GLOW_UNAVAILABLE');
+    }
+  }
+  async handle(text, context) {
+    const match = /^\/?(?:发\s*)?(朝霞|晚霞)(?:预报)?\s*([\u4e00-\u9fff]{0,12})$/u.exec(text.trim());
+    if (!match) return null;
+    if (!context.authorize?.('white', 'weather'))
+      return { text: '当前会话未开启天气功能。', requiredAccess: 'chat' };
+    const [, kind, place] = match,
+      city = place.replace(/市$/u, '');
+    const requiredFeature = 'weather';
+    if (!cities.includes(city))
+      return { text: '朝晚霞预报目前支持北京、天津。试试「发 晚霞 北京」。', requiredFeature };
+    const render = async () => {
+      try {
+        const scene = await this.worker.fetch({ city, kind, mode: 'wide' });
+        if (!context.authorize('white', 'weather')) return null;
+        const image = await this.worker.render(scene);
+        if (!current(scene, this.now())) throw Error();
+        return { text: '', image, requiredFeature };
+      } catch {
+        return { text: '光候当日' + kind + '图暂不可用，请稍后再试。', requiredFeature };
+      }
+    };
+    return context[deferredMedia] ? { requiredFeature, [deferredMedia]: render } : render();
+  }
+  start() {
+    if (this.#timer || this.#closed) return;
+    const tick = () => {
+      void this.poll().catch(() => {
+        this.#health.code = 'GLOW_STORAGE';
+      });
+    };
+    this.#timer = setInterval(tick, 10 * 60000);
+    this.#timer.unref();
+    tick();
+  }
+  close() {
+    this.#closed = true;
+    clearInterval(this.#timer);
+    this.worker.close();
+  }
+  poll() {
+    this.#poll ??= this.#scan().finally(() => {
+      this.#poll = null;
+    });
+    return this.#poll;
+  }
+  #ready() {
+    return !this.#closed && this.core.sendingEnabled() && this.adapter.status().state === 'connected';
+  }
+  async #scan() {
+    await this.init();
+    if (!this.#ready()) return;
+    const now = this.now(),
+      day = localDay(now),
+      hour = new Date(now + 8 * 3600000).getUTCHours();
+    // A cheap guard for the reviewed cities. The actual interval comes from each local card.
+    const kind = hour >= 2 && hour < 9 ? '朝霞' : hour >= 14 && hour < 21 ? '晚霞' : null;
+    if (!kind) return;
+    const jobs = new Map();
+    const revision = this.#state.revision;
+    for (const [key, entries] of Object.entries(this.#state.targets)) {
+      if (!this.#target(key)?.allowed) continue;
+      for (const [city, rules] of Object.entries(entries)) {
+        const rule = rules[kind],
+          id = deliveryKey(key, city, kind, day);
+        const previous = this.#state.history[id];
+        if (!rule.enabled || (previous && previous.state !== 'textSent')) continue;
+        const lookup = city + '/' + rule.mode;
+        if (!jobs.has(lookup)) jobs.set(lookup, { city, kind, mode: rule.mode, targets: [] });
+        const eligible = this.core.weatherTargetGuard(key);
+        jobs.get(lookup).targets.push({
+          id,
+          key,
+          rule,
+          active: () => this.#ready() && eligible() && this.#state.revision === revision,
+        });
+      }
+    }
+    for (const query of jobs.values()) {
+      if (!query.targets.some((t) => t.active())) continue;
+      const bucket = [query.city, kind, query.mode].join('/');
+      const window = this.#windows.get(bucket);
+      if (window?.day === day && (now < window.opens - 600000 || now >= window.closes + 600000)) continue;
+      this.#health.checkedAt = this.now();
+      let scene, image;
+      try {
+        scene = await this.worker.fetch({ city: query.city, kind, mode: query.mode });
+        this.#health.code = 'OK';
+        if (scene.eventMs)
+          this.#windows.set(bucket, { day: scene.day, opens: scene.opens, closes: scene.closes });
+        if (!windowOpen(scene, this.now()) || scene.day !== day || !scene.caption) continue;
+        query.targets = query.targets.filter((t) => t.active() && scene.matches.includes(t.rule.minimum));
+        if (!query.targets.length) continue;
+        image = await this.worker.render(scene);
+      } catch {
+        this.#health.code = 'GLOW_UNAVAILABLE';
+        continue;
+      }
+      const edition = sha(
+        JSON.stringify([scene.caption, scene.mode, scene.update, scene.rows, scene[scene.mode]]),
+      );
+      for (const t of query.targets) {
+        const authorize = () => t.active() && windowOpen(scene, this.now());
+        if (!authorize()) continue;
+        const previous = this.#state.history[t.id];
+        if (previous && previous.edition !== edition) continue;
+        const common = {
+          targetKey: t.key,
+          authorize,
+          deliveryDeadline: Math.min(scene.closes, this.now() + 120000),
+        };
+        if (!previous && !(await this.#send(t.id, edition, 'text', { ...common, text: scene.caption })))
+          continue;
+        if (authorize()) await this.#send(t.id, edition, 'image', { ...common, image });
+      }
+    }
+  }
+  async #send(id, edition, part, request) {
+    // Reserve before handing off. A crash or an ambiguous QQ acknowledgement
+    // must never replay a submitted part, even after the core ledger rotates.
+    const first = part === 'text',
+      at = this.now();
+    await this.#update((s) => {
+      for (const [key, h] of Object.entries(s.history)) if (h.at < at - 3 * 86400000) delete s.history[key];
+      s.history[id] = { at, edition, state: part + 'Claim' };
+    });
+    const result = await this.core.notifyWeatherAlert({
+      ...request,
+      idempotencyKey: 'glow:' + id + ':' + part,
+    });
+    const sent = result.code === 'SENT';
+    await this.#update((s) => {
+      const entry = s.history[id];
+      if (sent) entry.state = first ? 'textSent' : 'sent';
+      else if (retryable.has(result.code)) {
+        if (first) delete s.history[id];
+        else entry.state = 'textSent';
+      } else entry.state = 'failed';
+    });
+    this.#health.code = sent ? 'OK' : result.code;
+    if (sent && !first) this.#health.sentAt = this.now();
+    return sent;
+  }
+}

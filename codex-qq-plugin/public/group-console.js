@@ -324,7 +324,13 @@ window.createGroupConsole = ({api,action}) => {
     const alertLink=document.createElement('button');alertLink.type='button';alertLink.className='secondary';alertLink.textContent='管理本群实时气象预警';
     if(group.discovered){alertLink.disabled=true;alertLink.textContent='保存群设置后可管理实时气象预警';}
     alertLink.onclick=()=>document.dispatchEvent(new CustomEvent('weather-alerts-select',{detail:group.groupKey}));
-    form.append(enabledRow,features,alertLink,helpNoteLabel,helpNoteHint,note,controls);
+    const glowLink=document.createElement('button');
+    glowLink.type='button';glowLink.className='secondary';
+    glowLink.textContent='朝晚霞订阅';
+    glowLink.disabled=Boolean(group.discovered)||group.access==='gray';
+    glowLink.onclick=()=>document.dispatchEvent(new CustomEvent('glow-select',{detail:group.groupKey}));
+    const related=document.createElement('div');related.className='actions';related.append(alertLink,glowLink);
+    form.append(enabledRow,features,related,helpNoteLabel,helpNoteHint,note,controls);
     form.onsubmit=async event=>{
       event.preventDefault();save.disabled=true;
       const result=await action('group/features',{groupKey:group.groupKey,enabled:enabled.checked,features:read(features),

@@ -43,8 +43,27 @@ def government_sheet(sheet):
                 re.fullmatch(r'[0-9a-f]{64}',sheet.get('evidenceSha256','')))
 
 
+def check_glow_maps(candidate, current):
+    # Additional, independent gate for the two accepted city views (2026-12-13).
+    # Existing map evidence and the checks below remain mandatory.
+    paths = [candidate/'src/glow-image.mjs', candidate/'python/glow.py']
+    assets = candidate/'data/glow'
+    if not assets.exists() and not any(p.exists() for p in paths):
+        if (current and (current/'data/glow').is_dir()) or (candidate/'src/glow.mjs').exists():
+            raise ValueError(HOLD+': missing glow maps')
+        return
+    paths.extend(p for p in assets.rglob('*') if p.is_file())
+    if not all(p.is_file() and not p.is_symlink() for p in paths):
+        raise ValueError(HOLD+': incomplete glow maps')
+    inventory = {p.relative_to(candidate).as_posix(): digest(p) for p in paths}
+    key = hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    if key != '3a361c87519ccd075ea274c7e9e49a9e5d9be0163592b545526fad5ade4fe695':
+        raise ValueError(HOLD+': unreviewed glow revision')
+
+
 def require_map_review(candidate, current=None):
     if not candidate.is_dir():raise ValueError(HOLD+': candidate directory missing')
+    check_glow_maps(candidate, current)
     hashes=asset_hashes(candidate)
     if not hashes:raise ValueError(HOLD+': map asset inventory empty')
     if current is not None and hashes==asset_hashes(current):return
