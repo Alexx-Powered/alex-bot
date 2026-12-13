@@ -1,16 +1,21 @@
 function createGlowPanel({ api, refresh }) {
   const target = $('glowTarget'),
     city = $('glowCity'),
-    form = $('glowForm'),
-    period = $('glowPeriod');
+    form = $('glowForm');
+  const kind = '晚霞';
+  const fields = {
+    enabled: $('glowEnabled'),
+    mode: $('glowMode'),
+    minimum: $('glowMinimum'),
+    score: $('glowScore'),
+  };
   const preview = $('glowPreview'),
     save = $('glowSave'),
     reset = $('glowReset');
   const feedback = $('glowFeedback'),
     result = $('glowResult');
-  const hint = '预览明日朝霞或今日晚霞，不会保存或发送消息。';
-  const drafts = new Map(),
-    fields = new Map();
+  const hint = '预览今日晚霞，不会保存或发送消息。';
+  const drafts = new Map();
   let snapshot,
     request = 0,
     saving = false,
@@ -28,7 +33,8 @@ function createGlowPanel({ api, refresh }) {
     $('glowDialog').close();
     preview.disabled = !snapshot;
   }
-  function updateOptions(f, minimum) {
+  function updateOptions(minimum) {
+    const f = fields;
     const custom = f.mode.value === 'district';
     const options = snapshot.grades.map((g) => new Option(g, g));
     if (custom) options.push(new Option('自定指数', 'custom'));
@@ -44,29 +50,27 @@ function createGlowPanel({ api, refresh }) {
     f.score.parentElement.hidden = f.score.disabled;
   }
   function read() {
-    return Object.fromEntries(
-      [...fields].map(([kind, f]) => [
-        kind,
-        {
-          enabled: f.enabled.checked,
-          mode: f.mode.value,
-          minimum: f.minimum.value === 'custom' ? f.score.valueAsNumber : f.minimum.value,
-        },
-      ]),
-    );
+    const { enabled, mode, minimum, score } = fields;
+    return {
+      [kind]: {
+        enabled: enabled.checked,
+        mode: mode.value,
+        minimum: minimum.value === 'custom' ? score.valueAsNumber : minimum.value,
+      },
+    };
   }
   function buttons() {
     const t = selected(),
       dirty = drafts.has(selection());
-    const denied = !t?.allowed && Object.values(read()).some((r) => r.enabled);
+    const denied = !t?.allowed && fields.enabled.checked;
     save.disabled = saving || !dirty || !t || denied;
     reset.disabled = saving || !dirty;
     $('glowPermission').textContent = !t
       ? '暂无可用会话，请先配对。'
       : t.allowed
         ? ''
-        : '当前群未开放天气功能，只能保存全部关闭的订阅。';
-    for (const f of fields.values()) f.enabled.disabled = !t?.allowed && !f.enabled.checked;
+        : '当前群未开放天气功能，只能关闭该订阅。';
+    fields.enabled.disabled = !t?.allowed && !fields.enabled.checked;
   }
   function changed() {
     clearPreview();
@@ -75,52 +79,23 @@ function createGlowPanel({ api, refresh }) {
     feedback.textContent = '此会话和城市有未保存的修改。';
     buttons();
   }
-  function mount(kind) {
-    const node = $('glowRule').content.cloneNode(true);
-    const find = (s) => node.querySelector(s);
-    const f = {
-      mode: find('.glow-mode'),
-      enabled: find('input[type="checkbox"]'),
-      score: find('input[type="number"]'),
-      minimum: find('.glow-min'),
-    };
-    fields.set(kind, f);
-    find('legend').textContent = kind;
-    const sunrise = kind === '朝霞';
-    find('.glow-switch span').textContent = sunrise ? '朝霞 · 前一天 18:00' : '晚霞 · 当天 11:00';
-    f.enabled.setAttribute('aria-label', kind);
-    if (sunrise) {
-      find('.glow-number').firstChild.textContent = '最低条件分（1–100）';
-      f.mode.options[1].textContent = '区县评分';
+  $('glowRule').addEventListener('input', (e) => {
+    if (e.target === fields.mode) updateOptions(fields.minimum.value);
+    if (e.target === fields.minimum) {
+      fields.score.disabled = fields.minimum.value !== 'custom';
+      fields.score.parentElement.hidden = fields.score.disabled;
     }
-    for (const [field, name] of [
-      [f.mode, '判断依据'],
-      [f.minimum, '最低门槛'],
-      [f.score, '最低指数'],
-    ])
-      field.setAttribute('aria-label', kind + name);
-    find('fieldset').addEventListener('input', (e) => {
-      period.value = kind;
-      if (e.target === f.mode) updateOptions(f, f.minimum.value);
-      if (e.target === f.minimum) {
-        f.score.disabled = f.minimum.value !== 'custom';
-        f.score.parentElement.hidden = f.score.disabled;
-      }
-      changed();
-    });
-    $('glowRules').append(node);
-  }
+    changed();
+  });
   function display() {
     const key = selection(),
       draft = drafts.get(key);
     displayKey = key;
     clearPreview();
-    for (const [kind, f] of fields) {
-      const rule = (draft?.rules || rules())[kind] || defaults();
-      f.enabled.checked = rule.enabled;
-      f.mode.value = rule.mode;
-      updateOptions(f, rule.minimum);
-    }
+    const rule = (draft?.rules || rules())[kind] || defaults();
+    fields.enabled.checked = rule.enabled;
+    fields.mode.value = rule.mode;
+    updateOptions(rule.minimum);
     feedback.textContent = draft ? '此会话和城市有未保存的修改。' : '';
     buttons();
   }
@@ -135,12 +110,12 @@ function createGlowPanel({ api, refresh }) {
       return;
     }
     form.inert = false;
+    $('glowRule').disabled = false;
     const old = snapshot;
     snapshot = state;
     const total = state.targets
       .flatMap((t) => Object.values(t.subscriptions))
-      .flatMap((r) => Object.values(r))
-      .filter((r) => r.enabled).length;
+      .filter((r) => r[kind]?.enabled).length;
     $('glowCount').textContent = total ? '已开启 ' + total + ' 项' : '暂未开启';
     const health = state.health;
     $('glowHealth').textContent = health.checkedAt
@@ -153,7 +128,6 @@ function createGlowPanel({ api, refresh }) {
     const next = JSON.stringify([state.revision, state.targets.map((t) => [t.key, t.name, t.allowed])]);
     if (next === signature) return;
     signature = next;
-    if (!fields.size) state.kinds.forEach(mount);
     const prev = target.value;
     target.replaceChildren(
       ...state.targets.map((t) => new Option(t.name + (t.allowed ? '' : '（天气未开启）'), t.key)),
@@ -170,7 +144,6 @@ function createGlowPanel({ api, refresh }) {
     else buttons();
   }
   target.onchange = city.onchange = display;
-  period.onchange = clearPreview;
   reset.onclick = () => {
     drafts.delete(selection());
     display();
@@ -208,14 +181,12 @@ function createGlowPanel({ api, refresh }) {
     }
   };
   preview.onclick = async () => {
-    const kind = period.value,
-      rule = read()[kind];
-    if (!fields.get(kind).score.reportValidity()) return;
+    const rule = read()[kind];
+    if (!fields.score.reportValidity()) return;
     clearPreview();
     const version = request;
     preview.disabled = true;
-    result.textContent =
-      kind === '朝霞' ? '正在核对明早 IFS 和 GFS 预报…' : '正在获取光候晚霞预报并生成图片…';
+    result.textContent = '正在获取光候晚霞预报并生成图片…';
     try {
       const reply = await api('glow/preview', {
         city: city.value,
@@ -243,22 +214,12 @@ function createGlowPanel({ api, refresh }) {
         ...reply.rows.map((row) => {
           const item = document.createElement('div');
           item.textContent =
-            row.name +
-            '  ' +
-            row.index +
-            (kind === '朝霞' ? ' 分' : '%') +
-            ' · ' +
-            row.grade +
-            (kind === '朝霞' ? '（IFS ' + row.ifs + '，GFS ' + row.gfs + '）' : row.cached ? '（缓存）' : '');
+            row.name + '  ' + row.index + '% · ' + row.grade + (row.cached ? '（缓存）' : '');
           return item;
         }),
       );
     } catch {
-      if (version === request)
-        result.textContent =
-          kind === '朝霞'
-            ? '明早的两套气象预报暂不完整，本次不推送。'
-            : '光候当天晚霞数据不完整或已过期，请稍后再试。';
+      if (version === request) result.textContent = '光候当天晚霞数据不完整或已过期，请稍后再试。';
     } finally {
       if (version === request) preview.disabled = false;
     }

@@ -4,11 +4,11 @@ import path from 'node:path';
 import { atomicJson } from './storage.mjs';
 import { deferredMedia } from './heavy-work.mjs';
 import { GlowWorker } from './glow-worker.mjs';
-import { localDay, bulletinFor, dueBulletin, untilNextBulletin } from './glow-schedule.mjs';
+import { localDay, sunsetKind, sunsetBulletin, dueBulletin, untilNextBulletin } from './glow-schedule.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const cities = ['北京', '天津'],
-  kinds = ['朝霞', '晚霞'];
+  kinds = [sunsetKind];
 const grades = ['微微烧', '小烧', '小到中烧', '中到大烧', '大烧'];
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const keyOK = (k) => typeof k === 'string' && /^[a-f0-9]{64}$/.test(k);
@@ -26,7 +26,8 @@ const validRule = (r) =>
   typeof r.enabled === 'boolean' &&
   validMode(r.mode) &&
   validMinimum(r.mode, r.minimum);
-const validRules = (r) => exact(r, kinds) && kinds.every((k) => validRule(r[k]));
+const validRules = (r) => exact(r, kinds) && validRule(r[sunsetKind]);
+const legacyRules = (r) => exact(r, ['朝霞', sunsetKind]) && validRule(r.朝霞) && validRule(r[sunsetKind]);
 const failure = (code) => ({ ok: false, code });
 const retryable = new Set([
   'PAUSED',
@@ -43,7 +44,7 @@ const current = (scene, now, day = localDay(now)) =>
 const withinBatch = (scene, job, now) =>
   now >= job.run && now < job.deadline && current(scene, now, job.day) && scene.kind === job.kind;
 
-function validate(s) {
+function validate(s, { readLegacy = false } = {}) {
   if (
     !exact(s, ['version', 'revision', 'targets', 'history']) ||
     s.version !== 1 ||
@@ -59,8 +60,11 @@ function validate(s) {
     throw Error();
   for (const [key, entries] of Object.entries(s.targets)) {
     if (!keyOK(key) || !entries || typeof entries !== 'object' || Array.isArray(entries)) throw Error();
-    for (const [city, rules] of Object.entries(entries))
+    for (const [city, rules] of Object.entries(entries)) {
+      // Discard the former dawn rule on read, without touching sunset or delivery receipts.
+      if (readLegacy && legacyRules(rules)) delete rules.朝霞;
       if (!cities.includes(city) || !validRules(rules)) throw Error();
+    }
   }
   for (const [key, h] of Object.entries(s.history)) {
     if (
@@ -90,7 +94,7 @@ export class GlowService {
   async init() {
     this.#loading ??= fs.readFile(this.file, 'utf8').then(
       (raw) => {
-        this.#state = validate(JSON.parse(raw));
+        this.#state = validate(JSON.parse(raw), { readLegacy: true });
       },
       (err) => {
         if (err.code !== 'ENOENT') throw err;
@@ -146,7 +150,7 @@ export class GlowService {
     return this.#update((s) => {
       if (s.revision !== revision) return failure('GLOW_CONFLICT');
       const target = this.#target(targetKey);
-      if (!target || (!target.allowed && kinds.some((k) => rules[k].enabled))) return failure('GLOW_DENIED');
+      if (!target || (!target.allowed && rules[sunsetKind].enabled)) return failure('GLOW_DENIED');
       (s.targets[targetKey] ??= {})[city] = structuredClone(rules);
       return { ok: true, revision: ++s.revision };
     });
@@ -165,17 +169,18 @@ export class GlowService {
     if (
       !exact(data, ['city', 'kind', 'mode', 'minimum']) ||
       !cities.includes(data.city) ||
-      !kinds.includes(data.kind) ||
+      data.kind !== sunsetKind ||
       !validMode(data.mode) ||
       !validMinimum(data.mode, data.minimum)
     )
       throw Error('INVALID_INPUT');
     try {
-      const job = bulletinFor(data.kind, this.now());
+      const job = sunsetBulletin(this.now());
       const scene = await this.worker.fetch(data);
       const image = await this.worker.render(scene);
       const now = this.now();
-      if (!current(scene, now, job.day) || job.day !== bulletinFor(data.kind, now).day) throw Error();
+      if (!current(scene, now, job.day) || job.day !== localDay(now) || scene.kind !== sunsetKind)
+        throw Error();
       return {
         ok: true,
         caption: scene.caption,

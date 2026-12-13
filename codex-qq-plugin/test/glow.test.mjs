@@ -7,11 +7,12 @@ import { createBridgeServer } from '../src/server.mjs';
 
 import { BridgeCore } from '../src/core.mjs';
 import { GlowService } from '../src/glow.mjs';
-import { bulletinFor, dueBulletin, untilNextBulletin } from '../src/glow-schedule.mjs';
+import { sunsetBulletin, dueBulletin, untilNextBulletin } from '../src/glow-schedule.mjs';
+import { GlowWorker } from '../src/glow-worker.mjs';
 import { defaultGroupFeatures } from '../src/group-features.mjs';
 const image = { buffer: Buffer.alloc(128), mimeType: 'image/png' };
 const rule = (enabled = true) => ({ mode: 'map', minimum: '中到大烧', enabled });
-const rules = { 朝霞: rule(false), 晚霞: rule() };
+const rules = { 晚霞: rule() };
 const day = '2026-12-13';
 const now = Date.parse(day + 'T11:00:00+08:00');
 const scene = {
@@ -82,6 +83,7 @@ test('admin glow API is scoped, validates parameters, persists changes, and prev
     }
     assert.equal((await request('status', undefined, store.integrationToken)).data.glow, undefined);
     const status = (await request('glow/status')).data;
+    assert.deepEqual(status.kinds, ['晚霞']);
     const targetKey = status.targets[0].key;
     const data = { targetKey, city: '北京', rules, revision: 0 };
     assert.deepEqual(status.targets[0].subscriptions, {});
@@ -90,6 +92,8 @@ test('admin glow API is scoped, validates parameters, persists changes, and prev
       { city: '西安' },
       { targetKey: 'random' },
       { rules: { ...rules, 晚霞: { ...rule(), minimum: 90 } } },
+      { rules: { ...rules, 朝霞: rule() } },
+      { rules: { 朝霞: rule() } },
     ]) {
       assert.equal((await request('glow/configure', { ...data, ...delta })).status, 400);
     }
@@ -99,6 +103,7 @@ test('admin glow API is scoped, validates parameters, persists changes, and prev
     app.glow.worker = { fetch: async () => scene, render: async () => image, close() {} };
     app.glow.now = () => now;
     const payload = { city: '北京', kind: '晚霞', mode: 'map', minimum: '大烧' };
+    assert.equal((await request('glow/preview', { ...payload, kind: '朝霞' })).status, 400);
     assert.equal((await request('glow/preview', payload)).data.hit, false);
     assert.equal((await request('glow/preview', { ...payload, mode: 'district', minimum: 101 })).status, 400);
     assert.equal((await request('glow/preview', { ...payload, url: 'http://localhost' })).status, 400);
@@ -326,75 +331,114 @@ test('malformed subscription file fails closed and does not overwrite it', async
   next.close();
 });
 
-test('fixed Beijing slots, independent of process time zone, advance across leap day and New Year', () => {
+test('the only daily slot is 11:00 Beijing time, including leap day and year rollover', () => {
   for (const [date, next] of [
     ['2026-12-13', '2026-12-14'],
     ['2026-12-31', '2027-01-01'],
     ['2028-02-28', '2028-02-29'],
     ['2028-02-29', '2028-03-01'],
   ]) {
-    const eleven = Date.parse(date + 'T03:00:00Z'),
-      eighteen = Date.parse(date + 'T10:00:00Z');
-    for (const [tick, kind, day] of [
-      [eleven, '晚霞', date],
-      [eighteen, '朝霞', next],
-    ]) {
-      assert.equal(untilNextBulletin(tick - 1), 1);
-      assert.equal(dueBulletin(tick - 1), null);
-      assert.equal(dueBulletin(tick).kind, kind);
-      assert.equal(dueBulletin(tick + 59999).day, day);
-      assert.equal(dueBulletin(tick + 60000), null);
-      assert.equal(dueBulletin(tick + 2 * 3600000), null);
-    }
-    assert.equal(untilNextBulletin(eleven), 7 * 3600000);
-    assert.equal(untilNextBulletin(eighteen), 17 * 3600000);
+    const tick = Date.parse(date + 'T03:00:00Z');
+    const evening = tick + 7 * 3600000;
+    const tomorrow = Date.parse(next + 'T03:00:00Z');
+    assert.equal(untilNextBulletin(tick - 1), 1);
+    assert.equal(dueBulletin(tick - 1), null);
+    assert.equal(dueBulletin(tick).kind, '晚霞');
+    assert.equal(dueBulletin(tick + 59999).day, date);
+    assert.equal(dueBulletin(tick + 60000), null);
+    assert.equal(dueBulletin(evening), null);
+    assert.equal(untilNextBulletin(tick), 86400000);
+    assert.equal(evening + untilNextBulletin(evening), tomorrow);
+    assert.equal(sunsetBulletin(tomorrow).day, next);
   }
 });
-test('18:00 queries tomorrow only, refuses day-zero data and deduplicates by target date', async (t) => {
+test('old dawn grants never run, while sunset thresholds and earlier delivery receipts survive', async (t) => {
   const a = await setup(t);
-  const morning = {
-    ...scene,
-    kind: '朝霞',
-    day: '2026-12-14',
-    caption: '明日「天津市东丽区」朝霞预计达到「中到大烧」。',
+  const district = { mode: 'district', minimum: 77, enabled: true };
+  const receipt = 'a'.repeat(64),
+    history = { [receipt]: { edition: 'b'.repeat(64), state: 'sent', at: now - 60000 } };
+  const old = {
+    version: 1,
+    revision: 5,
+    targets: {
+      [a.group.key]: { 北京: { 朝霞: rule(), 晚霞: rule() }, 天津: { 朝霞: rule(), 晚霞: district } },
+      [a.owner.key]: { 北京: { 朝霞: rule(), 晚霞: rule(false) } },
+    },
+    history,
   };
-  let queries = 0;
-  await a.enable(a.group, { 朝霞: rule(), 晚霞: rule(false) });
-  a.worker.fetch = async (p) => {
-    assert.equal(p.kind, '朝霞');
-    queries++;
-    return queries === 1 ? { ...morning, day } : morning;
-  };
-  await a.service.poll();
-  assert.equal(queries, 0);
-  a.setTime(now + 7 * 3600000 - 1);
-  await a.service.poll();
-  assert.equal(queries, 0);
+  await fs.mkdir(path.dirname(a.service.file), { recursive: true });
+  await fs.writeFile(a.service.file, JSON.stringify(old));
+  const state = await a.service.status();
+  assert.deepEqual(state.kinds, ['晚霞']);
+  assert.deepEqual(state.targets.find((t) => t.key === a.group.key).subscriptions, {
+    北京: rules,
+    天津: { 晚霞: district },
+  });
+  assert.equal(state.revision, 5);
   a.setTime(now + 7 * 3600000);
   await a.service.poll();
+  assert.equal(a.fetches, 0);
   assert.equal(a.messages.length, 0);
+  assert.deepEqual(JSON.parse(await fs.readFile(a.service.file, 'utf8')), old);
+  const calls = [];
+  a.worker.fetch = async (q) => {
+    calls.push(q);
+    return q.city === '北京' ? scene : { ...scene, city: '天津', matches: [] };
+  };
+  a.setTime(now);
   await a.service.poll();
-  await a.service.poll();
+  assert.deepEqual(
+    calls.map((q) => [q.city, q.kind, q.mode]),
+    [
+      ['北京', '晚霞', 'map'],
+      ['天津', '晚霞', 'district'],
+    ],
+  );
   assert.equal(a.messages.length, 2);
-  assert.equal(a.messages[0].text, morning.caption);
-  const restart = new GlowService(a.options);
-  await restart.poll();
-  restart.close();
+  const persisted = JSON.parse(await fs.readFile(a.service.file, 'utf8'));
+  assert.deepEqual(persisted.history[receipt], history[receipt]);
+  assert.deepEqual(persisted.targets[a.group.key].天津, { 晚霞: district });
+  const next = new GlowService(a.options);
+  await next.poll();
+  next.close();
   assert.equal(a.messages.length, 2);
-  a.setTime(now + 19 * 3600000);
-  await a.service.poll();
-  assert.equal(queries, 2);
 });
-test('preview has the same issue day as dispatch and leaves manual same-day commands untouched', async (t) => {
+test('sunset preview is today only, rejects dawn and does not send', async (t) => {
   const a = await setup(t);
-  const data = { kind: '朝霞', city: '北京', mode: 'map', minimum: '中到大烧' };
-  assert.equal((await a.service.preview(data)).ok, false);
-  a.worker.fetch = async () => ({ ...scene, day: '2026-12-14', kind: '朝霞', caption: '明日朝霞' });
+  const data = { kind: '晚霞', city: '北京', mode: 'map', minimum: '中到大烧' };
+  await assert.rejects(a.service.preview({ ...data, kind: '朝霞' }), /INVALID_INPUT/);
+  assert.equal(a.fetches, 0);
   const preview = await a.service.preview(data);
-  assert.equal(preview.day, '2026-12-14');
-  assert.equal(preview.runAt, now + 7 * 3600000);
+  assert.equal(preview.day, day);
+  assert.equal(preview.runAt, now);
   assert.equal(preview.past, false);
+  a.setTime(now + 7 * 3600000);
+  assert.equal((await a.service.preview(data)).past, true);
+  a.worker.fetch = async () => ({ ...scene, day: '2026-12-14' });
+  assert.equal((await a.service.preview(data)).ok, false);
   assert.equal(a.messages.length, 0);
+});
+test('worker rejects both former morning subscription requests without requesting data', async () => {
+  const worker = new GlowWorker();
+  try {
+    for (const mode of ['district', 'map', 'wide'])
+      await assert.rejects(
+        worker.fetch({ city: '北京', kind: '朝霞', mode, runAt: now }),
+        /GLOW_UNAVAILABLE/,
+      );
+  } finally {
+    worker.close();
+  }
+});
+test('subscription console contains only the sunset entry, one rule and no period selector', async () => {
+  const publicFile = (name) => fs.readFile(new URL('../public/' + name, import.meta.url), 'utf8');
+  const html = await publicFile('index.html'),
+    panel = html.split('id="panel-glow"')[1].split('id="panel-wakewords"')[0];
+  assert.match(panel, /11:00/);
+  assert.equal((panel.match(/id="glowEnabled"/g) || []).length, 1);
+  assert.doesNotMatch(panel + (await publicFile('glow.js')), /18:00|朝霞|glowPeriod|明日|双模式/);
+  assert.match(html, /晚霞订阅/);
+  assert.match(await publicFile('group-console.js'), /晚霞订阅/);
 });
 test('a slow stale render cannot issue after the five-minute delivery deadline', async (t) => {
   const a = await setup(t);

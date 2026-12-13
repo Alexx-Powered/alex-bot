@@ -86,7 +86,7 @@
               role="tab"
               aria-controls="panel-glow"
             >
-              <span aria-hidden="true">☀</span>朝晚霞订阅
+              <span aria-hidden="true">☀</span>晚霞订阅
             </button>
             <div class="nav-label" aria-hidden="true">功能与服务</div>
             <button
@@ -329,10 +329,12 @@
               aria-labelledby="nav-glow"
             >
               <div class="panel-heading">
-                <h2>朝晚霞订阅</h2>
+                <h2>晚霞订阅</h2>
                 <span id="glowCount" class="count-badge"></span>
               </div>
-              <p class="panel-intro">按城市判断，达到门槛后先发文字，再发高亮最强区域的全市预报图。</p>
+              <p class="panel-intro">
+                每天北京时间 11:00 检查当天晚霞。达到门槛后先发文字，再发高亮最强区域的全市预报图。
+              </p>
               <div class="glow-layout">
                 <form id="glowForm">
                   <div class="glow-destinations">
@@ -345,57 +347,51 @@
                     >
                   </div>
                   <p id="glowPermission" class="help"></p>
-                  <div id="glowRules"></div>
-                  <template id="glowRule">
-                    <fieldset class="glow-rule">
-                      <legend class="glow-kind"></legend>
-                      <label class="glow-switch"
-                        ><span></span><input type="checkbox" class="ios-switch" role="switch"
-                      /></label>
-                      <div class="glow-selects">
-                        <label
-                          >判断依据<select class="glow-mode">
-                            <option value="map">地图最强点</option>
-                            <option value="district">区县指数</option>
-                          </select></label
-                        >
-                        <label>最低门槛<select class="glow-min"></select></label>
-                      </div>
-                      <label class="glow-number"
-                        >最低指数（%）<input type="number" min="1" max="100" step="1" value="90" required
-                      /></label>
-                    </fieldset>
-                  </template>
+                  <fieldset id="glowRule" class="glow-rule" disabled>
+                    <legend class="glow-kind">晚霞订阅设置</legend>
+                    <label class="glow-switch"
+                      ><span>订阅当天晚霞</span>
+                      <input id="glowEnabled" type="checkbox" class="ios-switch" role="switch" />
+                    </label>
+                    <div class="glow-selects">
+                      <label
+                        >判断依据<select id="glowMode">
+                          <option value="map">地图最强点</option>
+                          <option value="district">区县指数</option>
+                        </select></label
+                      >
+                      <label>最低门槛<select id="glowMinimum"></select></label>
+                    </div>
+                    <label class="glow-number" hidden
+                      >最低指数（%）<input
+                        id="glowScore"
+                        type="number"
+                        min="1"
+                        max="100"
+                        step="1"
+                        value="90"
+                        required
+                        disabled
+                    /></label>
+                  </fieldset>
                   <div class="actions">
                     <button id="glowSave" type="submit" disabled>保存订阅</button
                     ><button id="glowReset" type="button" class="subtle">撤销更改</button>
                   </div>
                   <p id="glowFeedback" role="status" class="help"></p>
-                  <p class="help">
-                    按北京时间，18:00 预报明天朝霞，11:00
-                    预报今天晚霞。达到门槛才推送，同一会话、城市、时段每天最多一组。错过不补发。
-                  </p>
+                  <p class="help">同一会话、同一城市每天最多推送一组。错过 11:00 不补发。</p>
                   <p id="glowHealth" class="help"></p>
                 </form>
                 <div class="glow-preview">
                   <div class="panel-heading">
                     <h3>推送预览</h3>
-                    <div class="actions">
-                      <label
-                        ><select aria-label="预览时段" id="glowPeriod">
-                          <option>晚霞</option>
-                          <option>朝霞</option>
-                        </select></label
-                      ><button type="button" id="glowPreview" disabled>预览</button>
-                    </div>
+                    <button type="button" id="glowPreview" disabled>预览晚霞</button>
                   </div>
-                  <p id="glowResult" class="help" role="status">
-                    预览明日朝霞或今日晚霞。不会保存或发送消息。
-                  </p>
+                  <p id="glowResult" class="help" role="status">预览今日晚霞，不会保存或发送消息。</p>
                   <div id="glowOutput" hidden>
                     <div id="glowMessage"></div>
                     <button id="glowZoom" type="button" aria-label="放大预报图">
-                      <img id="glowImage" alt="全市朝晚霞预报图" width="2160" height="2160" />
+                      <img id="glowImage" alt="全市晚霞预报图" width="2160" height="2160" />
                     </button>
                     <details id="glowDetails">
                       <summary>查看 16 区预报</summary>
@@ -406,20 +402,6 @@
               </div>
               <details class="glow-notes">
                 <summary>数据来源与等级说明</summary>
-                <p>
-                  <strong>明日朝霞</strong>使用
-                  <a href="https://open-meteo.com/en/docs" target="_blank" rel="noreferrer">Open-Meteo</a> 的
-                  ECMWF IFS 和 NOAA GFS 逐小时数据。参考
-                  <a href="https://github.com/AirLumiere/golden-hour-radar" target="_blank" rel="noreferrer"
-                    >霞光雷达</a
-                  >
-                  的方法，根据分层云量、能见度、降水、湿度、风和日出方向遮挡分别估分，取同一点的较低分。一套数据不完整就跳过。分数衡量拍摄条件，没有概率含义。
-                </p>
-                <p>
-                  朝霞采用本机分档。13 分起为微微烧，40 分起为小烧，60 分起为小到中烧，70 分起为中到大烧，82
-                  分起为大烧。地图比较市内网格采样点和 16
-                  个区代表点，插值只用于显示。区县模式只比较各区代表点，可设置分数门槛。
-                </p>
                 <p>
                   <strong>今日晚霞</strong>使用
                   <a href="https://www.foto360.cn/fotoplan/glow-map" target="_blank" rel="noreferrer"

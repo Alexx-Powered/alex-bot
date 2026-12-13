@@ -1,26 +1,22 @@
-// Fixed China Standard Time dispatch. An issue date and its forecast date
-// differ for the evening run, including at month/year boundaries.
-const minute = 60000,
-  day = 86400000,
-  offset = 8 * 3600000;
+// The only proactive glow bulletin is the same-day sunset at 11:00 China Standard Time.
+const minute = 60000;
+const day = 24 * 60 * minute;
+const offset = 8 * 60 * minute;
 export const localDay = (ms) => new Date(ms + offset).toISOString().slice(0, 10);
-export const bulletinTimes = Object.freeze({ 晚霞: 11, 朝霞: 18 });
+export const sunsetKind = '晚霞';
 
-export function bulletinFor(kind, now) {
-  const start = Math.floor((now + offset) / day) * day - offset;
-  const run = start + bulletinTimes[kind] * 3600000;
-  return { kind, run, day: localDay(start + (kind === '朝霞' ? day : 0)), deadline: run + 5 * minute };
+export function sunsetBulletin(now) {
+  const midnight = Math.floor((now + offset) / day) * day - offset;
+  const run = midnight + 11 * 60 * minute;
+  return { kind: sunsetKind, run, day: localDay(now), deadline: run + 5 * minute };
 }
 
 export function dueBulletin(now) {
-  for (const kind of Object.keys(bulletinTimes)) {
-    const job = bulletinFor(kind, now);
-    if (now >= job.run && now < job.run + minute) return job;
-  }
-  return null;
+  const job = sunsetBulletin(now);
+  return now >= job.run && now < job.run + minute ? job : null;
 }
 
 export function untilNextBulletin(now) {
-  const times = Object.keys(bulletinTimes).map((kind) => bulletinFor(kind, now).run);
-  return Math.min(...times.map((t) => (t > now ? t : t + day) - now));
+  const { run } = sunsetBulletin(now);
+  return (run > now ? run : run + day) - now;
 }

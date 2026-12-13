@@ -326,7 +326,7 @@ window.createGroupConsole = ({api,action}) => {
     alertLink.onclick=()=>document.dispatchEvent(new CustomEvent('weather-alerts-select',{detail:group.groupKey}));
     const glowLink=document.createElement('button');
     glowLink.type='button';glowLink.className='secondary';
-    glowLink.textContent='朝晚霞订阅';
+    glowLink.textContent='晚霞订阅';
     glowLink.disabled=Boolean(group.discovered)||group.access==='gray';
     glowLink.onclick=()=>document.dispatchEvent(new CustomEvent('glow-select',{detail:group.groupKey}));
     const related=document.createElement('div');related.className='actions';related.append(alertLink,glowLink);
