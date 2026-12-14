@@ -18,6 +18,7 @@ from stargazing_score import (
     TZ,
     H,
     astronomical_night,
+    curve,
     grade,
     night_hours,
     weighted_rows,
@@ -30,6 +31,7 @@ WIDTH = 520
 INK = "#ecf3ff"
 MUTED = "#afc0d9"
 TEAL = "#83e2cd"
+CONDITION_COLORS = (TEAL, "#f5cf8f", "#ffa7a5")
 LIGHT = "#31445e"
 BG = "#0b1529"
 WHITE = "#ffffff"
@@ -674,6 +676,10 @@ def cloud_card(c, top, report, clouds):
     return top + 384
 
 
+def condition_level(score, cuts=(80, 55)):
+    return 0 if score >= cuts[0] else 1 if score >= cuts[1] else 2
+
+
 def describe(half, key):
     if not half or half[key] is None:
         return "资料不足", MUTED
@@ -688,31 +694,27 @@ def describe(half, key):
         "wind": ((80, 55), ("风小", "留意阵风", "阵风较强")),
         "dew": ((80, 50), ("风险低", "可能结露", "易结露")),
     }[key]
-    level = 0 if n >= cuts[0] else 1 if n >= cuts[1] else 2
-    return labels[level], (TEAL, "#f5cf8f", "#ffa7a5")[level]
+    level = condition_level(n, cuts)
+    return labels[level], CONDITION_COLORS[level]
 
 
 def seeing_forecast(half):
     rank = half.get("seeingRank") if half else None
     if rank is None:
         return "暂无预报", MUTED
-    score = SEEING[rank - 1]
-    if score >= 80:
-        label, color = "稳定", TEAL
-    elif score >= 55:
-        label, color = "一般", "#f5cf8f"
-    else:
-        label, color = "抖动明显", "#ffa7a5"
-    return f"{label}  {SEEING_LABELS[rank - 1]}", color
+    level = condition_level(SEEING[rank - 1])
+    label = ("稳定", "一般", "抖动明显")[level]
+    return f"{label}  {SEEING_LABELS[rank - 1]}", CONDITION_COLORS[level]
 
 
 def air_value(half, key):
     value = half.get(key) if half else None
     if value is None:
         return "暂无预报", MUTED
-    if key == "pm":
-        return f"{value:.1f} μg/m³", INK
-    return f"{value:.2f}", INK
+    # Rate each half-night mean on its own observing curve, independently of AQI.
+    level = condition_level(curve(key, value))
+    text = f"{value:.1f} μg/m³" if key == "pm" else f"{value:.2f}"
+    return text, CONDITION_COLORS[level]
 
 
 def condition_rows(halves, clouds=None):

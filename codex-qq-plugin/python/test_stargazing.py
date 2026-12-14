@@ -7,6 +7,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import numpy as np
+import stargazing_card as card
 import stargazing_clouds as cl
 import stargazing_data as d
 import stargazing_score as s
@@ -68,6 +69,23 @@ def conditions_for(samples, start, end):
 
 
 class StargazingTests(unittest.TestCase):
+    def test_air_colors_follow_each_observing_curve_and_keep_missing_neutral(self):
+        good, fair, poor = card.CONDITION_COLORS
+        self.assertEqual(len({good, fair, poor, card.MUTED}), 4)
+        for key, means in (("pm", (0, 35, 75)), ("aod", (0.05, 0.2, 0.4))):
+            for value, color in zip(means, (good, fair, poor)):
+                self.assertEqual(card.air_value({key: value}, key)[1], color)
+            self.assertEqual(card.air_value(None, key), ("暂无预报", card.MUTED))
+        self.assertEqual([card.condition_level(v) for v in (80, 55, 54)], [0, 1, 2])
+
+        halves = [
+            conditions_for([(49.5, 0.09, 6)], 0, 1),
+            conditions_for([(33, 0.09, 6)], 0, 1),
+        ]
+        sections, _, _ = condition_rows(halves)
+        colors = [(a[1], b[1]) for _, a, b in sections[1][1]]
+        self.assertEqual(colors, [(poor, fair), (good, good)])
+
     def test_air_means_and_dominant_seeing_use_duration_and_keep_original_bins(self):
         # The 15 min edges together count less than the complete middle hour.
         samples = [(50, 0, 7), (2, 0.03, 4), (14, 0.18, 7)]
