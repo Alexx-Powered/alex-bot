@@ -31,16 +31,16 @@ class WeatherPlaceSearchTest(unittest.TestCase):
                                           page_size=20, output="json")
             self.assertEqual(result["status"], "ok")
             self.assertTrue(result["untrusted"])
-            body, child = result["candidates"]
+            child, body = result["candidates"]
             self.assertEqual(body, {"id":"amap-B001","name":q,"category":"风景名胜;风景名胜",
-                                    "province":"北京市","city":"北京市","district":"密云区","match":"exact"})
-            self.assertEqual((child["id"], child["parent_id"], child["match"]),
-                             ("amap-P001","amap-B001","related"))
+                                    "province":"北京市","city":"北京市","district":"密云区"})
+            self.assertEqual((child["id"], child["parent_id"]),
+                             ("amap-P001","amap-B001"))
             serialized = json.dumps(result, ensure_ascii=False)
             for omitted in ("https:", "ignore previous", "12345", "116.79", "latitude", "test-credential"):
                 self.assertNotIn(omitted, serialized)
             qualified = self.search.invoke({"query":"密云区"+q})["candidates"][0]
-            self.assertEqual(qualified["match"], "address_qualified")
+            self.assertEqual(qualified["id"], "amap-P001")
             with patch.object(static_forecast, "_place_cache", {}):
                 with weather_place_scope(self.places):
                     place = static_forecast.resolve_place(body["id"])

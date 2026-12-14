@@ -10,6 +10,21 @@ test('weather selects the exact attraction ahead of a partial match and preserve
  assert.deepEqual(await service.resolve('样本峰'),rows[1]);
  assert.deepEqual(await service.resolve('样本峰'),rows[1]);
 });
+test('the real Python search passes the first AMap POI through the Node cache unchanged',async()=>{
+ let calls=0;
+ const workerPath=fileURLToPath(new URL('./fixtures/amap-order-worker.py',import.meta.url));
+ const service=new LocationService({preferBest:true,fetchImpl:fail,outdoorLookup:async (query,options)=>{
+  calls++;
+  return searchOutdoorPlaces(query,{...options,workerPath});
+ }});
+ const place=await service.resolve('北航沙河校区');
+ assert.equal(place.id,'amap-B000A87JYS');
+ assert.equal(place.name,'北京市·昌平区·北京航空航天大学沙河校区');
+ assert.equal(place.latitude,40.152306);
+ assert.deepEqual(await service.resolve('北航沙河校区'),place);
+ assert.deepEqual(await service.resolve(place.id),place);
+ assert.equal(calls,1);
+});
 test('known mountains and trail use explicitly labelled local representative coordinates',async()=>{
  const service=new LocationService({fetchImpl:fail,outdoorLookup:fail});
  for(const q of ['珠峰','武功山','华山','四姑娘山','北京 香山','麦理浩径']){

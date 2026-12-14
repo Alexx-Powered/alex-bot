@@ -4,54 +4,50 @@ from amap_places import candidates, search
 
 
 class AmapPlacesTest(unittest.TestCase):
-    def test_county_geocode_requires_matching_address_and_administrative_level(self):
-        row = dict(formatted_address='山西省阳泉市盂县', level='区县', location='113.412279,38.086041')
-        payload = dict(status='1', geocodes=[dict(row, level='道路'), dict(row, location=[]), row])
-        with patch('amap_places.credential', return_value='test'), patch('amap_places.fetch', return_value=payload) as fetch:
-            place, = search('盂县')
-            fetch.assert_called_once_with('v3/geocode/geo', key='test', address='盂县', output='json')
-            self.assertEqual(place['name'], row['formatted_address'])
-            self.assertTrue(113.40 < place['longitude'] < 113.412279)
-            fetch.side_effect = [payload, dict(status='1', pois=[])]
-            self.assertEqual(search('山西省盂县镇'), [])
+    def test_search_uses_original_keywords_and_provider_rank_for_every_suffix(self):
+        for query in ("盂县", "示例村", "样本岭", "北航沙河校区", "示例自然保护区"):
+            first = dict(name="高德第一条", type="地名地址信息", id="B1", location="116.270541,40.153540")
+            exact = dict(first, name=query, id="B2", location="117,42")
+            with self.subTest(query=query), patch("amap_places.fetch", return_value={
+                "status": "1", "pois": [first, exact]
+            }) as fetch:
+                places = search(query, key="test")
+                fetch.assert_called_once_with("v5/place/text", key="test", keywords=query,
+                                              page_size=20, output="json")
+                self.assertEqual([r["id"] for r in places], ["amap-B1"])
+                self.assertEqual((places[0]["longitude"], places[0]["latitude"]), (116.26448, 40.152306))
 
-    def test_scenic_area_falls_back_to_the_poi_itself(self):
-        district = dict(formatted_address='台湾省高雄市桃源区', level='区县', location='120.8,23.1')
-        name = '桃源仙谷自然风景区'
-        park = dict(name=name, type='风景名胜;风景名胜;国家级景点', id='B000A0884D',
-                    pname='北京市', cityname='北京市', adname='密云区', location='116.794133,40.541541')
-        pois = dict(status='1', pois=[dict(park, name=name+'售票处', id='T1'), park])
-        for geocode in (dict(status='1', geocodes=[district]), TimeoutError()):
-            with self.subTest(geocode=type(geocode)), patch('amap_places.credential', return_value='test'), \
-                    patch('amap_places.fetch', side_effect=[geocode, pois]) as fetch:
-                place, = search(name)
-                self.assertEqual([c.args[0] for c in fetch.call_args_list], ['v3/geocode/geo','v5/place/text'])
-                self.assertEqual(place, dict(id='amap-B000A0884D',name='北京市·密云区·'+name,
-                                             longitude=116.787984,latitude=40.540209))
+    def test_valid_first_result_is_preserved_for_observing_request_and_cache(self):
+        from datetime import date
+        from fixed_commands import parse
+        import static_forecast as weather
+        import light_pollution
+        main = dict(id="B000A87JYS", pname="北京市", cityname="北京市", adname="昌平区",
+                    name="北京航空航天大学沙河校区", type="科教文化服务;学校;高等院校",
+                    location="116.270541,40.153540")
+        rows = [main, dict(main, id="C2", name="北航沙河校区", location="117,41")]
+        with patch("amap_places.credential",return_value="test"), \
+                patch("amap_places.fetch",return_value={"status":"1","pois":rows}) as fetch, \
+                patch.object(weather,"_place_cache",weather.OrderedDict()), \
+                patch("outdoor_places.fetch",side_effect=AssertionError("unexpected fallback")):
+            for q in ("今晚北航沙河校区观星指数", "发 观星云图 北航沙河校区"):
+                tool, args = parse(q, date(2026,12,14))
+                self.assertEqual(tool, "stargazing_image")
+                place = light_pollution.resolve(args["city"])
+                self.assertEqual(place["id"], "amap-B000A87JYS")
+                self.assertEqual(place["name"], "北京市·昌平区·北京航空航天大学沙河校区")
+            self.assertEqual(weather.resolve_place("amap-B000A87JYS"), place)
+            self.assertEqual(fetch.call_count, 1)
 
-    def test_poi_fallback_does_not_accept_a_nearby_facility(self):
-        park = '样本自然保护区'
-        parking = dict(name=park+'停车场', type='交通设施服务', id='P1', location='116.8,40.5')
-        missing = dict(status='1', geocodes=[])
-        with patch('amap_places.credential', return_value='test'), \
-                patch('amap_places.fetch', side_effect=[missing, dict(status='1',pois=[parking])]):
-            self.assertEqual(search(park), [])
-
-    def test_landform_and_settlement_keep_distinct_points(self):
-        # Synthetic provider response, including a third, similarly named business.
-        def row(name, kind, ident, xy):
-            return dict(name=name,type=kind,id=ident,location=xy,cityname='样本市')
-        payload=dict(status='1',pois=[
-            row('样本岭村','地名地址信息;普通地名;村庄级地名','V1','114.84,39.72'),
-            row('样本岭','购物服务;商店','S1','114.83,39.73'),
-            row('样本岭','地名地址信息;自然地名;山','M1','114.85,39.74')])
-        mountain,=candidates(payload,'样本岭')
-        village,=candidates(payload,'样本岭村')
-        self.assertEqual((mountain['id'],village['id']),('amap-M1','amap-V1'))
-        self.assertGreater(mountain['latitude']-village['latitude'],0.019)
-        self.assertTrue(114.84 < mountain['longitude'] < 114.85)
-        self.assertEqual(candidates(payload,'另一省样本岭'),[])
-        self.assertEqual(candidates(payload,'样本市样本岭'),[mountain])
+    def test_malformed_rows_and_duplicate_ids_do_not_shift_valid_provider_order(self):
+        row = dict(id="P1", name="测试地", location="116,40")
+        rows = [None, dict(row,location="NaN,40"), dict(row,name="<script>"),
+                dict(row,id="../file"),dict(row,location="170,80"),row,
+                dict(row,location="117,41"), dict(row,id="P2",name="测试地二")]
+        places = candidates(dict(status="1",pois=rows),"另一个关键词")
+        self.assertEqual([r["id"] for r in places],["amap-P1","amap-P2"])
+        self.assertLess(places[0]["longitude"],116)
+        self.assertEqual(candidates(dict(status="1",pois=[]),"空"), [])
 
     def test_auth_errors_are_not_empty_successes(self):
         with self.assertRaisesRegex(ValueError,'AMAP_UNAVAILABLE'):

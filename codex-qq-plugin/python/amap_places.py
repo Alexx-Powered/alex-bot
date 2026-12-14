@@ -1,9 +1,9 @@
 """Resolve named mainland POIs and normalize their GCJ-02 coordinates for weather."""
-import hashlib
 import json
 import math
 import os
 import re
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -30,33 +30,68 @@ def forecast_coords(lon, lat):
     return round(xlon, 6), round(ylat, 6)
 
 
-def candidates(payload, query):
-    if payload.get('status') != '1' or not isinstance(payload.get('pois'), list):
+PLACE_TEXT = re.compile(r"[\w ·（）(),，.'’\-]+")
+CATEGORY_TEXT = re.compile(r"[\w ();/|·\-]+")
+POI_ID = re.compile(r"[A-Za-z0-9]{1,40}")
+
+
+def label(raw, limit, pattern=PLACE_TEXT):
+    if not isinstance(raw, str) or not 1 <= len(raw) <= limit:
+        return ""
+    value = unicodedata.normalize("NFKC", raw)
+    return value.strip() if len(value) <= limit and pattern.fullmatch(value) else ""
+
+
+def normalize_poi(row):
+    if not isinstance(row, dict):
+        return None
+    name = label(row.get("name"), 80)
+    category = label(row.get("type"), 80, CATEGORY_TEXT)
+    ident = row.get("id")
+    if not name or not isinstance(ident, str) or not POI_ID.fullmatch(ident):
+        return None
+    coords = row.get("location")
+    if not isinstance(coords, str) or len(coords) > 48:
+        return None
+    try:
+        lon, lat = map(float, coords.split(","))
+        lon, lat = forecast_coords(lon, lat)
+    except ValueError:
+        return None
+
+    province, city, district = (label(row.get(k), 40) for k in ("pname", "cityname", "adname"))
+    parts = list(dict.fromkeys(p for p in (province, city, district, name) if p))
+    display = "·".join(parts)
+    if len(display) > 100:
+        display = name
+    place_id = "amap-" + ident
+    info = dict(id=place_id, name=name, category=category, province=province, city=city,
+                district=district)
+    parent = row.get("parent")
+    if isinstance(parent, str) and POI_ID.fullmatch(parent):
+        info["parent_id"] = "amap-" + parent
+    return info, dict(id=place_id, name=display, latitude=lat, longitude=lon)
+
+
+def ordered_pois(payload):
+    """Validate provider fields once. Neither name similarity nor type changes rank."""
+    if (not isinstance(payload, dict) or payload.get('status') != '1'
+            or not isinstance(payload.get('pois'), list) or len(payload['pois']) > 20):
         raise ValueError('AMAP_UNAVAILABLE')
-    query = re.sub(r'[\s·]', '', query)
-    matches = []
+    seen = set()
     for row in payload['pois']:
-        name, kind, ident = (row.get(k) for k in ('name','type','id'))
-        if not all(isinstance(x,str) and x for x in (name, kind, ident)) or not re.fullmatch('[A-Za-z0-9]+',ident):
+        pair = normalize_poi(row)
+        if pair is None:
             continue
-        parts = [v for k in ('pname','cityname','adname') if isinstance(v:=row.get(k),str) and v]
-        if query != name:
-            prefix = query.removesuffix(name)
-            if prefix == query or not prefix or prefix not in ''.join(parts):
-                continue
-        if query.endswith(('山','峰','岭')) and not any(t in kind for t in ('自然地名','山岳','风景名胜')):
+        info, place = pair
+        if place['id'] in seen:
             continue
-        if query.endswith('村') and not any(t in kind for t in ('村庄','村级','普通地名','行政地名')):
-            continue
-        coords = str(row.get('location','')).split(',')
-        if len(coords) != 2:
-            continue
-        try:
-            lon, lat = forecast_coords(*map(float,coords))
-        except ValueError:
-            continue
-        matches.append(dict(id='amap-'+ident,name='·'.join(dict.fromkeys(parts+[name])),longitude=lon,latitude=lat))
-    return matches[:8]
+        seen.add(place['id'])
+        yield info, place, row
+
+
+def candidates(payload, query=None):
+    return [place for _, place, _ in ordered_pois(payload)][:8]
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -85,24 +120,8 @@ def fetch(endpoint, **params):
     return json.loads(raw)
 
 
-def administrative_places(query, key, expected):
-    data = fetch('v3/geocode/geo',key=key,address=query,output='json')
-    if data.get('status') != '1':
-        raise ValueError('AMAP_UNAVAILABLE')
-    for item in data.get('geocodes',[]):
-        address = item.get('formatted_address')
-        if item.get('level') not in expected or not isinstance(address,str) or not address.endswith(re.sub(r'[\s·]','',query)):
-            continue
-        coords=str(item.get('location','')).split(',')
-        if len(coords)!=2:
-            continue
-        try:
-            lon,lat=forecast_coords(*map(float,coords))
-        except ValueError:
-            continue
-        ident=hashlib.sha256(address.encode()).hexdigest()[:24]
-        return [dict(id='amap-geo'+ident,name=address,longitude=lon,latitude=lat)]
-    return []
+def search_pois(query, key):
+    return fetch('v5/place/text', key=key, keywords=query, page_size=20, output='json')
 
 
 def search(query, *, key=None):
@@ -110,26 +129,6 @@ def search(query, *, key=None):
         key = credential('AMAP_WEB_KEY')
     if not key:
         return []
-
-    def pois():
-        data = fetch('v5/place/text', key=key, keywords=query, page_size=20, output='json')
-        return candidates(data, query)
-
-    levels = {'县': ('区县',), '区': ('区县','开发区'), '旗': ('区县',), '镇': ('乡镇',),
-              '乡': ('乡镇',), '市': ('市','区县','省'), '省': ('省',), '村': ('村庄',)}
-    expected = levels.get(query[-1:])
-    if not expected:
-        return pois()
-
-    def geocode():
-        return administrative_places(query, key, expected)
-
-    # A suffix sets lookup order only: scenic areas and districts both end in 区.
-    first, second = (pois, geocode) if query.endswith('村') else (geocode, pois)
-    try:
-        places = first()
-    except (OSError, ValueError):
-        if places := second():
-            return places
-        raise
-    return places or second()
+    # Both automatic resolvers receive a single point. The interactive tool can
+    # still enumerate ordered_pois() when the user needs to choose a location.
+    return candidates(search_pois(query, key))[:1]
