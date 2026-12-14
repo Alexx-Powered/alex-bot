@@ -13,6 +13,8 @@ from render_fonts import font_path
 from stargazing_clouds import heatmap, night_clouds, square_mean
 from stargazing_data import forecast
 from stargazing_score import (
+    SEEING,
+    SEEING_LABELS,
     TZ,
     H,
     astronomical_night,
@@ -683,7 +685,6 @@ def describe(half, key):
     cuts, labels = {
         "risk": ((80, 55), ("少云", "时有遮挡", "遮挡明显")),
         "transparency": ((80, 60), ("通透", "略有影响", "通透度低")),
-        "seeing": ((80, 55), ("稳定", "一般", "抖动明显")),
         "wind": ((80, 55), ("风小", "留意阵风", "阵风较强")),
         "dew": ((80, 50), ("风险低", "可能结露", "易结露")),
     }[key]
@@ -691,11 +692,33 @@ def describe(half, key):
     return labels[level], (TEAL, "#f5cf8f", "#ffa7a5")[level]
 
 
+def seeing_forecast(half):
+    rank = half.get("seeingRank") if half else None
+    if rank is None:
+        return "暂无预报", MUTED
+    score = SEEING[rank - 1]
+    if score >= 80:
+        label, color = "稳定", TEAL
+    elif score >= 55:
+        label, color = "一般", "#f5cf8f"
+    else:
+        label, color = "抖动明显", "#ffa7a5"
+    return f"{label}  {SEEING_LABELS[rank - 1]}", color
+
+
+def air_value(half, key):
+    value = half.get(key) if half else None
+    if value is None:
+        return "暂无预报", MUTED
+    if key == "pm":
+        return f"{value:.1f} μg/m³", INK
+    return f"{value:.2f}", INK
+
+
 def condition_rows(halves, clouds=None):
     keys = [
         ("risk", "云层遮挡"),
         ("transparency", "大气透明度"),
-        ("seeing", "视宁度"),
         ("wind", "风力影响"),
         ("dew", "结露风险"),
     ]
@@ -738,7 +761,7 @@ def condition_rows(halves, clouds=None):
             shared.append(a[0])
         else:
             shared.append(
-                {"transparency": "大气", "seeing": "视宁度", "wind": "", "dew": ""}[key]
+                {"transparency": "大气", "wind": "", "dew": ""}[key]
                 + a[0]
                 if key != "dew"
                 else {"风险低": "不易结露", "可能结露": "可能结露", "易结露": "易结露"}[
@@ -747,12 +770,22 @@ def condition_rows(halves, clouds=None):
             )
     if not changed:
         changed = [("周边云量", *((fmt(h["area"]) + "%", INK) for h in halves))]
-    return changed, shared, 136 + 28 * len(changed) + (31 if shared else 0)
+    changed.append(("视宁度预报", *(seeing_forecast(h) for h in halves)))
+    air = [
+        ("PM2.5", *(air_value(h, "pm") for h in halves)),
+        ("气溶胶光学厚度 AOD", *(air_value(h, "aod") for h in halves)),
+    ]
+    sections = [
+        (("观测条件", "前半夜", "后半夜"), changed),
+        (("空气质量", "前半夜均值", "后半夜均值"), air),
+    ]
+    height = 80 + sum(40 + 28 * len(rows) for _, rows in sections)
+    return sections, shared, height + (42 if shared else 11)
 
 
 def details(c, top, report, conditions):
     halves = report["halves"]
-    changed, shared, h = conditions
+    sections, shared, h = conditions
     if not all(halves):
         note = "部分资料缺失，半夜汇总仅展示覆盖充分的时段。"
     elif any(h["wet"] for h in halves):
@@ -767,20 +800,22 @@ def details(c, top, report, conditions):
         note = "云层可能中断连续观测，优先选择少云时段。"
     else:
         note = "留意月光和目标方向的遮挡。"
-    # Only different conditions warrant two columns. Common findings appear once.
     c.card(top, h, "03", "观测建议", "")
     c.tx(34, top + 60, note, 13.5, INK, True, limit=451)
-    c.box(30, top + 80, 490, top + 108, 7, "#213650")
-    c.tx(44, top + 94, "对比项", 12, MUTED)
-    c.tx(253, top + 94, "前半夜", 12, MUTED, True, "mm")
-    c.tx(409, top + 94, "后半夜", 12, MUTED, True, "mm")
-    for j, (key, left, right) in enumerate(changed):
-        y = top + 126 + 28 * j
-        if j:
-            c.line(39, y - 14, 481, y - 14, LIGHT, 0.6)
-        c.tx(44, y, key, 13.5, INK)
-        for x, (label, col) in zip((253, 409), (left, right)):
-            c.tx(x, y, label, 14, col, True, "mm", 145)
+    y0 = top + 80
+    for (heading, first, second), rows in sections:
+        c.box(30, y0, 490, y0 + 28, 7, "#213650")
+        c.tx(44, y0 + 14, heading, 12.5, INK, True)
+        c.tx(253, y0 + 14, first, 12, MUTED, True, "mm")
+        c.tx(409, y0 + 14, second, 12, MUTED, True, "mm")
+        for j, (key, left, right) in enumerate(rows):
+            y = y0 + 46 + 28 * j
+            if j:
+                c.line(39, y - 14, 481, y - 14, LIGHT, 0.6)
+            c.tx(44, y, key, 13.5, INK, limit=132)
+            for x, (label, col) in zip((253, 409), (left, right)):
+                c.tx(x, y, label, 14, col, True, "mm", 145)
+        y0 += 40 + 28 * len(rows)
     if shared:
         c.line(34, top + h - 43, 486, top + h - 43, LIGHT, 0.6)
         c.tx(34, top + h - 23, "整夜", 12, TEAL, True)

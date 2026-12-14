@@ -167,21 +167,35 @@ def weighted_rows(rows, start, end):
 def half_conditions(rows, start, end):
     covered = weighted_rows(rows, start, end)
     duration = sum(w for _, w in covered)
-    if duration < 0.75 * ((end - start) / H):
+    required = 0.75 * ((end - start) / H)
+    if duration < required:
         return None
 
     def average(value):
         pairs = [(v, w) for row, w in covered if (v := value(row)) is not None]
         hours = sum(w for _, w in pairs)
-        if hours < 0.75 * ((end - start) / H):
+        if hours < required:
             return None
         return sum(v * w for v, w in pairs) / hours
+
+    # Show an actual 7Timer! bin. Prefer the worse bin for equal durations.
+    by_rank = {}
+    for row, weight in covered:
+        rank = row["met"].get("seeing")
+        if rank is not None:
+            by_rank[rank] = by_rank.get(rank, 0) + weight
+    dominant = None
+    if by_rank and sum(by_rank.values()) >= required:
+        dominant = max(by_rank, key=lambda rank: (by_rank[rank], rank))
 
     return {
         "score": average(lambda r: r["score"]),
         "area": average(lambda r: r["cloud"]["area"]),
         "risk": average(lambda r: r["cloud"]["risk"]),
         "transparency": average(lambda r: r["transparency"]),
+        "pm": average(lambda r: r["met"].get("pm")),
+        "aod": average(lambda r: r["met"].get("aod")),
+        "seeingRank": dominant,
         "seeing": average(lambda r: r["seeingScore"]),
         "wind": average(lambda r: r["windScore"]),
         "dew": average(lambda r: r["dewScore"]),

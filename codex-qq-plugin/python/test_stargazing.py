@@ -12,7 +12,7 @@ import stargazing_data as d
 import stargazing_score as s
 from fixed_commands import parse
 from PIL import Image
-from stargazing_card import pollution, render, whole_night
+from stargazing_card import condition_rows, pollution, render, whole_night
 
 T = datetime(2026, 12, 14, 19, tzinfo=s.TZ)
 H = s.H
@@ -56,7 +56,51 @@ def calc(fn, met=MET):
     return s.cloud_risk(GRID, clouds(fn), T, met)
 
 
+def conditions_for(samples, start, end):
+    cloud = calc(lambda m, i, j: 0)
+    rows = []
+    for i, (pm, aod, seeing) in enumerate(samples):
+        met = dict(CLEAR, pm=pm, aod=aod, seeing=seeing)
+        rows.append(
+            dict(time=T + i * H, cloud=cloud, met=met, **s.score_hour(cloud, met))
+        )
+    return s.half_conditions(rows, T + start * H, T + end * H)
+
+
 class StargazingTests(unittest.TestCase):
+    def test_air_means_and_dominant_seeing_use_duration_and_keep_original_bins(self):
+        # The 15 min edges together count less than the complete middle hour.
+        samples = [(50, 0, 7), (2, 0.03, 4), (14, 0.18, 7)]
+        half = conditions_for(samples, 0.75, 2.25)
+        self.assertAlmostEqual(half["pm"], 12)
+        self.assertAlmostEqual(half["aod"], 0.05)
+        self.assertEqual(half["seeingRank"], 4)
+        sections, shared, _ = condition_rows([half, half])
+        values = {key: (a[0], b[0]) for _, rows in sections for key, a, b in rows}
+        self.assertEqual(values["视宁度预报"], ("稳定  1–1.25″",) * 2)
+        self.assertEqual(values["PM2.5"], ("12.0 μg/m³",) * 2)
+        self.assertEqual(values["气溶胶光学厚度 AOD"], ("0.05",) * 2)
+        self.assertNotIn("视宁度", "".join(shared))
+
+    def test_missing_air_and_seeing_are_checked_independently_per_half(self):
+        first = conditions_for(
+            [(0, None, 3), (0, None, 6), (0, 0.2, 3), (None, 0.1, 6)], 0, 4
+        )
+        self.assertEqual(first["pm"], 0)
+        self.assertIsNone(first["aod"])
+        self.assertEqual(first["seeingRank"], 6)  # Conservative tie break.
+        second = conditions_for([(None, 0, None), (2, 0, 2)], 0, 2)
+        self.assertIsNone(second["pm"])
+        self.assertEqual(second["aod"], 0)
+        self.assertIsNone(second["seeingRank"])
+        sections, _, _ = condition_rows([first, second])
+        values = {key: (a[0], b[0]) for _, rows in sections for key, a, b in rows}
+        self.assertEqual(values["视宁度预报"], ("一般  1.5–2″", "暂无预报"))
+        self.assertEqual(values["PM2.5"], ("0.0 μg/m³", "暂无预报"))
+        self.assertEqual(values["气溶胶光学厚度 AOD"], ("暂无预报", "0.00"))
+        sections, _, _ = condition_rows([None, second])
+        self.assertTrue(all(a[0] == "暂无预报" for _, a, _ in sections[1][1]))
+
     def test_site_geometry_and_wrap(self):
         for lat, lon in [(40, 116), (65, 179.99), (-32, -179.99)]:
             grid = list(s.sites(lat, lon))
