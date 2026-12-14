@@ -16,7 +16,7 @@ export function pythonEnvironment(source=process.env){
 const failure=()=>Object.assign(new Error('PYTHON_AGENT_UNAVAILABLE'),{code:'PYTHON_AGENT_UNAVAILABLE'});
 const RAG_ERRORS=new Set(['RAG_DISABLED','RAG_VECTOR_NOT_CONFIGURED','RAG_VECTOR_UNAVAILABLE','RAG_STORE_UNAVAILABLE','RAG_INDEX_MANIFEST_MISMATCH','RAG_EMBEDDING_MISMATCH','EMBEDDING_DIMENSION_MISMATCH','RAG_EXPLICIT_SAVE_REQUIRED','RAG_EXPLICIT_DELETE_REQUIRED','HIKING_FORECAST_TIMEOUT','HIKING_FORECAST_UNAVAILABLE']);
 const workerOperations=Object.freeze({
-  weather_image:'weather.report',air_quality_image:'weather.air',radar_image:'weather.radar',radar_catalog:'weather.radar',
+  stargazing_image:'weather.report',weather_image:'weather.report',air_quality_image:'weather.air',radar_image:'weather.radar',radar_catalog:'weather.radar',
   cloud_video:'video.cloud_forecast',satellite_video:'video.satellite',pm25_video:'video.pm25',
   precipitation_video:'video.precipitation',temperature_video:'video.temperature',wind_video:'video.wind',hiking_trip_card:'hiking.trip',
   ai_service_status:'service.status',liang_status:'service.status',deepseek_service_status:'service.status',

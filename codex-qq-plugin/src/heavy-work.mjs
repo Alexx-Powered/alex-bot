@@ -15,7 +15,7 @@ export function mediaLimits(env=process.env) {
   return {video:limit('QQ_VIDEO_CONCURRENCY',4),image:limit('QQ_IMAGE_CONCURRENCY',8)};
 }
 const videos = new Set(['cloud_video','satellite_video','precipitation_video','pm25_video','temperature_video','wind_video']);
-const images = new Set(['weather_image','air_quality_image','radar_image']);
+const images = new Set(['weather_image','air_quality_image','radar_image','stargazing_image']);
 export const mediaKind = tool => videos.has(tool) ? 'video' : images.has(tool) ? 'image' : undefined;
 export const deferredMedia = Symbol('deferredMedia');
 const admission = new AsyncLocalStorage();

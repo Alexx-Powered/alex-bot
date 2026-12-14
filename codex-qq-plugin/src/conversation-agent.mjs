@@ -61,7 +61,7 @@ export class ConversationAgent{
       if(!input.ok)return policy.enabled&&input.reply?{text:boundChatReply(input.reply,policy.maxChars)}:null;
       // Explicit public commands can use the same deterministic LangChain path
       // with the model enabled. Never reuse a model decision across speakers.
-      if(parallel&&!socialData.media&&!gray&&/^(?:发|全球雷达|动态|预报)/u.test(requestText)){
+      if(parallel&&!socialData.media&&!gray&&/^(?:发|全球雷达|动态|预报|观星指数|查询?观星指数)/u.test(requestText)){
         try{
           fixed=await this.worker.run({type:'match_media',text:requestText,now:requestTime},
             ()=>{throw Error('UNEXPECTED_TOOL_CALLBACK');},value=>value.kind==='ignore'&&value.matched===true);

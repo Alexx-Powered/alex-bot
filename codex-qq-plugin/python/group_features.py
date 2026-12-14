@@ -6,7 +6,7 @@ FEATURE_KEYS = {
 TOOL_FEATURES = {
     'manage_scheduled_task': 'scheduledTasks',
     'satellite_video':'weather','cloud_video':'weather','pm25_video':'air','precipitation_video':'weather','wind_video':'weather','temperature_video':'weather',
-    'weather_image': 'weather', 'air_quality_image': 'air',
+    'weather_image': 'weather', 'stargazing_image':'weather', 'air_quality_image': 'air',
     'radar_image': 'radar', 'radar_catalog': 'radar',
     'convert_units': 'conversion', 'convert_previous_result': 'conversion',
     'living_cost_budget': 'budget', 'openai_service_status': 'status',

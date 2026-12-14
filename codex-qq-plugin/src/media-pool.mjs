@@ -60,7 +60,7 @@ export class MediaPool {
   async run(name,args,now,allowed) {
     const kind=mediaKind(name);
     if (!kind || this.#closed || !Number.isFinite(Date.parse(now))) throw Error('INVALID_MEDIA_JOB');
-    const windowMs=name==='satellite_video'||name==='radar_image'?600000:3600000;
+    const windowMs=name==='satellite_video'||name==='radar_image'||name==='stargazing_image'?600000:3600000;
     const params=Object.keys(args).sort().map(k=>[k,args[k]]);
     const key=JSON.stringify([name,params,Math.floor(Date.parse(now)/windowMs)]);
     const current=()=>!this.#closed&&allowed();

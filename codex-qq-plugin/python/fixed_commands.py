@@ -65,6 +65,22 @@ def parse(text, today, previous_city=None):
                                        overnight={None:"auto","不露营":"inn","住店":"inn","露营":"tent"}[m[3]])
     # The gateway sends explicit slash commands here even when a model is enabled.
     text = text.removeprefix('/').lstrip()
+    if '观星' in text:
+        if re.search(r"昨晚|昨天|明后|后天|后晚|上周|下周|\d{4}-\d{2}-\d{2}",text):
+            return "clarify_or_ignore",{"reason":"unsupported_time"}
+        if re.fullmatch(r"(?:发|查询?|看看)?\s*观星(?:指数|预报)?(?:\s*(?:今晚|明晚))?",text):
+            return "clarify_or_ignore",{"reason":"missing_place"}
+        m = re.fullmatch(r"(?:发|查询?|看看)?\s*观星(?:指数|预报)?\s*[,:]?\s*(.+)",text)
+        m = m or re.fullmatch(r"(?:发|查询?|看看)?\s*(.+?)(?:的)?\s*(?:观星指数(?:如何|怎么样)?|观星预报|适合观星吗|能观星吗)",text)
+        if m:
+            place=m[1].strip()
+            when=re.findall(r"今晚|明晚|今天|明天",place)
+            if len(when)>1:return None
+            place=re.sub(r"今晚|明晚|今天|明天","",place).strip()
+            if re.fullmatch(PLACE,place) and not re.search(r"怎么样|如何|指数|同时|顺便|什么|为什么|多少|怎么|是否|吗$|然后|以及",place):
+                args={"city":place}
+                if when:args["day"]="tomorrow" if when[0] in ("明晚","明天") else "today"
+                return "stargazing_image",args
     if m := re.fullmatch(rf"发\s*历史云图\s+({PLACE})",text):
         return "satellite_video",{"city":m[1].strip()}
     if m := re.fullmatch(r"(?:雷达目录|雷达站点|发\s*雷达\s*目录)\s*(.{0,40})",text):

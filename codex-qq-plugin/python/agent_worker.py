@@ -78,6 +78,10 @@ class CityArgs(StrictArgs):
 ForecastDay = Annotated[str, Field(pattern=r"^(?:today|tomorrow|\d{4}-\d{2}-\d{2})$")]
 
 
+class StargazingArgs(CityArgs):
+    day: Literal["today","tomorrow"] | None = None
+
+
 class ForecastVideoArgs(CityArgs):
     day: ForecastDay | None = Field(default=None, description=(
         "仅在用户明确指定日期时填写，从该日北京时间零点起算。只说地名、动态风力等图层或未来24/48小时，"
@@ -571,6 +575,11 @@ class Runner:
             """生成地点、气象大区或省区未来24或48小时的气温预报视频。city保留用户给的区域名，如新疆，不改为省会。"""
             return remote('temperature_video', {'city':city, **({'day':day} if day else {}), **({'hours':48} if hours==48 else {})})
 
+        @tool(args_schema=StargazingArgs, return_direct=True)
+        def stargazing_image(city: str, day: str | None = None) -> str:
+            """查询某地观星指数、适合看星星的时间、星空摄影天气。city 用原文地点。未指定日期省略 day，今晚 today、明晚 tomorrow。依据当地及周边100公里云量、大气透明度、风和视宁度，光污染仅展示。"""
+            return remote("stargazing_image", {"city":city, **({"day":day} if day else {})})
+
         @tool(args_schema=WeatherArgs, return_direct=True)
         def weather_image(city: str, day: str = 'today') -> str:
             """生成指定地点从day当天00:00起连续两天的天气图。city原样填写用户给出的地名及省市限定，陌生地名也交给工具查询，不替换成上级城市。day可填today、tomorrow或北京时间的未来日期YYYY-MM-DD。历史日期用clarify_or_ignore(unsupported_time)。只有未提供地点且无法从上下文确定时才用missing_place。"""
@@ -663,7 +672,7 @@ class Runner:
             return clarify(reason)
 
         from internet_trends import lookup_current_slang
-        tools = [convert_units,convert_previous_result,clarify_or_ignore] if gray else [satellite_video,cloud_video,pm25_video,precipitation_video,temperature_video,wind_video,weather_image, air_quality_image, radar_image, radar_catalog, convert_units, convert_previous_result, living_cost_budget, openai_service_status, clarify_or_ignore]
+        tools = [convert_units,convert_previous_result,clarify_or_ignore] if gray else [satellite_video,cloud_video,pm25_video,precipitation_video,temperature_video,wind_video,weather_image, stargazing_image, air_quality_image, radar_image, radar_catalog, convert_units, convert_previous_result, living_cost_budget, openai_service_status, clarify_or_ignore]
         if policy.get('enabled') and isinstance(packet.get('context'),dict) and packet['context'].get('social'):tools.append(lookup_current_slang)
         if full:
             @tool(args_schema=ProviderStatusArgs,return_direct=True)
