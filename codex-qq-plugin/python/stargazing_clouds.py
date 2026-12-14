@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PIL import Image
 from stargazing_score import H
+from weather_palette import CLOUD_COVER
 
 CACHE = Path(".private/stargazing/grids")
 DOMAINS = (("ecmwf_ifs", "IFS"), ("ncep_gfs013", "GFS"))
@@ -149,21 +150,9 @@ def square_mean(field):
 
 
 def heatmap(field, size):
-    """Use the same colour key across both halves and the whole-night detail."""
+    """Interpolate cloud percentages before applying the animated forecast scale."""
     import numpy as np
 
-    levels = [0, 8, 20, 40, 60, 80, 100]
-    palette = np.array(
-        [
-            (10, 22, 45),
-            (19, 44, 78),
-            (33, 77, 124),
-            (63, 127, 168),
-            (121, 176, 202),
-            (191, 217, 230),
-            (249, 251, 252),
-        ]
-    )
-    rgb = np.stack([np.interp(field, levels, c) for c in palette.T], axis=-1)
-    with Image.fromarray(rgb.round().astype("uint8")) as im:
-        return im.resize((size, size), Image.Resampling.BILINEAR)
+    with Image.fromarray(np.asarray(field, dtype=np.float32)) as raw:
+        with raw.resize((size, size), Image.Resampling.BILINEAR) as scaled:
+            return Image.fromarray(CLOUD_COVER.rgba(scaled)[..., :3])

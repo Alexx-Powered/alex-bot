@@ -244,6 +244,27 @@ class StargazingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cl.time_weights(axis, T - H, T + H)
 
+    def test_cloud_grid_matches_animated_forecast_after_interpolation(self):
+        from weather_video import forecast_map
+
+        grid = np.array([[0, 25, 100], [98, 50, 95], [10, 75, 0]], dtype=np.float32)
+        with Image.fromarray(grid) as raw, forecast_map("cloud_cover", raw) as video:
+            with cl.heatmap(grid, video.width) as tile:
+                np.testing.assert_array_equal(np.asarray(tile), np.asarray(video))
+
+    def test_whole_night_maps_mean_percentage_before_coloring(self):
+        from stargazing_card import xy
+        from weather_video import forecast_rgb
+
+        report = {"place": POINT, "night": (T, T + H, T + 2 * H)}
+        halves = np.zeros((2, 8, 8), dtype=np.float32)
+        halves[1] = 100
+        png = whole_night(report, {"source": "IFS", "mean": halves})
+        with Image.open(io.BytesIO(png)) as image:
+            # Sample away from the distance rings and observation marker.
+            color = tuple(forecast_rgb("cloud_cover", 50))
+            self.assertEqual(image.getpixel(xy(110, 200)), color)
+
     def test_one_model_missing_cloud_map_and_nearest_roundoff(self):
         r = {
             "night": (T, T + H, T + 2 * H),

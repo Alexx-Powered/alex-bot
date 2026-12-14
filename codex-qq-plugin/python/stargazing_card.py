@@ -20,6 +20,7 @@ from stargazing_score import (
     night_hours,
     weighted_rows,
 )
+from weather_palette import CLOUD_COVER
 from worker_artifacts import publish
 
 S = 3
@@ -53,7 +54,6 @@ PALETTE = (
     "#c77a55",
     "#a55547",
 )
-CLOUD_COLORS = ("#273d59", "#396286", "#548db2", "#92c3da", "#def3f7")
 
 
 def pollution(mag):
@@ -75,10 +75,6 @@ def tone(score):
     if score >= 40:
         return "#483735", "#ffba8c"
     return "#442e3c", "#ffacaa"
-
-
-def cloud_tone(value):
-    return CLOUD_COLORS[sum(value >= stop for stop in (10, 25, 50, 75))]
 
 
 def fmt(value, digits=0):
@@ -532,8 +528,9 @@ def timeline(c, top, report):
 
 
 def polar(c, x, y, coverage, area):
-    for ring, bins in enumerate(coverage):
-        for sector, v in enumerate(bins):
+    colors = CLOUD_COVER.rgba(coverage)[..., :3].tolist()
+    for ring, bins in enumerate(colors):
+        for sector, rgb in enumerate(bins):
             r1 = 22 + ring * 12
             r2 = r1 + 11.1
             a = sector * 45 - 90
@@ -542,7 +539,7 @@ def polar(c, x, y, coverage, area):
             path.extend(
                 xy(x + r1 * math.cos(t), y + r1 * math.sin(t)) for t in reversed(theta)
             )
-            c.draw.polygon(path, fill=cloud_tone(v))
+            c.draw.polygon(path, fill=tuple(rgb))
     c.tx(x, y, fmt(area) + "%", 13, INK, True, "mm", 40, True)
     for j, direction in enumerate("北东南西"):
         angle = j * math.pi / 2
@@ -608,12 +605,15 @@ def draw_cloud(c, field, x, y, size, radius_km):
 
 
 def cloud_legend(c, y):
-    c.tx(34, y, "少云", 11, INK)
-    for i, color in enumerate(
-        ("#0a162d", "#132c4e", "#214d7c", "#3f7fa8", "#79b0ca", "#bfd9e6", "#f9fbfc")
-    ):
-        c.box(65 + i * 19, y - 4, 82 + i * 19, y + 4, 1.5, color)
-    c.tx(205, y, "多云", 12, INK)
+    left, width = 76, 264
+    c.tx(34, y - 5, "少云", 12, INK)
+    with Image.fromarray(CLOUD_COVER.table()[None, :, :3]) as ramp:
+        with ramp.resize(xy(width, 8), Image.Resampling.NEAREST) as strip:
+            c.image.paste(strip, xy(left, y - 9))
+    for pct in (0, 25, 50, 75, 100):
+        x = left + width * pct / 100
+        c.tx(x, y + 10, f"{pct}%", 11, MUTED, anchor="mm", mono=True)
+    c.tx(355, y - 5, "多云", 12, INK)
     c.draw.ellipse(xy(432, y - 3, 438, y + 3), fill="#ffcc74")
     c.tx(484, y, "观测点", 12, MUTED, False, "rm")
 
@@ -663,7 +663,7 @@ def cloud_card(c, top, report, clouds):
         c.tx(
             260,
             top + 340,
-            "网格图暂缺，改用分区统计。颜色越浅，云量越多。",
+            "网格图暂缺，改用分区统计。黄褐色少云，灰白色多云。",
             12,
             MUTED,
             False,
@@ -865,8 +865,8 @@ def whole_night(report, clouds):
         q = side // 4
         field = clouds["mean"].mean(axis=0)[q:-q, q:-q]
         draw_cloud(c, field, 22, 122, 476, 50)
-        cloud_legend(c, 620)
-        c.line(24, 638, 496, 638, LIGHT)
+        cloud_legend(c, 618)
+        c.line(24, 640, 496, 640, LIGHT)
         c.tx(24, 655, "整夜平均云量预报", 11.5, MUTED)
         c.tx(496, 655, clouds["source"] + "  /  Open-Meteo", 11.5, MUTED, False, "rm")
         with io.BytesIO() as buf:
