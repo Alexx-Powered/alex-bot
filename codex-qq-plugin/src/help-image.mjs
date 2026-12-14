@@ -65,6 +65,7 @@ export function prepareHelpContent({features = {}, words = [], privateChat = fal
   const weather = WEATHER_TOOLS.filter(t=>enabled(t.feature)&&!hiddenWeatherTools.has(t.tool)).flatMap(t=>{
     const command=weatherLabels[t.tool]?.command || t.command;
     const rows=[{command:prefix()+command,tag:weatherLabels[t.tool]?.tag || t.title}];
+    if(t.tool==='stargazing_image') rows.push({command:prefix()+'发 观星云图 珠峰大本营',tag:'整夜平均云量'});
     if(t.tool==='weather_image') rows.push(
       {command:prefix()+'发 晚霞 北京',tag:'北京、天津'},
       {command:prefix()+'发 朝霞 天津',tag:'北京、天津 · 手动查询'},

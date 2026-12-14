@@ -1,6 +1,7 @@
 """Short-lived, site-scoped forecast data. No arbitrary URLs or paths from chat."""
 
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -17,7 +18,9 @@ from stargazing_score import (
     MODELS,
     TZ,
     H,
+    astronomical_night,
     cloud_risk,
+    half_conditions,
     night_hours,
     score_hour,
     seeing_at,
@@ -298,7 +301,8 @@ def forecast(place, now, day=None):
     lat, lon = place["latitude"], place["longitude"]
     if not number(lat, -90, 90) or not number(lon, -180, 180):
         raise ValueError("LOCATION_NOT_FOUND")
-    hours = night_hours(now, lat, lon, day)
+    bounds = astronomical_night(now, lat, lon, day)
+    hours = night_hours(bounds)
     if not hours:
         raise ValueError("STAR_NO_NIGHT")
     grid = list(sites(lat, lon))
@@ -322,7 +326,11 @@ def forecast(place, now, day=None):
             )
     if all(r.get("score") is None for r in rows):
         raise ValueError(rows[0]["error"])
-    result = summarize(rows)
+    result = summarize(rows, bounds, now)
+    result["night"] = bounds
+    result["halves"] = [
+        half_conditions(rows, a, b) for a, b in itertools.pairwise(bounds)
+    ]
     result.update(place=place, issued=now.astimezone(TZ))
     try:
         result["light"] = sky_brightness(lat, lon)

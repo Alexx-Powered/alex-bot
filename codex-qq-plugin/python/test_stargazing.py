@@ -6,11 +6,13 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
+import numpy as np
+import stargazing_clouds as cl
 import stargazing_data as d
 import stargazing_score as s
 from fixed_commands import parse
 from PIL import Image
-from stargazing_card import pollution, render
+from stargazing_card import pollution, render, whole_night
 
 T = datetime(2026, 12, 14, 19, tzinfo=s.TZ)
 H = s.H
@@ -169,17 +171,101 @@ class StargazingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "STALE"):
             d.seeing_response(obj, T + 24 * H)
 
-    def test_complete_dark_hours_and_remaining_window(self):
-        hours = s.night_hours(T - 7 * H, 40, 116)
-        self.assertEqual(hours[0], T)
-        self.assertTrue(
-            all(s.solar_altitude(x, 40, 116) <= -18 for t in hours for x in (t, t + H))
+    def test_astronomical_night_edges_geometric_sun_and_equal_halves(self):
+        lat, lon = 28.1940284, 86.8261083
+        night = s.astronomical_night(T - 7 * H, lat, lon)
+        start, mid, end = night
+        # Astronomy Engine 2.1.19 SearchAltitude(-18), 2026-12-14.
+        self.assertLess(
+            abs(
+                (
+                    start - datetime(2026, 12, 14, 20, 42, 12, tzinfo=s.TZ)
+                ).total_seconds()
+            ),
+            5,
         )
-        self.assertEqual(s.night_hours(T + H * 5.1, 40, 116)[0], T + 6 * H)
-        self.assertEqual(s.night_hours(T, 40, 116, "tomorrow")[0], T + 24 * H)
-        self.assertFalse(
-            s.night_hours(datetime(2026, 6, 21, 12, tzinfo=s.TZ), 70, 116, "today")
+        self.assertLess(
+            abs((end - datetime(2026, 12, 15, 7, 32, 47, tzinfo=s.TZ)).total_seconds()),
+            5,
         )
+        self.assertLess(abs(((mid - start) - (end - mid)).total_seconds()), 0.001)
+        for event in (start, end):
+            self.assertAlmostEqual(s.solar_altitude(event, lat, lon), -18, places=3)
+        self.assertLess(s.solar_altitude(mid, lat, lon), -18)
+        self.assertGreater(s.solar_altitude(start - H / 60, lat, lon), -18)
+        self.assertGreater(s.solar_altitude(end + H / 60, lat, lon), -18)
+        hours = s.night_hours(night)
+        self.assertEqual((hours[0].hour, hours[-1].hour), (20, 7))
+        self.assertAlmostEqual(
+            sum(s.overlap(t, start, end) for t in hours), (end - start) / H
+        )
+        for t in hours:
+            self.assertAlmostEqual(
+                s.overlap(t, start, mid) + s.overlap(t, mid, end),
+                s.overlap(t, start, end),
+            )
+        self.assertEqual(s.astronomical_night(T + 6 * H, lat, lon), night)
+        self.assertEqual(s.astronomical_night(T, lat, lon, "tomorrow")[0].day, 15)
+        for m in (6, 12):
+            self.assertIsNone(
+                s.astronomical_night(
+                    datetime(2026, m, 21, 12, tzinfo=s.TZ), 89, 116, "today"
+                )
+            )
+
+    def test_short_edges_are_duration_weighted_and_never_recommend_the_past(self):
+        rows = [
+            {"time": T + i * H, "score": v} for i, v in enumerate((0, 90, 90, 90, 90))
+        ]
+        spans = (T + 0.75 * H, T + 2.5 * H, T + 4.25 * H)
+        result = s.summarize(rows, spans, T + 1.5 * H)
+        self.assertEqual(result["best"], (T + 1.5 * H, T + 3.5 * H))
+        self.assertEqual(result["score"], 87)
+        self.assertIsNone(s.summarize(rows, spans, T + 3 * H)["best"])
+        self.assertEqual(s.summarize(rows, spans, T + 3 * H)["score"], result["score"])
+        rows[0]["score"] = None
+        self.assertIsNotNone(s.summarize(rows, spans)["score"])
+        rows[1]["score"] = None
+        self.assertIsNone(s.summarize(rows, spans)["score"])
+
+    def test_averaging_uses_partial_integrals_not_maximum_or_snapshot(self):
+        axis = [T + i * H for i in range(5)]
+        frames = np.broadcast_to(np.arange(5)[:, None, None] * 25, (5, 4, 4)).copy()
+        spans = (T + 0.5 * H, T + 2 * H, T + 3.5 * H)
+        mean = cl.composite(frames, axis, spans)
+        self.assertAlmostEqual(float(mean[0, 0, 0]), 31.25, places=4)
+        self.assertAlmostEqual(float(mean[1, 0, 0]), 68.75, places=4)
+        weights = cl.time_weights(axis, spans[0], spans[2])
+        np.testing.assert_allclose(
+            mean.mean(axis=0), np.tensordot(weights, frames, axes=(0, 0)), rtol=1e-6
+        )
+        with self.assertRaises(ValueError):
+            cl.time_weights([T, T + H * 2], T, T + H * 2)
+        with self.assertRaises(ValueError):
+            cl.time_weights(axis, T - H, T + H)
+
+    def test_one_model_missing_cloud_map_and_nearest_roundoff(self):
+        r = {
+            "night": (T, T + H, T + 2 * H),
+            "issued": T,
+            "rows": [{"time": T}, {"time": T + H}],
+            "place": POINT,
+        }
+        cube = np.full((3, cl.SIDE, cl.SIDE), 100.00001, dtype="float32")
+        with patch.object(cl, "fetch_grid", side_effect=[cube, OSError("offline")]):
+            result = cl.night_clouds(r)
+        self.assertEqual(result["source"], "IFS")
+        self.assertAlmostEqual(cl.square_mean(result["mean"][0]), 100)
+        with patch.object(cl, "fetch_grid", side_effect=[cube, np.zeros_like(cube)]):
+            two = cl.night_clouds(r)
+        np.testing.assert_allclose(two["mean"], 65)
+        with patch.object(cl, "fetch_grid", side_effect=OSError("offline")):
+            self.assertIsNone(cl.night_clouds(r))
+        with self.assertRaisesRegex(ValueError, "STAR_CLOUD_MAP"):
+            whole_night(r, None)
+        with Image.open(io.BytesIO(whole_night(r, result))) as image:
+            self.assertEqual(image.width, 1560)
+            image.verify()
 
     def test_no_gaps_or_lone_hour_recommendation(self):
         def report(vals):
@@ -249,7 +335,10 @@ class StargazingTests(unittest.TestCase):
         self.assertEqual([r.pop("light") for r in reports], [16.5, 21.99, None])
         self.assertEqual(reports[0], reports[1])
         self.assertEqual(reports[1], reports[2])
-        self.assertEqual(reports[0]["rows"][0]["score"], 100)
+        at = {r["time"]: r["score"] for r in reports[0]["rows"]}
+        # The partial first hour now includes precipitation ending at 19:00.
+        self.assertEqual(at[T - H], 0)
+        self.assertEqual(at[T], 100)
         with Image.open(io.BytesIO(render({**reports[0], "light": None}))) as im:
             self.assertEqual(im.width, 1560)
             self.assertGreater(im.height, im.width * 2)
@@ -288,3 +377,8 @@ class StargazingTests(unittest.TestCase):
         )
         self.assertEqual(parse("观星指数", T.date())[1]["reason"], "missing_place")
         self.assertIsNone(parse("观星指数是什么", T.date()))
+        for command in ("发 观星云图 珠峰大本营", "珠峰大本营的观星云图"):
+            self.assertEqual(
+                parse(command, T.date()),
+                ("stargazing_image", {"city": "珠峰大本营", "view": "clouds"}),
+            )

@@ -14,7 +14,7 @@ def execute(name, args, packet, performance, grant):
     if name == "stargazing_image":
         from stargazing_card import stargazing_card
         now = datetime.fromisoformat(packet["now"].replace("Z","+00:00")) if packet.get("now") else datetime.now(timezone.utc)
-        return stargazing_card(args["city"], args.get("day"), packet["id"], now)
+        return stargazing_card(args["city"], args.get("day"), packet["id"], now, args.get("view","summary"))
     if name == "weather_image":
         from static_weather_card import static_weather_card
         now = datetime.fromisoformat(packet["now"].replace("Z","+00:00")) if packet.get("now") else datetime.now(timezone.utc)
@@ -46,7 +46,8 @@ def error_reply(name, error):
         return "有多个同名地点，请补充省市，例如「发 观星指数 北京朝阳区」。"
     if name == "stargazing_image" and reason != "LOCATION_SOURCE_UNAVAILABLE":
         return {
-            "STAR_NO_NIGHT": "所选夜间没有剩余的完整天文黑夜时段，暂不评分。",
+            "STAR_NO_NIGHT": "所选日期没有完整的一对天文昏影终和晨光始，暂不提供夜间评分。",
+            "STAR_CLOUD_MAP": "整夜云量网格暂不可用，可以改发「观星指数 地点」查看时段建议。",
             "STAR_CLOUD_GAP": "方圆 100 公里的云量资料不全，暂不提供观星评分。",
             "STAR_AIR_GAP": "PM2.5 和气溶胶资料不全，暂不提供观星评分。",
             "STAR_POINT_GAP": "当地逐时气象资料不全，暂不提供观星评分。",

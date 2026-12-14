@@ -72,7 +72,17 @@ def solar_altitude(t, lat, lon):
     ra = atan2(cos(e) * sin(lng), cos(lng))
     dec = asin(sin(e) * sin(lng))
     angle = (
-        radians((utc.hour + utc.minute / 60 + utc.second / 3600 - 12) * 15 + lon + q)
+        radians(
+            (
+                utc.hour
+                + utc.minute / 60
+                + (utc.second + utc.microsecond / 1e6) / 3600
+                - 12
+            )
+            * 15
+            + lon
+            + q
+        )
         - ra
     )
     phi = radians(lat)
@@ -81,34 +91,106 @@ def solar_altitude(t, lat, lon):
     )
 
 
-def night_hours(now, lat, lon, day=None):
-    """Use the requested evening or the remaining night. Report all times in UTC+8."""
+def astronomical_night(now, lat, lon, day=None):
+    """Crossings of the Sun's geometric centre at -18°, without horizon refraction."""
     if now.tzinfo is None or day not in (None, "today", "tomorrow"):
         raise ValueError("STAR_DATE")
     now = now.astimezone(TZ)
-    anchor = (
-        now.replace(hour=12, minute=0, second=0, microsecond=0)
-        + round(8 - lon / 15) * H
-    )
+    noon = now.replace(hour=12, minute=0, second=0, microsecond=0) + (8 - lon / 15) * H
 
-    def hours(offset):
-        start = anchor + offset * 24 * H
-        return [
-            t
-            for j in range(24)
-            if (t := start + j * H) >= now
-            and all(solar_altitude(t + x * H, lat, lon) <= -18 for x in (0, 0.5, 1))
-        ]
+    def height(t):
+        return solar_altitude(t, lat, lon) + 18
+
+    def bisect(a, b):
+        rising = height(a) < 0
+        while (b - a).total_seconds() > 0.1:
+            mid = a + (b - a) / 2
+            if (height(mid) < 0) == rising:
+                a = mid
+            else:
+                b = mid
+        return a + (b - a) / 2
+
+    def boundaries(base):
+        # Find solar midnight even when the dark interval is shorter than an hour.
+        left, right = base + 10 * H, base + 14 * H
+        for _ in range(25):
+            step = (right - left) / 3
+            if height(left + step) < height(right - step):
+                right -= step
+            else:
+                left += step
+        low = left + (right - left) / 2
+        if height(low) >= 0 or height(base) <= 0 or height(base + 24 * H) <= 0:
+            return None
+        dusk = bisect(base, low)
+        dawn = bisect(low, base + 24 * H)
+        return dusk, dusk + (dawn - dusk) / 2, dawn
 
     if day:
-        return hours(int(day == "tomorrow"))
-    # The most recent solar noon need not lie on today's civil date.
+        return boundaries(noon + 24 * H * int(day == "tomorrow"))
     for offset in (-1, 0, 1):
-        if anchor + offset * 24 * H > now + 24 * H:
+        base = noon + offset * 24 * H
+        if base > now + 24 * H:
             break
-        if rows := hours(offset):
-            return rows
-    return []
+        spans = boundaries(base)
+        if spans and spans[2] > now:
+            return spans
+    return None
+
+
+def night_hours(bounds):
+    """All forecast cells intersecting the night, including fractional edge hours."""
+    if not bounds:
+        return []
+    dusk, _, dawn = bounds
+    t = dusk.replace(minute=0, second=0, microsecond=0)
+    hours = []
+    while t < dawn:
+        hours.append(t)
+        t += H
+    return hours
+
+
+def overlap(t, start, end):
+    return max(0.0, (min(t + H, end) - max(t, start)) / H)
+
+
+def weighted_rows(rows, start, end):
+    return [
+        (r, dt)
+        for r in rows
+        if r.get("score") is not None and (dt := overlap(r["time"], start, end)) > 0
+    ]
+
+
+def half_conditions(rows, start, end):
+    covered = weighted_rows(rows, start, end)
+    duration = sum(w for _, w in covered)
+    if duration < 0.75 * ((end - start) / H):
+        return None
+
+    def average(value):
+        pairs = [(v, w) for row, w in covered if (v := value(row)) is not None]
+        hours = sum(w for _, w in pairs)
+        if hours < 0.75 * ((end - start) / H):
+            return None
+        return sum(v * w for v, w in pairs) / hours
+
+    return {
+        "score": average(lambda r: r["score"]),
+        "area": average(lambda r: r["cloud"]["area"]),
+        "risk": average(lambda r: r["cloud"]["risk"]),
+        "transparency": average(lambda r: r["transparency"]),
+        "seeing": average(lambda r: r["seeingScore"]),
+        "wind": average(lambda r: r["windScore"]),
+        "dew": average(lambda r: r["dewScore"]),
+        "maxGust": max(r["met"]["gust"] for r, _ in covered),
+        "wet": any(
+            r["reason"] in ("降水或雷暴", "浓雾或低能见度", "降水概率高", "有降水风险")
+            for r, _ in covered
+        ),
+    }
 
 
 def sites(lat, lon):
@@ -306,36 +388,53 @@ def score_hour(c, v):
     }
 
 
-def summarize(rows):
+def summarize(rows, bounds=None, now=None):
     valid = [r for r in rows if r.get("score") is not None]
-    pairs = []
-    for a, b in itertools.pairwise(rows):
-        if (
-            a.get("score") is None
-            or b.get("score") is None
-            or b["time"] != a["time"] + H
-        ):
-            continue
-        scores = a["score"], b["score"]
-        pairs.append((0.6 * min(scores) + 0.4 * mean(scores), a, b))
     if not valid:
         raise ValueError("STAR_NO_DATA")
-    result = {
-        "rows": rows,
-        "count": len(valid),
-        "score": None,
-        "best": None,
-        "focus": max(valid, key=lambda r: r["score"]),
-    }
-    if pairs and len(valid) >= 0.75 * len(rows):
-        value = max(p[0] for p in pairs)
-        eligible = [p for p in pairs if min(p[1]["score"], p[2]["score"]) >= 60]
-        _, a, b = max(eligible or pairs, key=lambda p: p[0])
-        if eligible:
-            result["best"] = (a["time"], b["time"] + H)
-        result["score"] = floor(
-            0.60 * value + 0.40 * mean(r["score"] for r in valid) + 0.5
-        )
-        result["windowScore"] = value
-        result["focus"] = max((a, b), key=lambda r: r["score"])
+    start, end = (
+        (bounds[0], bounds[2]) if bounds else (rows[0]["time"], rows[-1]["time"] + H)
+    )
+    result = {"rows": rows, "count": len(valid), "score": None, "best": None}
+    all_hours = weighted_rows(rows, start, end)
+    covered = sum(w for _, w in all_hours)
+    if covered < 0.75 * ((end - start) / H) or end - start < 2 * H:
+        return result
+
+    # For piecewise hourly conditions the optimum can start or finish on
+    # an hourly edge, or touch a twilight boundary or the query time.
+    def windows(after):
+        possible = {after, end - 2 * H}
+        for r in rows:
+            possible.update((r["time"] - 2 * H, r["time"], r["time"] + H))
+        for t in sorted(possible):
+            if t < after or t + 2 * H > end:
+                continue
+            pairs = weighted_rows(rows, t, t + 2 * H)
+            if sum(w for _, w in pairs) < 2 - 1e-9:
+                continue
+            minimum = min(r["score"] for r, _ in pairs)
+            quality = 0.6 * minimum + 0.4 * sum(r["score"] * w for r, w in pairs) / 2
+            yield t, quality, minimum
+
+    peak = max((value for _, value, _ in windows(start)), default=None)
+    if peak is None:
+        return result
+    result["windowScore"] = peak
+    result["score"] = floor(
+        0.6 * peak + 0.4 * sum(r["score"] * w for r, w in all_hours) / covered + 0.5
+    )
+    # The headline covers the whole night. Never recommend a past window.
+    after = start
+    if now and now > start:
+        after = now.astimezone(TZ).replace(second=0, microsecond=0)
+        if after < now:
+            after += timedelta(minutes=1)
+    choice = max(
+        ((t, value) for t, value, minimum in windows(after) if minimum >= 60),
+        key=lambda p: p[1],
+        default=None,
+    )
+    if choice:
+        result["best"] = (choice[0], choice[0] + 2 * H)
     return result

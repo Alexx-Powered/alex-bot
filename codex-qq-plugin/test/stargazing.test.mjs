@@ -17,6 +17,7 @@ test('stargazing appears once in private and group help only with weather permis
       const m = prepareHelpContent({ privateChat, features: { weather }, words: ['大肥鱼'] });
       const matches = m.weather.filter((r) => r.command.includes('观星指数'));
       assert.equal(matches.length, Number(weather));
+      assert.equal(m.weather.filter((row) => row.command.includes('观星云图')).length, Number(weather));
       if (weather) assert.equal(matches[0].command, (privateChat ? '' : '大肥鱼 ') + '发 观星指数 北京延庆');
     }
   }
@@ -63,10 +64,14 @@ test('real LangChain stargazing route preserves optional day, permissions and in
   const first = await agent.handle('发 观星指数 北京延庆', ctx);
   assert.equal(first.requiredFeature, 'weather');
   assert.equal((await first[deferredMedia]()).image.mimeType, 'image/png');
+  const sky = await agent.handle('发 观星云图 珠峰大本营', ctx);
+  assert.equal(sky.requiredFeature, 'weather');
+  assert.equal((await sky[deferredMedia]()).image.mimeType, 'image/png');
   const later = await agent.handle('发 观星指数 北京延庆 明晚', ctx);
   assert.equal(await later[deferredMedia](), null);
   assert.deepEqual(jobs, [
     { name: 'stargazing_image', args: { city: '北京延庆' } },
+    { name: 'stargazing_image', args: { city: '珠峰大本营', view: 'clouds' } },
     { name: 'stargazing_image', args: { city: '北京延庆', day: 'tomorrow' } },
   ]);
   const disabled = await agent.handle('发 观星指数 北京延庆', {
@@ -74,5 +79,5 @@ test('real LangChain stargazing route preserves optional day, permissions and in
     features: { ...ctx.features, weather: false },
   });
   assert.equal(disabled?.[deferredMedia], undefined);
-  assert.equal(jobs.length, 2);
+  assert.equal(jobs.length, 3);
 });

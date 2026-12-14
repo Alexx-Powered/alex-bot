@@ -80,6 +80,7 @@ ForecastDay = Annotated[str, Field(pattern=r"^(?:today|tomorrow|\d{4}-\d{2}-\d{2
 
 class StargazingArgs(CityArgs):
     day: Literal["today","tomorrow"] | None = None
+    view: Literal["summary","clouds"] = "summary"
 
 
 class ForecastVideoArgs(CityArgs):
@@ -576,9 +577,9 @@ class Runner:
             return remote('temperature_video', {'city':city, **({'day':day} if day else {}), **({'hours':48} if hours==48 else {})})
 
         @tool(args_schema=StargazingArgs, return_direct=True)
-        def stargazing_image(city: str, day: str | None = None) -> str:
-            """查询某地观星指数、适合看星星的时间、星空摄影天气。city 用原文地点。未指定日期省略 day，今晚 today、明晚 tomorrow。依据当地及周边100公里云量、大气透明度、风和视宁度，光污染仅展示。"""
-            return remote("stargazing_image", {"city":city, **({"day":day} if day else {})})
+        def stargazing_image(city: str, day: str | None = None, view: str="summary") -> str:
+            """查询某地观星指数、适合看星星的时间、星空摄影天气。city 用原文地点。未指定日期省略 day，今晚 today、明晚 tomorrow。默认 summary 含天文昏影终至晨光始、前后半夜云图和观星建议。明确要求整夜平均观星云图用 clouds。评分考虑周边100公里云量、透明度、风和视宁度，光污染仅展示。"""
+            return remote("stargazing_image", {"city":city, **({"day":day} if day else {}), **({"view":"clouds"} if view=="clouds" else {})})
 
         @tool(args_schema=WeatherArgs, return_direct=True)
         def weather_image(city: str, day: str = 'today') -> str:

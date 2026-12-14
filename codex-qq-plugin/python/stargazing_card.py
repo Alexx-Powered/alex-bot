@@ -1,15 +1,25 @@
-"""Long, phone-readable observing report. Polar plots are charts of model samples."""
+"""Observing guide with an exact twilight interval and time-weighted cloud fields."""
 
 import io
+import itertools
 import math
 import random
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from render_fonts import font_path
+from stargazing_clouds import heatmap, night_clouds, square_mean
 from stargazing_data import forecast
-from stargazing_score import AREA, SEEING_LABELS, H, grade
+from stargazing_score import (
+    TZ,
+    H,
+    astronomical_night,
+    grade,
+    night_hours,
+    weighted_rows,
+)
 from worker_artifacts import publish
 
 S = 3
@@ -334,11 +344,49 @@ def sky_art(c, top):
         c.image.paste(sky, xy(14, top), mask)
 
 
+def minute(when):
+    return (when + timedelta(seconds=30)).replace(second=0, microsecond=0)
+
+
+def clock(t):
+    return minute(t).strftime("%H:%M")
+
+
+def verdict(report):
+    halves = report["halves"]
+    incomplete = any(r.get("missing") or r.get("score") is None for r in report["rows"])
+    if incomplete:
+        return "部分预报缺失，建议临近时复查"
+    a, b = halves
+    if not a or not b:
+        return "可用预报时段有限"
+    if a["wet"] and b["wet"]:
+        return "有雨雪或雾的风险，留意临近预报"
+    if a["risk"] > 55 and b["risk"] > 55:
+        return "云层遮挡较多，晴空难以持续"
+    if b["score"] - a["score"] >= 5:
+        if b["area"] + 8 < a["area"]:
+            return "后半夜云量减少，观测条件更好"
+        return "后半夜观星条件更好"
+    if a["score"] - b["score"] >= 5:
+        if a["area"] + 8 < b["area"]:
+            return "后半夜云量增多，前半夜更好"
+        return "前半夜观星条件更好"
+    if max(a["maxGust"], b["maxGust"]) >= 10:
+        return "阵风较强，长曝光容易受影响"
+    if min(a["dew"], b["dew"]) < 55:
+        return "空气湿度较高，留意结露"
+    if min(a["transparency"], b["transparency"]) < 65:
+        return "通透度偏低，暗星较难辨认"
+    if min(a["score"], b["score"]) >= 70:
+        return "整夜观测条件较稳定"
+    return "观测条件有波动，留意短时来云"
+
+
 def overview(c, report):
-    rows = report["rows"]
     score = report["score"]
     best = report["best"]
-    start, end = rows[0]["time"], rows[-1]["time"] + H
+    start, _, end = map(minute, report["night"])
     name = report["place"]["name"].split("·")
     c.tx(18, 22, "亚历克斯  /  观星天气", 12, MUTED, True)
     c.tx(
@@ -351,11 +399,11 @@ def overview(c, report):
         "rm",
     )
     c.tx(17, 59, name[-1] + " · 观星指数", 27, INK, True, limit=486)
-    c.tx(18, 91, " · ".join(name[:-1]) or "天文夜观测时段", 12.5, MUTED, limit=270)
+    c.tx(18, 91, " · ".join(name[:-1]) or "观星天气预报", 12.5, MUTED, limit=270)
     c.tx(
         502,
         91,
-        f"{start:%H:%M} — {'次日 ' if end.date() != start.date() else ''}{end:%H:%M}  北京时间",
+        "北京时间  ·  UTC+8",
         12.5,
         MUTED,
         False,
@@ -379,6 +427,7 @@ def overview(c, report):
     c.tx(139, top + 81, "/100", 13, soft, False, "rm", mono=True)
     c.line(159, top + 23, 159, top + 95, "#4b6288", 0.8)
     if best:
+        best = tuple(map(minute, best))
         label = "推荐观星时段" + ("  ·  次日" if best[0].date() != start.date() else "")
         window = f"{best[0]:%H:%M}–{best[1]:%H:%M}"
         if best[0].date() != best[1].date():
@@ -398,7 +447,13 @@ def overview(c, report):
         c.tx(
             181,
             top + 85,
-            "没有连续两小时达到 60 分" if score is not None else "完整的逐时预报不足",
+            (
+                "余下时间不足两小时"
+                if end - report["issued"] < 2 * H
+                else "没有连续两小时达到 60 分"
+            )
+            if score is not None
+            else "可用时段不足",
             12.5,
             soft,
         )
@@ -412,112 +467,68 @@ def overview(c, report):
         "#f8d997" if score is not None and score >= 70 else "#f8ebe0",
     )
     c.tx(62, top + 123, label, 14, "#48361d", True, "mm")
-    valid = [r for r in rows if r["score"] is not None]
-    first = valid[0]
-    last = valid[-1]
-    focus = report["focus"]
-    if len(valid) < len(rows) or any(r["missing"] for r in valid):
-        summary = "部分资料缺失，评分已作限制"
-    elif focus["reason"]:
-        summary = focus["reason"] + "，观星条件受限"
-    elif any((r["cloud"]["difference"] or 0) >= 35 for r in valid):
-        summary = "云量预报分歧较大，出发前复查云图"
-    elif last["cloud"]["area"] + 12 < first["cloud"]["area"]:
-        summary = f"周边云量从 {fmt(first['cloud']['area'])}% 降至 {fmt(last['cloud']['area'])}%"
-    elif first["cloud"]["area"] + 12 < last["cloud"]["area"]:
-        summary = "后半夜周边云量增多"
-    elif focus["cloud"]["risk"] > 40:
-        summary = "云层遮挡较多，观测可能中断"
-    elif focus["windScore"] < 70:
-        summary = "阵风较强，留意长曝光抖动"
-    elif focus["dewScore"] < 65:
-        summary = "温度接近露点，镜头易结露或结霜"
-    else:
-        summary = "观测前请留意月光与现场遮挡"
-    c.tx(102, top + 123, summary, 13.5, WHITE, False, limit=270)
+    c.tx(102, top + 123, verdict(report), 13.5, WHITE, False, limit=268)
 
 
-def hourly_table(c, top, rows, best):
-    h = 141 + 33 * len(rows)
-    c.card(top, h, "01", "逐时观星条件", "每行代表接下来 1 小时")
-    xs = (63, 132, 221, 319, 399, 464)
-    c.box(28, top + 53, 492, top + 99, 8, "#223450")
-    for x, key, unit in zip(
-        xs,
-        ("时刻", "评分", "头顶云量", "周边云量", "阵风", "气温"),
-        ("北京时间", "0–100", "IFS / GFS · %", "100 km · %", "m/s", "°C"),
-    ):
-        c.tx(x, top + 67, key, 13, INK, True, "mm")
-        c.tx(x, top + 86, unit, 10.5, MUTED, False, "mm")
-    for i, r in enumerate(rows):
-        t = r["time"]
-        y = top + 117 + 33 * i
-        recommended = best and best[0] <= t < best[1]
-        if recommended:
-            c.box(28, y - 16, 492, y + 16, 5, "#1d3a4a")
-            c.box(28, y - 14, 31, y + 14, 1.5, TEAL)
-        elif i % 2:
-            c.box(28, y - 16, 492, y + 16, 4, "#1a2a43")
-        if i and t.hour == 0:
-            c.line(29, y - 16, 491, y - 16, "#435b77")
-        c.tx(
-            xs[0],
-            y,
-            f"{t:%H:%M}",
-            14,
-            TEAL if recommended else INK,
-            True,
-            "mm",
-            mono=True,
-        )
-        bg, ink = tone(r["score"])
-        c.box(106, y - 12, 158, y + 12, 6, bg)
-        c.tx(xs[1], y, fmt(r["score"]), 15, ink, True, "mm", mono=True)
+def timeline(c, top, report):
+    dusk, mid, dawn = report["night"]
+    minutes = round((dawn - dusk).total_seconds() / 60)
+    duration = f"{minutes // 60} 小时 {minutes % 60:02d} 分"
+    c.card(top, 246, "01", "天文夜", duration)
+    for t, title, x, anchor in [
+        (dusk, "天文昏影终", 35, "lm"),
+        (mid, "夜间中点", 260, "mm"),
+        (dawn, "天文晨光始", 485, "rm"),
+    ]:
+        c.tx(x, top + 65, title, 13, MUTED, anchor=anchor)
+        c.tx(x, top + 91, clock(t), 21, INK, True, anchor, mono=True)
+    x0, x1 = 36, 484
+    y0 = top + 185
+
+    def px(u):
+        return x0 + (x1 - x0) * ((u - dusk) / (dawn - dusk))
+
+    for x in [x0, (x0 + x1) / 2, x1]:
+        for y in range(top + 112, y0, 6):
+            c.line(x, y, x, y + 2, "#455b79", 0.7)
+    c.line(x0, y0, x1, y0, "#40536d")
+    for r in report["rows"]:
+        a = max(dusk, r["time"])
+        b = min(dawn, r["time"] + H)
+        left, right = px(a), px(b)
+        margin = min((right - left) / 6, 2)
+        bottom = y0 - 2
         if r["score"] is None:
-            c.tx(xs[2], y, "资料不全", 12, MUTED, False, "mm")
+            if right - left > 10:
+                c.tx((left + right) / 2, bottom - 20, "—", 11, MUTED, False, "mm")
             continue
-        cl = r["cloud"]
-        met = r["met"]
-        a = cl["pointForecasts"].get("ecmwf_ifs")
-        b = cl["pointForecasts"].get("gfs_seamless")
-        split = a is not None and b is not None and abs(a - b) >= 40
-        c.tx(
-            xs[2],
-            y,
-            fmt(a) + " / " + fmt(b),
-            13.5,
-            "#ffc07a" if split else INK,
-            split,
-            "mm",
-            92,
-            True,
-        )
-        c.box(286, y - 10, 351, y + 10, 5, "#24354f")
-        n = cl["area"]
-        if n >= 2:
+        score = r["score"]
+        col = "#73dac8" if score >= 70 else "#eac17d" if score >= 55 else "#a47c85"
+        y = bottom - 5 - 0.63 * score
+        if right - left > 1:
             c.box(
-                286,
-                y - 10,
-                286 + 0.65 * n,
-                y + 10,
-                min(4, n * 0.3),
-                "#3a5875" if n < 50 else "#654c40",
+                left + margin,
+                y,
+                right - margin,
+                bottom,
+                min(3, (right - left) / 4),
+                col,
             )
-        c.tx(xs[3], y, fmt(n), 13.5, INK, True, "mm", mono=True)
-        c.tx(xs[4], y, fmt(met["gust"], 1), 13.5, INK, False, "mm", mono=True)
-        c.tx(xs[5], y, fmt(met["temp"], 1), 13.5, INK, False, "mm", 55, True)
-    note = "浅色高亮行为推荐时段。" if best else ""
-    note += "头顶两列为整点预报，周边为该小时平均云量。"
-    if any(
-        abs(max(v) - min(v)) >= 40
-        for r in rows
-        if (v := list(r.get("cloud", {}).get("pointForecasts", {}).values()))
-    ):
-        note = "橙色表示头顶云量相差至少 40 个百分点，模式分歧较大。" + (
-            "浅色高亮行为推荐时段。" if best else ""
-        )
-    c.tx(33, top + h - 21, note, 11.5, MUTED, limit=452)
-    return top + h + 14
+    if report["best"]:
+        a, b = report["best"]
+        c.box(px(a), y0 + 3, px(b), y0 + 6, 1.5, "#ffd794")
+    tick = 2 if dawn - dusk <= 13 * H else 3
+    for r in report["rows"]:
+        t = r["time"]
+        if t.hour % tick == 0 and x0 + 17 < px(t) < x1 - 17:
+            c.tx(px(t), top + 204, t.strftime("%H时"), 10.5, MUTED, False, "mm")
+    c.tx(35, top + 227, "柱越高，观星条件越好", 12, MUTED)
+    if report["best"]:
+        c.line(393, top + 227, 411, top + 227, "#ffd794", 2.5)
+        c.tx(485, top + 227, "推荐时段", 12, "#ffd794", True, "rm")
+    else:
+        c.tx(485, top + 227, "含首尾不足一小时的时段", 11, MUTED, False, "rm")
+    return top + 260
 
 
 def polar(c, x, y, coverage, area):
@@ -546,181 +557,269 @@ def polar(c, x, y, coverage, area):
         )
 
 
-def cloud_card(c, top, valid, focus):
-    c.card(top, 328, "02", "周边云况", "半径 100 km  ·  每圈 25 km")
-    a, b = valid[0], focus
-    if a is b and len(valid) > 1:
-        b = valid[-1]
-    c.line(260, top + 61, 260, top + 246)
-    for x, r in zip((142, 378), (a, b)):
-        if x == 378 and a is b:
-            c.tx(x, top + 140, "其余时段资料不足", 13, MUTED, False, "mm")
-            break
-        t = r["time"]
-        cloud = r["cloud"]
+def draw_cloud(c, field, x, y, size, radius_km):
+    # Local distance guides and a central pin. No geographic or political features.
+    span = round(size * S)
+    with heatmap(field, span) as tile, Image.new("L", (span, span)) as mask:
+        ImageDraw.Draw(mask).rounded_rectangle(
+            (0, 0, span - 1, span - 1), radius=round(11 * S), fill=255
+        )
+        c.image.paste(tile, xy(x, y), mask)
+    c.draw.rounded_rectangle(
+        xy(x, y, x + size, y + size), radius=11 * S, outline="#465b78", width=2
+    )
+    cx, cy = x + size / 2, y + size / 2
+    guide = ImageDraw.Draw(c.image, "RGBA")
+    for r in (0.25 * size, 0.498 * size):
+        guide.ellipse(
+            xy(cx - r, cy - r, cx + r, cy + r), outline=(198, 222, 248, 89), width=2
+        )
+    for k in range(4):
+        angle = k * math.pi / 2
+        for l in range(14, int(size / 2) - 4, 7):
+            guide.line(
+                [
+                    xy(cx + r * math.cos(angle), cy + r * math.sin(angle))
+                    for r in (l, l + 3)
+                ],
+                fill=(213, 236, 255, 84),
+                width=2,
+            )
+    c.draw.ellipse(
+        xy(cx - 7, cy - 7, cx + 7, cy + 7), fill="#0e203b", outline="#fff1c4", width=3
+    )
+    c.draw.ellipse(xy(cx - 3, cy - 3, cx + 3, cy + 3), fill="#ffcc74")
+    # Direction and distance belong to the diagram rather than the data field.
+    c.box(x + 8, y + 8, x + 29, y + 32, 5, "#172941")
+    c.tx(x + 18.5, y + 20, "北", 11, INK, True, "mm")
+    length = size / 4
+    c.box(x + 8, y + size - 24, x + length + 18, y + size - 6, 4, "#15253f")
+    c.tx(
+        x + 13 + length / 2,
+        y + size - 15,
+        f"{radius_km // 2} km",
+        10.5,
+        INK,
+        True,
+        "mm",
+        mono=True,
+    )
+    c.line(x + 13, y + size - 6, x + 13 + length, y + size - 6, WHITE, 1.3)
+
+
+def cloud_legend(c, y):
+    c.tx(34, y, "少云", 11, INK)
+    for i, color in enumerate(
+        ("#0a162d", "#132c4e", "#214d7c", "#3f7fa8", "#79b0ca", "#bfd9e6", "#f9fbfc")
+    ):
+        c.box(65 + i * 19, y - 4, 82 + i * 19, y + 4, 1.5, color)
+    c.tx(205, y, "多云", 12, INK)
+    c.draw.ellipse(xy(432, y - 3, 438, y + 3), fill="#ffcc74")
+    c.tx(484, y, "观测点", 12, MUTED, False, "rm")
+
+
+def cloud_card(c, top, report, clouds):
+    source = (
+        clouds["source"] + "  ·  半径 100 km"
+        if clouds
+        else "81 点分区示意  ·  半径 100 km"
+    )
+    c.card(top, 370, "02", "周边云量预报", source)
+    night = report["night"]
+    for i, (a, b) in enumerate(itertools.pairwise(night)):
+        x = 30 + i * 236
+        t = top + 89
+        c.tx(x + 4, top + 64, ("前半夜", "后半夜")[i], 15, INK, True)
         c.tx(
-            x,
-            top + 62,
-            f"{'次日 ' if t.date() != a['time'].date() else ''}{t:%H:%M} — {t + H:%H:%M}",
+            x + 218,
+            top + 64,
+            clock(a) + "–" + clock(b),
             13,
-            INK,
-            True,
-            "mm",
+            MUTED,
+            False,
+            "rm",
+            mono=True,
         )
-        polar(c, x, top + 162, cloud["coverage"], cloud["area"])
-        means = [
-            sum(a * v for a, v in zip(AREA, bins)) for bins in zip(*cloud["coverage"])
-        ]
-        direction = max(range(8), key=means.__getitem__)
-        label = (
-            "各方向云量均较少"
-            if max(means) < 10
-            else "各方向云量相近"
-            if max(means) - min(means) < 8
-            else ("北", "东北", "东", "东南", "南", "西南", "西", "西北")[direction]
-            + "侧云量最高  "
-            + fmt(means[direction])
-            + "%"
-        )
-        c.tx(x, top + 264, label, 12.5, TEAL, True, "mm")
-    c.tx(34, top + 295, "少云", 11.5, MUTED)
-    c.tx(258, top + 295, "多云", 11.5, MUTED, False, "rm")
-    for i, color in enumerate(CLOUD_COLORS):
-        c.box(68 + i * 32, top + 290, 96 + i * 32, top + 300, 3, color)
-    c.tx(486, top + 295, "中心数值为周边平均云量", 11.5, MUTED, False, "rm")
-    return top + 342
-
-
-def details(c, top, valid, focus):
-    choices = {r["time"]: r for r in (valid[0], valid[-1], focus)}
-    if len(choices) < 3 and len(valid) > 2:
-        mid = min(valid[1:-1], key=lambda r: abs(r["time"].hour))
-        choices[mid["time"]] = mid
-    selected = sorted(choices.values(), key=lambda r: r["time"])
-    labels = [
-        (
-            "视宁度预报",
-            "",
-            lambda v: SEEING_LABELS[v["seeing"] - 1] if v["seeing"] else "—",
-        ),
-        ("AOD 光学厚度", "550 nm", lambda v: fmt(v["aod"], 3)),
-        ("PM2.5", "µg/m³", lambda v: fmt(v["pm"], 1)),
-        ("能见度", "km", lambda v: fmt(v["vis"], 1)),
-        ("风速", "m/s", lambda v: fmt(v["wind"], 1)),
-        ("相对湿度", "%", lambda v: fmt(v["rh"])),
-        ("温度与露点差", "°C", lambda v: fmt(v["spread"], 1)),
-        ("降水概率", "%", lambda v: fmt(v["pop"])),
-    ]
-    c.card(top, 334, "03", "观测条件对比", "高亮列为重点参考时段")
-    c.box(28, top + 49, 492, top + 82, 6, "#223450")
-    c.tx(37, top + 65, "气象指标", 13, MUTED, True)
-    width = 302 / len(selected)
-    for i, r in enumerate(selected):
-        t = r["time"]
-        x = 188 + (i + 0.5) * width
-        active = r is focus
-        if active:
-            c.box(
-                x - width / 2 + 1, top + 49, x + width / 2 - 1, top + 312, 6, "#1d3a4a"
-            )
+        if clouds:
+            draw_cloud(c, clouds["mean"][i], x, t, 224, 100)
+        else:
+            values = weighted_rows(report["rows"], a, b)
+            duration = sum(dt for _, dt in values)
+            if report["halves"][i] is None or not duration:
+                c.tx(x + 112, t + 112, "云量资料不足", 13, MUTED, False, "mm")
+                continue
+            means = [
+                [
+                    sum(r["cloud"]["coverage"][k][j] * dt for r, dt in values)
+                    / duration
+                    for j in range(8)
+                ]
+                for k in range(4)
+            ]
+            polar(c, x + 112, t + 112, means, report["halves"][i]["area"])
+    if clouds:
+        cloud_legend(c, top + 341)
+    else:
         c.tx(
-            x,
-            top + 65,
-            f"{'次日 ' if t.date() != valid[0]['time'].date() else ''}{t:%H:%M}",
-            12.5,
-            TEAL if active else INK,
-            True,
-            "mm",
-        )
-        for j, (_, _, func) in enumerate(labels):
-            val = func(r["met"])
-            c.tx(
-                x,
-                top + 97 + 28.5 * j,
-                val,
-                13.5,
-                TEAL if active else INK,
-                active,
-                "mm",
-                width - 6,
-                "″" not in val,
-            )
-    for j, (label, unit, _) in enumerate(labels):
-        y = top + 97 + 28.5 * j
-        c.tx(37, y, label, 13, INK, False, limit=99)
-        c.tx(180, y, unit, 10.5, MUTED, False, "rm")
-        if j < len(labels) - 1:
-            c.line(35, y + 14, 486, y + 14, w=0.65)
-    return top + 348
-
-
-def light_card(c, top, mag):
-    c.card(top, 243, "04", "光污染", "独立参考  ·  不参与气象评分")
-    reading = pollution(mag)
-    if reading is None:
-        c.tx(35, top + 102, "暂无该点的夜空亮度数据", 18, INK, True)
-        c.tx(35, top + 156, "光污染缺测不会改变观星指数或推荐时段。", 13, MUTED)
-        return top + 257
-    i, lpi = reading
-    _, zone, label = ZONES[i]
-    fields = [
-        (102, "波特尔参考等级", zone + " 级区"),
-        (263, "天顶亮度", f"{mag:.2f}"),
-        (419, "光污染指数 LPI", f"{lpi:.2f}"),
-    ]
-    for j, (x, key, value) in enumerate(fields):
-        c.tx(x, top + 67, key, 12.2, MUTED, False, "mm")
-        c.tx(x, top + 99, value, 24, TEAL if j == 0 else INK, True, "mm", 139, j != 0)
-        c.tx(
-            x,
-            top + 127,
-            (label, "mag/arcsec²", "人工光 / 自然光")[j],
-            11.5,
+            260,
+            top + 340,
+            "网格图暂缺，改用分区统计。颜色越浅，云量越多。",
+            12,
             MUTED,
             False,
             "mm",
         )
-        if j < 2:
-            c.line(x + 81, top + 62, x + 81, top + 133)
+    return top + 384
+
+
+def describe(half, key):
+    if not half or half[key] is None:
+        return "资料不足", MUTED
+    n = half[key]
+    if key == "risk":
+        if half["wet"]:
+            return "有雨雪或雾的风险", "#ffb29b"
+        n = 100 - n
+    cuts, labels = {
+        "risk": ((80, 55), ("少云", "时有遮挡", "遮挡明显")),
+        "transparency": ((80, 60), ("通透", "略有影响", "通透度低")),
+        "seeing": ((80, 55), ("稳定", "一般", "抖动明显")),
+        "wind": ((80, 55), ("风小", "留意阵风", "阵风较强")),
+        "dew": ((80, 50), ("风险低", "可能结露", "易结露")),
+    }[key]
+    level = 0 if n >= cuts[0] else 1 if n >= cuts[1] else 2
+    return labels[level], (TEAL, "#f5cf8f", "#ffa7a5")[level]
+
+
+def condition_rows(halves, clouds=None):
+    keys = [
+        ("risk", "云层遮挡"),
+        ("transparency", "大气透明度"),
+        ("seeing", "视宁度"),
+        ("wind", "风力影响"),
+        ("dew", "结露风险"),
+    ]
+    changed = []
+    shared = []
+    if clouds and all(halves):
+        changed.append(
+            (
+                "周边云量",
+                *((fmt(square_mean(field)) + "%", INK) for field in clouds["mean"]),
+            )
+        )
+    for key, title in keys:
+        if key == "wind" and all(halves) and max(h["maxGust"] for h in halves) >= 8:
+            changed.append(
+                (
+                    "最大阵风",
+                    *(
+                        (
+                            fmt(h["maxGust"], 1) + " m/s",
+                            "#f5cf8f" if h["maxGust"] >= 10 else INK,
+                        )
+                        for h in halves
+                    ),
+                )
+            )
+            continue
+        a, b = (describe(h, key) for h in halves)
+        if a != b or a[0] == "资料不足":
+            changed.append((title, a, b))
+        elif key == "risk":
+            shared.append(
+                {
+                    "少云": "少云",
+                    "时有遮挡": "云层时有遮挡",
+                    "遮挡明显": "云层遮挡明显",
+                }.get(a[0], a[0])
+            )
+        elif key == "wind" and a[0] != "风小":
+            shared.append(a[0])
+        else:
+            shared.append(
+                {"transparency": "大气", "seeing": "视宁度", "wind": "", "dew": ""}[key]
+                + a[0]
+                if key != "dew"
+                else {"风险低": "不易结露", "可能结露": "可能结露", "易结露": "易结露"}[
+                    a[0]
+                ]
+            )
+    if not changed:
+        changed = [("周边云量", *((fmt(h["area"]) + "%", INK) for h in halves))]
+    return changed, shared, 136 + 28 * len(changed) + (31 if shared else 0)
+
+
+def details(c, top, report, conditions):
+    halves = report["halves"]
+    changed, shared, h = conditions
+    if not all(halves):
+        note = "部分资料缺失，半夜汇总仅展示覆盖充分的时段。"
+    elif any(h["wet"] for h in halves):
+        note = "预报有降水或低能见度风险，临近观测请先复查。"
+    elif any((r.get("cloud", {}).get("difference") or 0) > 40 for r in report["rows"]):
+        note = "两套云量预报分歧明显，出发前再看一次云图。"
+    elif max(h["maxGust"] for h in halves) >= 8:
+        note = "长曝光留意阵风，尽量选背风处架设三脚架。"
+    elif min(h["dew"] for h in halves) < 60:
+        note = "接近露点，长时间拍摄请注意镜头结露。"
+    elif max(h["risk"] for h in halves) > 55:
+        note = "云层可能中断连续观测，优先选择少云时段。"
+    else:
+        note = "留意月光和目标方向的遮挡。"
+    # Only different conditions warrant two columns. Common findings appear once.
+    c.card(top, h, "03", "观测建议", "")
+    c.tx(34, top + 60, note, 13.5, INK, True, limit=451)
+    c.box(30, top + 80, 490, top + 108, 7, "#213650")
+    c.tx(44, top + 94, "对比项", 12, MUTED)
+    c.tx(253, top + 94, "前半夜", 12, MUTED, True, "mm")
+    c.tx(409, top + 94, "后半夜", 12, MUTED, True, "mm")
+    for j, (key, left, right) in enumerate(changed):
+        y = top + 126 + 28 * j
+        if j:
+            c.line(39, y - 14, 481, y - 14, LIGHT, 0.6)
+        c.tx(44, y, key, 13.5, INK)
+        for x, (label, col) in zip((253, 409), (left, right)):
+            c.tx(x, y, label, 14, col, True, "mm", 145)
+    if shared:
+        c.line(34, top + h - 43, 486, top + h - 43, LIGHT, 0.6)
+        c.tx(34, top + h - 23, "整夜", 12, TEAL, True)
+        c.tx(78, top + h - 23, "   ·   ".join(shared), 12.5, MUTED, limit=407)
+    return top + h + 14
+
+
+def light_card(c, top, mag):
+    c.card(top, 166, "04", "光污染", "独立参考  ·  不计分")
+    reading = pollution(mag)
+    if reading is None:
+        c.tx(35, top + 88, "暂无本地夜空亮度模型数据", 15, MUTED)
+        return top + 180
+    idx, lpi = reading
+    _, zone, desc = ZONES[idx]
+    c.tx(34, top + 69, zone + " 级区", 24, TEAL, True)
+    c.tx(134, top + 70, desc, 15, INK, True)
+    c.tx(486, top + 69, f"LPI  {lpi:.2f}", 15, INK, True, "rm", mono=True)
     for k, (_, z, _) in enumerate(ZONES):
         x = 34 + k * 56.8
-        if k == i:
-            c.box(x - 3, top + 151, x + 55, top + 184, 7, "#15243b", TEAL)
-        c.box(x, top + 154, x + 52, top + 181, 5, PALETTE[k])
-        c.tx(x + 26, top + 167.5, z, 13, WHITE, True, "mm", mono=True)
-    x = 60 + i * 56.8
-    c.draw.polygon(
-        [xy(x - 5, top + 142), xy(x + 5, top + 142), xy(x, top + 149)], fill=TEAL
-    )
-    c.tx(34, top + 201, "暗", 12, INK, True)
-    c.tx(486, top + 201, "亮", 12, INK, True, "rm")
-    c.tx(260, top + 201, "级数越小，夜空越暗", 11.5, MUTED, False, "mm")
-    c.tx(
-        260,
-        top + 223,
-        "Lorenz 2025 年度模型  ·  按天顶亮度估级，现场目视可能不同",
-        11,
-        MUTED,
-        False,
-        "mm",
-        446,
-    )
-    return top + 257
+        if k == idx:
+            c.box(x - 3, top + 91, x + 55, top + 120, 6, "#15243b", TEAL)
+        c.box(x, top + 94, x + 52, top + 117, 5, PALETTE[k])
+        c.tx(x + 26, top + 105, z, 12, WHITE, True, "mm", mono=True)
+    c.tx(34, top + 141, "波特尔参考等级，级数越小越暗", 11, MUTED)
+    c.tx(486, top + 141, f"天顶亮度 {mag:.2f} mag/arcsec²", 11, MUTED, False, "rm")
+    return top + 180
 
 
-def render(report):
-    rows = report["rows"]
-    valid = [r for r in rows if r["score"] is not None]
-    n = len(rows)
-    height = 289 + 141 + 33 * n + 14 + 342 + 348 + 257 + 67
-    c = Canvas(height)
+def render(report, clouds=None):
+    conditions = condition_rows(report["halves"], clouds)
+    c = Canvas(289 + 260 + 384 + conditions[2] + 14 + 180 + 66)
     try:
         overview(c, report)
-        y = hourly_table(c, 289, rows, report["best"])
-        y = cloud_card(c, y, valid, report["focus"])
-        y = details(c, y, valid, report["focus"])
+        y = timeline(c, 289, report)
+        y = cloud_card(c, y, report, clouds)
+        y = details(c, y, report, conditions)
         y = light_card(c, y, report["light"])
-        c.tx(18, y + 8, "天气评分未计月光  ·  观测前请复查云况", 11.5, MUTED, limit=285)
+        c.tx(18, y + 8, "天气评分未计月光  ·  云图为时段平均", 11.5, MUTED, limit=278)
         c.tx(
             502, y + 8, f"{report['issued']:%m-%d %H:%M} 生成", 11.5, MUTED, False, "rm"
         )
@@ -728,10 +827,10 @@ def render(report):
         c.tx(
             18,
             y + 44,
-            "Open-Meteo   /   ECMWF IFS   /   NOAA GFS   /   CAMS   /   7Timer!",
+            "Open-Meteo  /  ECMWF  /  GFS  /  CAMS  /  7Timer!  /  Lorenz 2025",
             11,
             MUTED,
-            limit=458,
+            limit=481,
         )
         with io.BytesIO() as buf:
             c.image.save(buf, format="PNG", compress_level=5)
@@ -740,8 +839,61 @@ def render(report):
         c.image.close()
 
 
-def stargazing_card(city, day, request_id, now):
+def whole_night(report, clouds):
+    """The central half-width crop of the same forecasts as the two card panels."""
+    if clouds is None:
+        raise ValueError("STAR_CLOUD_MAP")
+    c = Canvas(674)
+    try:
+        dusk, _, dawn = report["night"]
+        name = report["place"]["name"].split("·")[-1]
+        c.tx(22, 25, "亚历克斯   /   观星天气", 12, MUTED, True)
+        c.tx(
+            498, 25, minute(dusk).strftime("%Y.%m.%d"), 12, MUTED, True, "rm", mono=True
+        )
+        c.tx(21, 64, name + " · 整夜云图", 26, INK, True, limit=480)
+        c.tx(
+            22,
+            102,
+            f"{clock(dusk)} — {'次日 ' if minute(dawn).date() != minute(dusk).date() else ''}{clock(dawn)}  北京时间",
+            14,
+            MUTED,
+        )
+        c.tx(498, 102, "100 × 100 km", 14, INK, True, "rm")
+        # The precise night halves have identical durations.
+        side = clouds["mean"].shape[-1]
+        q = side // 4
+        field = clouds["mean"].mean(axis=0)[q:-q, q:-q]
+        draw_cloud(c, field, 22, 122, 476, 50)
+        cloud_legend(c, 620)
+        c.line(24, 638, 496, 638, LIGHT)
+        c.tx(24, 655, "整夜平均云量预报", 11.5, MUTED)
+        c.tx(496, 655, clouds["source"] + "  /  Open-Meteo", 11.5, MUTED, False, "rm")
+        with io.BytesIO() as buf:
+            c.image.save(buf, format="PNG", compress_level=5)
+            return buf.getvalue()
+    finally:
+        c.image.close()
+
+
+def stargazing_card(city, day, request_id, now, view="summary"):
     from light_pollution import resolve
 
-    report = forecast(resolve(city), now, day)
-    return {"text": "", **publish(request_id, "png", render(report))}
+    place = resolve(city)
+    if view == "clouds":
+        bounds = astronomical_night(now, place["latitude"], place["longitude"], day)
+        if not bounds:
+            raise ValueError("STAR_NO_NIGHT")
+        report = {
+            "night": bounds,
+            "issued": now.astimezone(TZ),
+            "place": place,
+            "rows": [{"time": t} for t in night_hours(bounds)],
+        }
+        data = whole_night(report, night_clouds(report))
+    elif view == "summary":
+        report = forecast(place, now, day)
+        data = render(report, night_clouds(report))
+    else:
+        raise ValueError("STAR_VIEW")
+    return {"text": "", **publish(request_id, "png", data)}
