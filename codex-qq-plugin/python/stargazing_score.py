@@ -186,6 +186,9 @@ def cloud_risk(grid, models, t, met):
     local = mix(centre[0][0], centre[1][0])
     # Outer ring has more sites, but not more influence on proximity risk.
     sectors = [0.0] * 8
+    # The chart summarizes the total cloud fraction per directional sector.
+    # Keep it separate from the time-envelope effective cover used in scoring.
+    cover = [[0.0] * 8 for _ in RINGS]
     area = near = pulse = delta = 0.0
     up = []
     for i, (_, _, ring, sector, distance, bearing) in enumerate(grid[1:], 1):
@@ -193,6 +196,7 @@ def cloud_risk(grid, models, t, met):
         seq = [point(i, u) for u in times]
         a, b = seq[1:3]
         area += AREA[ring] / (8 * (ring + 1)) * (a[1][0] + b[1][0]) / 2
+        cover[ring][sector] += (a[1][0] + b[1][0]) / (2 * (ring + 1))
         near += w * (a[0] + b[0]) / 2
         peak = max(x[0] for x in seq)
         pulse += w * peak
@@ -209,6 +213,7 @@ def cloud_risk(grid, models, t, met):
         100, 0.5 * local + 0.5 * max(local, regional) + 0.10 * (disagreement or 0)
     )
     return {
+        "coverage": cover,
         "risk": risk,
         "local": local,
         "total": mean(v[1][0] for v in centre),

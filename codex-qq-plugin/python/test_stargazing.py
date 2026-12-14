@@ -10,7 +10,7 @@ import stargazing_data as d
 import stargazing_score as s
 from fixed_commands import parse
 from PIL import Image
-from stargazing_card import render
+from stargazing_card import pollution, render
 
 T = datetime(2026, 12, 14, 19, tzinfo=s.TZ)
 H = s.H
@@ -251,7 +251,26 @@ class StargazingTests(unittest.TestCase):
         self.assertEqual(reports[1], reports[2])
         self.assertEqual(reports[0]["rows"][0]["score"], 100)
         with Image.open(io.BytesIO(render({**reports[0], "light": None}))) as im:
-            self.assertEqual(im.size, (2000, 2000))
+            self.assertEqual(im.width, 1560)
+            self.assertGreater(im.height, im.width * 2)
+            self.assertLess(im.height, 8000)
+
+    def test_pollution_zone_reference_not_visual_measurement(self):
+        self.assertIsNone(pollution(None))
+        self.assertIsNone(pollution(float("nan")))
+        self.assertAlmostEqual(pollution(22)[1], 0)
+        for i, x in enumerate((21.99, 21.89, 21.69, 20.49, 19.50, 18.94, 18.38)):
+            self.assertEqual(pollution(x)[0], i)
+            self.assertEqual(pollution(x - 0.0001)[0], i + 1)
+        self.assertEqual(pollution(21.89772)[0], 1)
+        self.assertAlmostEqual(pollution(21.89772)[1], 0.098783, places=5)
+
+    def test_directional_cloud_table_matches_area_mean(self):
+        fields = calc(lambda model, i, j: (i * 17 + j * 3) % 100)
+        self.assertEqual(len(fields["coverage"]), 4)
+        self.assertTrue(all(len(ring) == 8 for ring in fields["coverage"]))
+        weighted = sum(sum(row) / 8 * w for row, w in zip(fields["coverage"], s.AREA))
+        self.assertAlmostEqual(weighted, fields["area"])
 
     def test_commands(self):
         for text in (

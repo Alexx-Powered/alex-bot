@@ -267,6 +267,7 @@ def interval(t, obs, air, seeing):
         )
 
     return {
+        "temp": a["temperature_2m"],
         "pm": avg("pm2_5"),
         "aod": avg("aerosol_optical_depth"),
         "vis": min(d["visibility"] for d in (a, b)) / 1000,
