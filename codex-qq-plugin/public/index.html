@@ -458,7 +458,20 @@
                 <aside class="group-browser" aria-label="群列表">
                   <div class="group-browser-heading">
                     <strong>我的群</strong><span id="groupCount" class="count-badge">0</span>
+                    <button type="button" id="groupOrderOpen" aria-haspopup="dialog" hidden>排序</button>
                   </div>
+                  <dialog id="groupOrderDialog" aria-labelledby="groupOrderTitle" aria-describedby="groupOrderHelp">
+                    <div class="order-heading">
+                      <h2 id="groupOrderTitle">调整群顺序</h2>
+                      <p id="groupOrderHelp">拖动左侧手柄，或用箭头上下移动。仅调整控制台显示顺序。</p>
+                    </div>
+                    <ol id="groupOrderRows" aria-label="群聊显示顺序"></ol>
+                    <div class="order-footer">
+                      <span id="groupOrderMessage" role="status"></span>
+                      <button type="button" id="groupOrderCancel" class="subtle">取消</button>
+                      <button type="button" id="groupOrderSave" disabled>保存顺序</button>
+                    </div>
+                  </dialog>
                   <div id="groupNavigation"></div>
                   <details id="removedOrdinaryGroups" hidden>
                     <summary>已移除的普通 QQ 群</summary>
@@ -725,6 +738,7 @@
       <footer>QQ 机器人控制台 · 本机管理 · v0.2.1</footer>
     </main>
     <script src="/wake-words.js"></script>
+    <script src="/group-order.js"></script>
     <script src="/group-console.js"></script>
     <script src="/weather-alerts.js"></script>
     <script src="/ordinary-qq.js"></script>

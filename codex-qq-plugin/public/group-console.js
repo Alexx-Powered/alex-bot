@@ -93,6 +93,14 @@ window.createGroupConsole = ({api,action}) => {
     }
   }
   let selectionVersion=0;
+  function groupInfo(group) {
+    const route=routeFor(group);
+    const both=route?.official==='present'&&route?.milky==='present';
+    return [route?.active==='milky'||group.discovered?'普通 QQ':'官方 Bot', route?.number??group.number,
+      both?'双端在群':null,group.enabled===false?'已停用':null].filter(Boolean).join(' · ');
+  }
+  const orderEditor=window.createGroupOrderEditor({action,groupInfo});
+  get('groupOrderOpen').onclick=()=>orderEditor.open(groups,connections.orderRevision);
   function navigation() {
     const nav=get('groupNavigation');
     const restorePanel=get('removedOrdinaryGroups');
@@ -107,12 +115,7 @@ window.createGroupConsole = ({api,action}) => {
       if(id===previousFocus)button.focus({preventScroll:true});
     }
     for (const group of groups) {
-      const route=routeFor(group);
-      const both=route?.official==='present'&&route?.milky==='present';
-      const number=route?.number??group.number;
-      const info=[route?.active==='milky'||group.discovered?'普通 QQ':'官方 Bot',number,
-        both?'双端在群':null,group.enabled===false?'已停用':null].filter(Boolean).join(' · ');
-      add(group.groupKey,group.name,info,selected===group.groupKey,()=>select(group.groupKey));
+      add(group.groupKey,group.name,groupInfo(group),selected===group.groupKey,()=>select(group.groupKey));
     }
     // Older servers return only directory rows. Current servers expose editable
     // discoveries keyed by account + number; names never identify a row.
@@ -396,6 +399,9 @@ window.createGroupConsole = ({api,action}) => {
       const saved=[...(core.allowedGroups||[]),...(core.grayGroups||[])];
       const savedKeys=new Set(saved.map(g=>g.groupKey));
       const next=[...saved,...(connections.discoveredGroups||[]).filter(g=>!savedKeys.has(g.groupKey))];
+      const order=new Map(connections.groups.map((g,i)=>[g.groupKey,i]));
+      if (connections.orderRevision) next.sort((a,b)=>(order.get(a.groupKey)??order.size)-(order.get(b.groupKey)??order.size));
+      get('groupOrderOpen').hidden=next.length<2||!connections.orderRevision;
       const previous=groups.find(g=>g.groupKey===selected);
       const current=next.find(g=>g.groupKey===selected);
       const nextSignature=JSON.stringify(next.map(settingsSignature));

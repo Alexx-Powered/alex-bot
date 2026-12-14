@@ -12,6 +12,7 @@ import { PrivateStore } from './storage.mjs';
 import { McpDevices } from './mcp-devices.mjs';
 import { BridgeCore } from './core.mjs';
 import {GroupFeedback} from './group-feedback.mjs';
+import {GroupOrder} from './group-order.mjs';
 import { QQAdapter } from './qq-adapter.mjs';
 import {GroupConnections} from './group-connections.mjs';
 import { WeatherCommands, beijingDay, isCityQuery } from './weather-commands.mjs';
@@ -48,12 +49,12 @@ function validToken(value, token) {
   const expected = Buffer.from('Bearer ' + token);
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
-async function body(req) {
+async function body(req, limit = maxBody) {
   if (req.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw new Error('JSON_REQUIRED');
   let total = 0; const chunks = [];
   for await (const chunk of req) {
     total += chunk.length;
-    if (total > maxBody) throw new Error('BODY_TOO_LARGE');
+    if (total > limit) throw new Error('BODY_TOO_LARGE');
     chunks.push(chunk);
   }
   const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -88,6 +89,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const agentStatus = async () => {try{return await agentConfigStore.status();}catch{return {enabled:false,configured:false,code:'AGENT_CONFIG_UNAVAILABLE'};}};
   const lightPollution=new LightPollutionService({home});
   const feedbackStore = new GroupFeedback(home);
+  const groupOrder = new GroupOrder(home);
+  await groupOrder.init();
   let core,weatherAlerts,glow,connections;
   const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind},()=>{
     if(channel==='milky')milkyTimeline()(times??{});
@@ -178,6 +181,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/group-console.js': ['group-console.js','text/javascript'], '/style.css': ['style.css', 'text/css'], '/guide': ['guide.html', 'text/html'], '/guide.css': ['guide.css', 'text/css'], '/logo.png': ['logo.png', 'image/png'], '/social': ['social.html','text/html'], '/social.js':['social.js','text/javascript'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
     assets['/ordinary-qq.js']=['ordinary-qq.js','text/javascript'];
     assets['/group-feedback.js']=['group-feedback.js','text/javascript'];
+    assets['/group-order.js']=['group-order.js','text/javascript'];
     assets['/mcp-devices.js']=['mcp-devices.js','text/javascript'];
     assets['/wake-words.js']=['wake-words.js','text/javascript'];
     for(const name of ['console-shell.js','console-monitoring.js','console-campus.js','glow.js'])assets['/'+name]=[name,'text/javascript'];
@@ -207,10 +211,11 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, { ok: true, version: '0.2.1', configured, transport: adapter.status(), core: core.status({includeHelpNotes:admin}), agent:await agentStatus(), campus:await campus.status(),
         groupMorning:{...await morningScheduleStatus(),preparation:groupMorning.status(),enabledGroups:core.captureMorningTargets().length,
           weatherGroups:core.captureMorningTargets('morningWeather').length,campusGroups:core.captureMorningTargets('morningCampus').length},
-        ...(admin?{weatherAlerts:await weatherAlerts.status(),glow:await glow.status(),groupConnections:connections.summary()}:{} ) });
+        ...(admin?{weatherAlerts:groupOrder.subscriptions(await weatherAlerts.status()),
+          glow:groupOrder.subscriptions(await glow.status()),groupConnections:groupOrder.connections(connections.summary())}:{} ) });
       if (req.method === 'GET' && pathname === '/api/ordinary-qq/status') return json(res, 200, await ordinaryQQ.status());
-      if(req.method==='GET'&&pathname==='/api/glow/status')return json(res,200,await glow.status());
-      if(req.method==='GET'&&pathname==='/api/weather-alerts/status')return json(res,200,await weatherAlerts.status());
+      if(req.method==='GET'&&pathname==='/api/glow/status')return json(res,200,groupOrder.subscriptions(await glow.status()));
+      if(req.method==='GET'&&pathname==='/api/weather-alerts/status')return json(res,200,groupOrder.subscriptions(await weatherAlerts.status()));
       if (req.method === 'GET' && pathname === '/api/monitoring/status') return json(res,200,{ok:true,config:await monitoringConfigStore.status(),telemetry:await monitoring.status(),transportDiagnostics:adapter.diagnostics?.()});
       if (req.method === 'GET' && pathname === '/api/social/status') return json(res,200,{ok:true,config:await socialConfigStore.status()});
       const groupLogRoute = /^\/api\/group\/([a-f0-9]{64})\/delivery-log$/.exec(pathname);
@@ -220,7 +225,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       }
       if (req.method === 'GET' && pathname === '/api/campus/status') return json(res,200,{ok:true,...await campus.status()});
       if (req.method !== 'POST') return json(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED' });
-      const data = await body(req);
+      // Only the administrator's complete roster permutation may exceed 16 KiB.
+      const data = await body(req, pathname === '/api/group/order' ? 352 * 1024 : maxBody);
       if (pathname === '/api/mcp/devices/issue' || pathname === '/api/mcp/devices/revoke') {
         const issue = pathname.endsWith('/issue');
         const field = issue ? 'name' : 'id';
@@ -337,6 +343,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       configBusy = true; mutationHeld = true;
       let result;
       switch (pathname) {
+        case '/api/group/order':
+          result = await groupOrder.save(data, connections.summary());
+          break;
         case '/api/monitoring/test': {
           if(Object.keys(data).length)throw Error('INVALID_INPUT');
           await monitoring.run({scope:'c2c',synthetic:true},()=>measureSpan('agent',async()=>({ok:true,code:'MONITORING_TEST'})));

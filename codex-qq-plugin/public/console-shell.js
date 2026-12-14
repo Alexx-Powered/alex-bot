@@ -5,6 +5,9 @@ if (incoming && /^[0-9a-f]{64}$/.test(incoming)) sessionStorage.setItem('qq-loca
 if (location.hash) history.replaceState(null, '', '/');
 const token = sessionStorage.getItem('qq-local-token');
 const descriptions = {
+  GROUP_ORDER_SAVED: '群聊显示顺序已保存。',
+  GROUP_ORDER_CHANGED: '群列表或排序已变化，请重新打开排序窗口。',
+  GROUP_ORDER_UNAVAILABLE: '无法保存排序，请检查控制台存储。',
   GROUP_COMMAND_COPIED: '匹配指令已复制，请在目标群 @ 机器人后粘贴。',
   GROUP_COPY_MANUALLY: '请选中上方匹配指令手动复制。',
   GROUP_FEATURES_SAVED: '本群设置已保存，即刻生效。',

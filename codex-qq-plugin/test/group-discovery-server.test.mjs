@@ -57,6 +57,12 @@ test('a roster alone exposes a manageable ordinary group and saves its own timed
     assert.equal(view.core.allowedGroups.length,1);
     const official=view.core.allowedGroups[0];
     assert.notEqual(official.groupKey,group.groupKey);
+    const keys=[group.groupKey,official.groupKey];
+    assert.equal((await request('group/order',{keys,revision:view.groupConnections.orderRevision})).ok,true);
+    view=await request('status');
+    assert.deepEqual(view.groupConnections.groups.map(g=>g.groupKey),keys);
+    assert.equal(view.core.allowedGroups.length,1);
+    assert.equal(view.groupConnections.discoveredGroups[0].enabled,false);
     assert.equal(view.groupConnections.groups.find(r=>r.groupKey===group.groupKey).official,'unlinked');
     assert.deepEqual((await request('group/'+group.groupKey+'/delivery-log')).entries,[]);
     const saved=await request('group/features',{groupKey:group.groupKey,enabled:true,
@@ -64,6 +70,7 @@ test('a roster alone exposes a manageable ordinary group and saves its own timed
     assert.equal(saved.ok,true);
     view=await request('status');
     assert.equal(view.groupConnections.discoveredGroups.length,0);
+    assert.deepEqual(view.groupConnections.groups.map(g=>g.groupKey),keys);
     assert.deepEqual(view.core.allowedGroups.find(g=>g.groupKey===official.groupKey),official);
     assert.equal(view.core.allowedGroups.find(g=>g.groupKey===group.groupKey).morningSchedule.time,'08:15');
     assert.equal(view.groupConnections.groups.find(r=>r.groupKey===group.groupKey).active,'milky');
