@@ -476,6 +476,38 @@ footer {
   border-color: #e5e5ea;
   background: #fff;
 }
+.inbox-head, #inboxRows li {
+  display: grid;
+  grid-template-columns: 105px minmax(0,1fr) minmax(0,1fr) minmax(0,2.3fr);
+  gap: 16px;
+  padding: 16px;
+  align-items: start;
+}
+.inbox-head {
+  background: #f5f5f7;
+  color: var(--whale-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding-block: 10px;
+  border-radius: 9px;
+}
+#inboxRows {
+  margin: 0 0 12px;
+  padding: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+#inboxRows li { border-bottom: 1px solid var(--whale-border); }
+#inboxRows time { font-variant-numeric: tabular-nums; }
+#inboxRows small { color: var(--whale-muted); font-size: 12px; margin: 0; }
+.inbox-group { color: var(--whale-deep); }
+.inbox-text { white-space: pre-wrap; unicode-bidi: plaintext; }
+@media (max-width: 720px) {
+  .inbox-head { display: none; }
+  #inboxRows li { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 8px 14px; padding: 16px 0; }
+  #inboxRows time { grid-area: 1 / 2; color: var(--whale-muted); text-align: right; }
+  .inbox-group, .inbox-text { grid-column: 1 / -1; }
+}
 .panel-intro {
   margin: 4px 0 22px;
   font-size: 13px;

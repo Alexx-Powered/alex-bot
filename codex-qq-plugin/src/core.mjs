@@ -1,4 +1,5 @@
 import {matchesMentionRoute} from './reminder-mention.mjs';
+import {feedbackBody, FEEDBACK_ACK} from './group-feedback.mjs';
 import {restoreScheduledTasks,visibleScheduledTasks,changeScheduledTasks,reserveOccurrence} from './scheduled-tasks.mjs';
 import {validMorningSchedule,morningScheduleKey} from './morning-settings.mjs';
 import {groupReceiptFields, groupFailureHistory, morningDeliveryKey, isGroupDeliveryError} from './group-delivery-log.mjs';
@@ -293,6 +294,7 @@ export class BridgeCore {
   #groupCandidate = null;
   #pendingGroupJoins = new Set();
   #commandHandler;
+  #feedbackStore;
   #helpSubscriptions;
   #pauseRequested = false;
   #limits;
@@ -312,7 +314,7 @@ export class BridgeCore {
   #removedEntries;
   #removedKeys=new Set();
 
-  constructor({ loadState, saveState, send, now = Date.now, commandHandler = null, observeMessage = null, helpSubscriptions = () => ({}), limits = {} }) {
+  constructor({ loadState, saveState, send, now = Date.now, commandHandler = null, feedbackStore = null, observeMessage = null, helpSubscriptions = () => ({}), limits = {} }) {
     if (![loadState, saveState, send, now].every((fn) => typeof fn === 'function')) {
       throw new TypeError('INVALID_CORE_DEPENDENCIES');
     }
@@ -321,6 +323,7 @@ export class BridgeCore {
     this.#send = send;
     this.#now = now;
     this.#commandHandler = commandHandler;
+    this.#feedbackStore = feedbackStore;
     this.#helpSubscriptions = helpSubscriptions;
     this.observeMessage = observeMessage;
     this.#limits = sendingLimits(limits);
@@ -629,6 +632,11 @@ export class BridgeCore {
 
   #groupCommand(groupId,text,mentioned) {
     return parseGroupWake(text,mentioned,this.#enabledWakeWords(groupId));
+  }
+
+  feedbackWords(groupId) {
+    return this.#feedbackStore && this.groupEnabled(groupId) && this.sendingEnabled()
+      ? this.#enabledWakeWords(groupId).map(word => word.text) : null;
   }
 
   addressesGroupMessage(groupId,text) {
@@ -1146,13 +1154,52 @@ export class BridgeCore {
     });
   }
 
+  async #handleFeedback(message, body, channel, replyExpiresAt, incomingKey) {
+    const {groupId, senderId} = message;
+    const replyTarget = {scope:'group', targetId:groupId, msgId:message.id};
+    const now = this.#time();
+    const ticket = {groupId, channel, epoch:this.#pauseEpoch, revision:this.#groupRevisions.get(groupId),
+      expiresAt:Number.isSafeInteger(replyExpiresAt) ? replyExpiresAt : now + 300000};
+    if (ticket.expiresAt <= now && !message.feedbackOnly) return result(false, 'REQUEST_EXPIRED');
+    const group = [...this.#state.allowedGroups, ...this.#state.grayGroups].find(g => g.id === groupId);
+    const active = () => this.sendingEnabled() && this.groupEnabled(groupId) && ticket.epoch === this.#pauseEpoch &&
+      ticket.revision === this.#groupRevisions.get(groupId) &&
+      (this.#state.groupLinks?.[groupKeyFor(groupId)]?.active ?? 'official') === channel;
+    const member = hash('group-sender:'+groupId+':'+senderId);
+    const qq = channel === 'milky' && senderId.match(/^milky:\d+:(\d+)$/u);
+    const author = typeof message.senderName === 'string' && message.senderName !== senderId
+      ? [...message.senderName.replace(/[\p{Cc}\p{Cf}]/gu,'').trim()].slice(0,80).join('') : '';
+    let code = 'EMPTY';
+    if (body) {
+      try {
+        // Capture before waiting for any model, media or send slot. No text enters chat memory.
+        code = await this.#feedbackStore.save({
+          event:incomingKey, group:groupKeyFor(groupId), name:this.#displayName(group), member, author,
+          identity:qq ? 'QQ '+qq[1] : '群成员 #'+member.slice(0,10),
+          at:Number.isSafeInteger(message.sentAt) ? Math.min(now, message.sentAt) : now, content:body,
+        }, active);
+      } catch { code = 'UNAVAILABLE'; }
+    }
+    if (code === 'DUPLICATE') return result(false, code);
+    if (code === 'CANCELLED' || !active()) return result(false,'GROUP_ACCESS_DENIED');
+    if (this.#time() >= ticket.expiresAt) return result(code === 'STORED','FEEDBACK_'+code);
+    const text = {STORED:FEEDBACK_ACK, LIMIT:'你今天在本群已反馈 3 条，请明天再试。',
+      EMPTY:'请在「反馈」或「issue」后加空格，写下反馈内容。'}[code] ?? '反馈暂时无法保存，请稍后重试。';
+    const send = () => this.#notify({text, feedback:true, idempotencyKey:'reply:'+incomingKey}, replyTarget, groupId);
+    const outcome = code === 'STORED' ? await this.#runWithQuota(ticket, send)
+      : await this.#enqueue(() => this.#officialRequest.run(ticket, send));
+    return outcome.pendingDelivery ?? outcome;
+  }
+
   async handleMessage(message, replyExpiresAt, channel='official') {
     // Capture only normalized scalar fields: a queued caller cannot replace its
     // identity/target while another request is waiting for a model or provider.
     if (message && typeof message === 'object') {
       const { kind, groupId, id, senderId, text, replyTarget, mentioned, media } = message;
       const members = Array.isArray(message.mentionedMembers) ? [...new Set(message.mentionedMembers.slice(0,100))] : [];
-      message = { kind, groupId, id, senderId, text, mentionedMembers:members, media:copyIncomingMedia(media), ...(mentioned === true ? { mentioned: true } : {}), ...(replyTarget ? { replyTarget: { ...replyTarget } } : {}) };
+      message = { kind, groupId, id, senderId, text, senderName:message.senderName, sentAt:message.sentAt,
+        feedbackOnly:channel === 'milky' && message.feedbackOnly === true,
+        mentionedMembers:members, media:copyIncomingMedia(media), ...(mentioned === true ? { mentioned: true } : {}), ...(replyTarget ? { replyTarget: { ...replyTarget } } : {}) };
     }
     if (!this.#ready) return result(false, 'NOT_READY');
     if (!message || !['c2c','group'].includes(message.kind)) return result(false, 'SCOPE_DENIED');
@@ -1182,7 +1229,11 @@ export class BridgeCore {
       if (this.groupAccess(groupId) !== null && !this.groupEnabled(groupId)) return result(false, 'GROUP_DISABLED');
       if (this.#canRememberGroup(groupId)) {
         const { command, addressed } = this.#groupCommand(groupId,text, message.mentioned);
-        if (addressed && this.#state.incoming.includes(hash(`incoming:group:${groupId}:${id}`))) return result(false, 'DUPLICATE');
+        const incomingKey = hash(`incoming:group:${groupId}:${id}`);
+        if (addressed && this.#state.incoming.includes(incomingKey)) return result(false, 'DUPLICATE');
+        const feedback = addressed ? feedbackBody(command) : null;
+        if (feedback !== null) return this.#handleFeedback(message, feedback, channel, replyExpiresAt, incomingKey);
+        if (message.feedbackOnly) return result(true, 'IGNORED');
         // Freeze preceding context at receipt, before recording this message.
         groupContext = this.#groupMessageContext(groupId, senderId,hash(`context:member:${groupId}:${id}`));
         if (!contextControl(command)) this.#rememberGroup(groupId, {
@@ -1721,7 +1772,7 @@ export class BridgeCore {
       recordTiming('qq_group_permission',0,{status:'error',error:detail});
       console.warn('[qq_group_permission] '+JSON.stringify({...detail,groupName:this.#displayName(group),reason:'请检查该群的 QQ 发送权限及机器人成员状态'}));
     }
-    if (!failure && groupId !== undefined && replyTarget && !proactiveGroup && !input?.progress &&
+    if (!failure && groupId !== undefined && replyTarget && !proactiveGroup && !input?.progress && !input?.feedback &&
         (!ticket || !this.#commandStop(ticket))) this.#rememberGroup(groupId, {
       key: `context:bot:${key}`, speaker: 'fish', role: 'assistant', text: video ? '[已发送动态天气视频]' : image ? '[已发送查询图片]' : input?.sensitive ? '[已查询账户余额]' : text,
     });

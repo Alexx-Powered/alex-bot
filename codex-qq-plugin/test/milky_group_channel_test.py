@@ -3,8 +3,10 @@ import asyncio
 import json
 from pathlib import Path
 import sys
+import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import nonebot
@@ -15,10 +17,83 @@ from nonebot.adapters.milky.config import ClientInfo
 from nonebot.drivers import Request, Response
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-from milky_group_channel import GroupAdapter, GroupChannel, group_message_text
+from milky_group_channel import GroupAdapter, GroupChannel, group_message_text, FeedbackBuffer
 
 
 class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
+    async def test_reconnect_replays_only_feedback_and_ack_clears_the_queue(self):
+        channel = GroupChannel()
+        self.addCleanup(channel.feedback.db.close)
+        async def groups(no_cache):
+            return [SimpleNamespace(group_id=80001, group_name="模拟群")]
+        bot = SimpleNamespace(self_id="70001", get_group_list=groups)
+        await channel.set_bot(bot)
+        app = web.Application()
+        app.router.add_get("/groups", channel.events)
+        rule = dict(peer="80001", key="b"*64, revision=1, words=["大肥鱼"])
+        subscription = dict(type="subscriptions", account="70001", peers=["80001"], feedback=[rule])
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect("/groups") as ws:
+                self.assertEqual((await ws.receive_json(timeout=2))["type"], "roster")
+                await ws.send_json(subscription)
+                await ws.send_json({"type":"refresh"})
+                await ws.receive_json(timeout=2)
+            for _ in range(100):
+                if channel.ws is None:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertIsNone(channel.ws)
+            now = int(time.time())
+            for i, text in enumerate(["大肥鱼 反馈 主服务断线了", "大肥鱼 发 天气 北京"]):
+                data = SimpleNamespace(time=now, peer_id=80001, message_seq=i+1, sender_id=123,
+                                       group_member=None, segments=[{"type":"text","data":{"text":text}}])
+                await channel.incoming(bot, SimpleNamespace(self_id=70001, time=now, data=data))
+            async with client.ws_connect("/groups") as ws:
+                await ws.receive_json(timeout=2)
+                await ws.send_json(subscription)
+                frame = await ws.receive_json(timeout=2)
+                self.assertEqual((frame["type"], frame["seq"]), ("feedback","1"))
+                await ws.send_json(dict(type="feedback_done", account="70001", peer="80001", seq="1"))
+                await ws.send_json({"type":"refresh"})
+                self.assertEqual((await ws.receive_json(timeout=2))["type"], "roster")
+                self.assertFalse(channel.feedback.sent)
+                self.assertEqual(channel.feedback.db.execute("SELECT count(*) FROM pending").fetchone()[0], 0)
+
+    async def test_feedback_while_controller_disconnected_uses_last_enabled_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            channel = GroupChannel(runtime)
+            bot = SimpleNamespace(self_id="70001")
+            await channel.set_bot(bot)
+            channel.groups = {"80001": "群名", "80002": "停用"}
+            rule = dict(peer="80001", key="a"*64, revision=1, words=["大肥鱼"])
+            channel.feedback_rules = {"80001": rule}
+            channel.clear_subscription()
+            now = int(time.time())
+            for i, text in enumerate(["大肥鱼 反馈 未收到预报", "大肥鱼 ISSUE 第二条", "大肥鱼 普通命令",
+                                      "反馈 未唤醒", "大肥鱼 反馈 停用群", "小肥鱼 反馈 错词"]):
+                data = SimpleNamespace(time=now, message_seq=i+1, sender_id=555,
+                                       group_member=SimpleNamespace(card="名片", nickname="昵称"),
+                                       peer_id=80002 if i == 4 else 80001,
+                                       segments=[{"type":"text", "data":{"text":text}}])
+                await channel.incoming(bot, SimpleNamespace(self_id=70001, time=now, data=data))
+            channel.feedback.db.close()
+            queue = FeedbackBuffer(runtime)
+            frames = []
+            async def send(frame):
+                frames.append(frame)
+            ws = SimpleNamespace(closed=False, send_json=send)
+            await queue.flush(ws, bot.self_id, channel.feedback_rules)
+            self.assertEqual([f["seq"] for f in frames], ["1", "2"])
+            self.assertEqual(frames[0]["senderName"], "名片")
+            self.assertEqual(frames[0]["type"], "feedback")
+            queue.done("70001", "80001", "1")
+            queue.sent.clear()
+            await queue.flush(ws, bot.self_id, {"80001": dict(rule, words=[])})
+            self.assertEqual(len(frames), 2)
+            self.assertEqual(queue.db.execute("SELECT count(*) FROM pending").fetchone()[0], 0)
+            queue.db.close()
+
     def test_markdown_tail_and_target_are_bound_to_native_qq_segments(self):
         prefix = "小瘦鱼 一分钟后提醒 "
         mention = {"type": "mention", "data": {"user_id": 70001, "name": "小瘦鱼"}}
@@ -41,6 +116,7 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(setup.timeout.read)
         bot = Bot(adapter, "70001", ClientInfo(host="127.0.0.1", port=1))
         channel = GroupChannel()
+        self.addCleanup(channel.feedback.db.close)
         nonebot.on_message(block=False).handle()(channel.incoming)
         nonebot.on("meta", block=False).handle()(channel.account_offline)
         app = web.Application()

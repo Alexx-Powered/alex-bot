@@ -69,6 +69,9 @@
             >
               <span aria-hidden="true">↗</span>消息与发送
             </button>
+            <button type="button" id="nav-inbox" data-console-target="inbox" role="tab" aria-controls="panel-inbox">
+              <span aria-hidden="true">✉</span>群聊反馈
+            </button>
             <div class="nav-label" aria-hidden="true">天气订阅</div>
             <button
               type="button"
@@ -273,6 +276,19 @@
                 >拒收或平台错误会暂停发送，不自动重试。数据失效时不会用旧图冒充最新图；模型预报不是实测。07:30
                 早间日报在 ECS 按群设置运行，手动或错误暂停状态跨重启保留。
               </p>
+            </section>
+            <section id="panel-inbox" class="console-panel hidden" data-console-panel="inbox" role="tabpanel" aria-labelledby="nav-inbox">
+              <div class="panel-heading">
+                <h2>群聊反馈</h2>
+                <button type="button" id="inboxRefresh" class="secondary">刷新</button>
+              </div>
+              <p class="panel-intro">群内唤醒机器人后发送 <code>反馈 内容</code> 或 <code>issue 内容</code>。每人每群每天共 3 条，按北京时间零点重置。</p>
+              <div class="inbox-head" aria-hidden="true"><span>时间（北京）</span><span>反馈人</span><span>群聊</span><span>反馈内容</span></div>
+              <ol id="inboxRows" aria-label="群聊反馈记录"></ol>
+              <div class="panel-heading">
+                <p class="help" id="inboxStatus" role="status"></p>
+                <button type="button" id="inboxMore" class="secondary" hidden>加载更早的反馈</button>
+              </div>
             </section>
             <section
               id="panel-alerts"
@@ -717,6 +733,7 @@
     <script src="/console-campus.js"></script>
     <script src="/console-monitoring.js"></script>
     <script src="/glow.js"></script>
+    <script src="/group-feedback.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

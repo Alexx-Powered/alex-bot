@@ -1,10 +1,13 @@
 """Pass verified group events and delivery receipts to the local business service."""
 import asyncio
 from contextlib import suppress
+import json
 import os
 import re
+import sqlite3
 from pathlib import Path
 import time
+import unicodedata
 
 import nonebot
 from aiohttp import WSMsgType, web
@@ -58,8 +61,74 @@ class GroupAdapter(Adapter):
         return await super().request(setup)
 
 
+def is_feedback(text, mentioned, words):
+    # Local prefilter for an outage. The business service rechecks addressing and command.
+    raw = unicodedata.normalize("NFC", text.strip())
+    parts = raw.split(maxsplit=1)
+    if len(parts) == 2 and parts[0].lower() in {w.lower() for w in words}:
+        raw = parts[1]
+    elif not mentioned:
+        return False
+    return bool(re.match(r"^(?:反馈/issue|/?(?:反馈|issue))(?:\s|$)", raw, re.I))
+
+
+class FeedbackBuffer:
+    """Only hold explicit feedback until the main service confirms consumption."""
+
+    def __init__(self, runtime):
+        file = runtime / "feedback-queue.sqlite3" if runtime else ":memory:"
+        if runtime:
+            file.touch(mode=0o600, exist_ok=True)
+        self.db = sqlite3.connect(file)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS pending(
+            account TEXT, peer TEXT, seq TEXT, at INTEGER, frame TEXT,
+            PRIMARY KEY(account,peer,seq))""")
+        self.sent = set()
+
+    def enqueue(self, frame):
+        with self.db:
+            self.db.execute("DELETE FROM pending WHERE at<=?", (int(time.time()*1000)-7*86400000,))
+            if self.db.execute("SELECT COUNT(*) FROM pending").fetchone()[0] >= 1024:
+                return False
+            self.db.execute("INSERT OR IGNORE INTO pending VALUES(?,?,?,?,?)",
+                            (frame["account"], frame["peer"], frame["seq"], frame["at"],
+                             json.dumps(frame, ensure_ascii=False)))
+        return True
+
+    def done(self, account, peer, seq):
+        key = account, peer, seq
+        self.sent.discard(key)
+        with self.db:
+            self.db.execute("DELETE FROM pending WHERE account=? AND peer=? AND seq=?", key)
+
+    async def flush(self, ws, account, rules):
+        # A controller restart or changed subscription must not turn stored text into chat.
+        for row in self.db.execute("SELECT account,peer,seq,at,frame FROM pending ORDER BY rowid"):
+            if ws.closed or len(self.sent) >= 8:
+                break
+            key = row[:3]
+            if key in self.sent:
+                continue
+            frame = json.loads(row[4])
+            rule = rules.get(frame["peer"])
+            if (row[0] != account or row[3] <= time.time()*1000-7*86400000 or not rule
+                    or any(frame[k] != rule[k] for k in ("key", "revision"))
+                    or not is_feedback(frame["text"], frame["mentioned"], rule["words"])):
+                self.done(*key)
+                continue
+            self.sent.add(key)
+            await ws.send_json(frame)
+
+
 class GroupChannel:
-    def __init__(self):
+    def __init__(self, runtime=None):
+        try:
+            self.feedback = FeedbackBuffer(runtime)
+        except (OSError, sqlite3.Error):
+            # A damaged scratch queue must not take the QQ gateway down.
+            self.feedback = FeedbackBuffer(None)
+        self.feedback_rules = {}
+        self.subscribed = False
         self.bot = self.ws = None
         self.last_bot = self.offline_session = None
         self.last_offline = None
@@ -71,10 +140,13 @@ class GroupChannel:
 
     def clear_subscription(self):
         self.peers.clear()
+        self.subscribed = False
+        self.feedback.sent.clear()
         self.verification = None
 
     async def set_bot(self, bot):
         self.bot = bot
+        self.feedback_rules.clear()
         if bot is not None:
             self.last_bot = bot
         self.groups = {}
@@ -145,10 +217,18 @@ class GroupChannel:
                 if data.get("type") == "subscriptions":
                     if self.bot and data.get("account") == self.bot.self_id:
                         self.peers = set(data["peers"]).intersection(self.groups)
+                        self.feedback_rules = {r["peer"]: r for r in data.get("feedback", [])
+                                               if r["peer"] in self.peers}
+                        self.subscribed = True
+                        await self.feedback.flush(ws, self.bot.self_id, self.feedback_rules)
                         self.verification = data.get("verification")
                         if self.verification and self.verification.get("probe"):
                             await ws.send_json({"type": "probe_ready", "account": self.bot.self_id,
                                                 "command": self.verification["command"]})
+                elif data.get("type") == "feedback_done":
+                    if self.bot and self.subscribed and data.get("account") == self.bot.self_id:
+                        self.feedback.done(data["account"], data["peer"], data["seq"])
+                        await self.feedback.flush(ws, self.bot.self_id, self.feedback_rules)
                 elif data.get("type") == "refresh":
                     self.changed.set()
                 elif data.get("type") == "deliver":
@@ -212,10 +292,30 @@ class GroupChannel:
             return
         if self.offline_session is bot and event.time * 1000 > self.last_offline["at"]:
             self.offline_session = None
-        if ws is None or ws.closed or peer not in self.groups:
+        if peer not in self.groups:
             return
         segments = event.data.segments
         text, members, mentioned = group_message_text(segments, bot.self_id)
+        member = event.data.group_member
+        name = (member.card.strip() or member.nickname)[:80] if member else ""
+        rule = self.feedback_rules.get(peer)
+        if rule and is_feedback(text, mentioned, rule["words"]):
+            at = event.data.time * 1000
+            if not received_at - 300000 < at <= received_at + 60000 or len(text) > 1500:
+                return
+            frame = dict(type="feedback", account=bot.self_id, peer=peer, seq=str(event.data.message_seq),
+                         at=at, receivedAt=received_at, sender=str(event.data.sender_id), senderName=name,
+                         text=text, mentioned=mentioned, key=rule["key"], revision=rule["revision"])
+            try:
+                buffered = self.feedback.enqueue(frame)
+            except sqlite3.Error:
+                buffered = False
+            if buffered:
+                if ws and not ws.closed and self.subscribed:
+                    await self.feedback.flush(ws, bot.self_id, self.feedback_rules)
+                return
+        if ws is None or ws.closed:
+            return
         verification = self.verification
         verifying = verification and verification["peer"] in ("", peer) and verification["command"] == text
         if not verifying and peer not in self.peers:
@@ -255,7 +355,7 @@ def main():
     ])
     driver = nonebot.get_driver()
     driver.register_adapter(GroupAdapter)
-    channel = GroupChannel()
+    channel = GroupChannel(runtime)
     matcher = nonebot.on_message(block=False)
     matcher.handle()(channel.incoming)
     # Milky 1.3.0 calls this event type "meta".
@@ -281,6 +381,7 @@ def main():
         if channel.ws is not None:
             await channel.ws.close()
         await runner.cleanup()
+        channel.feedback.db.close()
 
     @driver.on_bot_connect
     async def connected(bot: Bot):

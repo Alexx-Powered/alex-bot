@@ -37,7 +37,9 @@ function startConsole() {
   const updateCampus = createCampusPanel({ api, action, refresh });
   const refreshMonitoring = createMonitoring({ api, action });
   const glow = createGlowPanel({ api, refresh });
+  const inbox = createFeedbackInbox(api);
   const activePanel = createNavigation((key) => {
+    inbox.show(key === 'inbox');
     ordinaryQQPanel.show(key === 'connection');
     devicePanel.show(key === 'devices');
     if (key === 'monitoring') void refreshMonitoring();

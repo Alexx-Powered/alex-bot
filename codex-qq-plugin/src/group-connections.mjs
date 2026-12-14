@@ -161,9 +161,14 @@ export class GroupConnections {
   }
   sync() {
     if(!this.live())return;
-    const peers=this.core.sendingEnabled()?this.core.groupRoutes().filter(r=>r.active==='milky'&&this.available(r,'milky')&&this.core.groupEnabled(r.id)).map(r=>r.peer):[];
+    const routes=this.core.sendingEnabled()?this.core.groupRoutes().filter(r=>r.active==='milky'&&this.available(r,'milky')&&this.core.groupEnabled(r.id)):[];
+    const peers=routes.map(r=>r.peer);
+    const feedback=routes.flatMap(({peer,key,id,revision})=>{
+      const words=this.core.feedbackWords(id);
+      return words ? [{peer,key,revision,words}] : [];
+    });
     const pair=this.activePair();
-    const frame=JSON.stringify({type:'subscriptions',account:this.account,peers,
+    const frame=JSON.stringify({type:'subscriptions',account:this.account,peers,feedback,
       // Observe this one nonce across the directory so a copied command cannot
       // appear to prove the selected number while another group also saw it.
       verification:pair&&pair.account===this.account?{peer:'',command:pair.command,probe:pair.mode==='probe'}:null});
@@ -357,17 +362,18 @@ export class GroupConnections {
       else request.finish(error('QQ_SERVICE_UNAVAILABLE',true));
       return;
     }
-    if(frame.type!=='message'||!this.live()||this.directoryUnavailable||frame.account!==this.account||!this.directory.has(frame.peer)||
+    const queued=frame.type==='feedback';
+    if((frame.type!=='message'&&!queued)||!this.live()||this.directoryUnavailable||frame.account!==this.account||!this.directory.has(frame.peer)||
        !decimal(frame.sender)||!decimal(frame.seq)||frame.sender===this.account||typeof frame.text!=='string'||
-       frame.text.length>4000||!Number.isSafeInteger(frame.at)||frame.at>this.now()+60000||frame.at<=this.now()-300000)return;
+       frame.text.length>4000||!Number.isSafeInteger(frame.at)||frame.at>this.now()+60000||frame.at<=this.now()-(queued?7*86400000:300000))return;
     const p=this.activePair();
-    if(p?.mode==='probe'&&frame.text===p.command){
+    if(!queued&&p?.mode==='probe'&&frame.text===p.command){
       if(p.startedAt===undefined||p.account!==this.account||frame.at<p.startedAt-1000||frame.at>this.now()+1000)return;
       if(p.observedPeer&&p.observedPeer!==frame.peer)p.ambiguous=true;
       p.observedPeer??=frame.peer;
       this.settleProbe(p);return;
     }
-    if(pairCommand.test(frame.text)){
+    if(!queued&&pairCommand.test(frame.text)){
       if(p&&p.account===this.account&&p.command===frame.text){
         if((p.observedPeer&&p.observedPeer!==frame.peer)||(p.peer&&p.peer!==frame.peer))p.ambiguous=true;
         p.observedPeer??=frame.peer;
@@ -377,16 +383,33 @@ export class GroupConnections {
     }
     const route=this.core.groupRoutes().find(r=>r.account===this.account&&r.peer===frame.peer&&r.active==='milky');
     if(!route||!this.core.groupEnabled(route.id)||!this.core.sendingEnabled())return;
+    if(queued&&(frame.key!==route.key||frame.revision!==route.revision))return;
     const id='milky:'+frame.account+':'+frame.peer+':'+frame.seq;
     const expires=Math.min(frame.at,this.now())+300000;
-    if(this.observed.has(id))return;
+    const socket=this.socket;
+    const confirm=()=>{
+      if(queued&&socket===this.socket&&this.live()&&frame.account===this.account){
+        socket.send(JSON.stringify({type:'feedback_done',account:frame.account,peer:frame.peer,seq:frame.seq}));
+      }
+    };
+    const prior=this.observed.get(id);
+    if(prior){
+      if(prior.feedbackDone)confirm();
+      return;
+    }
     while(this.observed.size>=512)this.observed.delete(this.observed.keys().next().value);
-    this.observed.set(id,{key:route.key,revision:route.revision,expires});
+    const observation={key:route.key,revision:route.revision,expires};
+    this.observed.set(id,observation);
     const message={kind:'group',groupId:route.id,senderId:'milky:'+frame.account+':'+frame.sender,id,
+      sentAt:frame.at,senderName:frame.senderName,feedbackOnly:queued,
       ...(Array.isArray(frame.mentionedMembers)?{mentionedMembers:frame.mentionedMembers}:{}),
       mentioned:frame.mentioned===true,text:frame.text,media:copyIncomingMedia(frame.media),
       replyTarget:{scope:'group',targetId:route.id,msgId:id}};
-    void Promise.resolve(this.onMessage(message,expires,'milky',{qqEventAt:frame.at,nonebotReceivedAt:frame.receivedAt,nodeReceivedAt:this.now()})).catch(()=>{});
+    void Promise.resolve(this.onMessage(message,expires,'milky',{qqEventAt:frame.at,nonebotReceivedAt:frame.receivedAt,nodeReceivedAt:this.now()}))
+      .then(()=>{
+        if(queued)observation.feedbackDone=true;
+        confirm();
+      }).catch(()=>{});
   }
   async send(request) {
     const route=request.groupId&&this.core.groupRoutes().find(r=>r.id===request.groupId);

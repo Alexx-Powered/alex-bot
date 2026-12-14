@@ -11,6 +11,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { PrivateStore } from './storage.mjs';
 import { McpDevices } from './mcp-devices.mjs';
 import { BridgeCore } from './core.mjs';
+import {GroupFeedback} from './group-feedback.mjs';
 import { QQAdapter } from './qq-adapter.mjs';
 import {GroupConnections} from './group-connections.mjs';
 import { WeatherCommands, beijingDay, isCityQuery } from './weather-commands.mjs';
@@ -86,6 +87,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const agent = conversationAgent || new ConversationAgent({campusTools:campus,worker,mediaPool,configStore:agentConfigStore,policyFile:path.join(home,'config','chat-policy.md'),modelBudget:new ModelRequestBudget(home),socialService:social});
   const agentStatus = async () => {try{return await agentConfigStore.status();}catch{return {enabled:false,configured:false,code:'AGENT_CONFIG_UNAVAILABLE'};}};
   const lightPollution=new LightPollutionService({home});
+  const feedbackStore = new GroupFeedback(home);
   let core,weatherAlerts,glow,connections;
   const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind},()=>{
     if(channel==='milky')milkyTimeline()(times??{});
@@ -99,8 +101,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     onGroupJoin: event => (event.messageId!==undefined&&core?.groupAccess(event.groupId)!==null)
       ? undefined : core?.recordOfficialGroupJoin(event),
     onGroupPresence:(id,state,at)=>connections?.observePresence(id,state,at),
-    onMessage: async (message, replyExpiresAt) => {
-      try { if(!connections?.observeOfficial(message,replyExpiresAt))await receive(message,replyExpiresAt,'official'); } catch { /* no text or credential logging */ }
+    onMessage: async (message, replyExpiresAt, sentAt) => {
+      try { if(!connections?.observeOfficial(message,replyExpiresAt))await receive({...message,sentAt},replyExpiresAt,'official'); } catch { /* no text or credential logging */ }
     },
     onStatus: (status) => {
       if(status.state==='connected')connections?.sendOfflineNotice();
@@ -111,7 +113,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       }
     },
   });
-  core = new BridgeCore({ helpSubscriptions:groupKey=>glow?.helpSubscriptions(groupKey)??{}, loadState: async () => {
+  core = new BridgeCore({ feedbackStore, helpSubscriptions:groupKey=>glow?.helpSubscriptions(groupKey)??{}, loadState: async () => {
     const raw = await store.loadState();
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
@@ -175,6 +177,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if (req.method === 'GET' && pathname === '/health') return json(res, 200, { ok: true, service: 'alex-codex-qq', version: '0.2.1' });
     const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/group-console.js': ['group-console.js','text/javascript'], '/style.css': ['style.css', 'text/css'], '/guide': ['guide.html', 'text/html'], '/guide.css': ['guide.css', 'text/css'], '/logo.png': ['logo.png', 'image/png'], '/social': ['social.html','text/html'], '/social.js':['social.js','text/javascript'], '/logo.svg': ['logo.svg', 'image/svg+xml'] };
     assets['/ordinary-qq.js']=['ordinary-qq.js','text/javascript'];
+    assets['/group-feedback.js']=['group-feedback.js','text/javascript'];
     assets['/mcp-devices.js']=['mcp-devices.js','text/javascript'];
     assets['/wake-words.js']=['wake-words.js','text/javascript'];
     for(const name of ['console-shell.js','console-monitoring.js','console-campus.js','glow.js'])assets['/'+name]=[name,'text/javascript'];
@@ -193,6 +196,11 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     if(!admin&&!['/api/status','/api/notify','/api/notify-all-allowed','/api/weather/preview','/api/weather/briefing','/api/morning/test-all-allowed','/api/group/morning/run','/api/group/morning/prepare'].includes(pathname))return json(res,403,{ok:false,code:'INTEGRATION_SCOPE_DENIED'});
     let mutationHeld = false;
     try {
+      if (req.method === 'GET' && pathname === '/api/group/feedback') {
+        const cursor = new URL(req.url,expectedOrigin).searchParams.get('before');
+        const page = await feedbackStore.list(cursor);
+        return json(res, page.ok ? 200 : 400, page);
+      }
       if (req.method === 'GET' && pathname === '/api/mcp/devices') {
         return json(res,200,{...await devices.list(),url:(process.env.QQ_MCP_PUBLIC_ORIGIN || expectedOrigin) + '/mcp'});
       }

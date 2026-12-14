@@ -276,7 +276,7 @@ export class QQAdapter {
               if (!isCurrent() || (outcome && outcome.code!=='GROUP_PAIRING_ACTIVE')) return;
             }
           }
-          await this.#onMessage(normalized.message, normalized.expiresAt);
+          await this.#onMessage(normalized.message, normalized.expiresAt, normalized.issuedAt);
         } catch {
           if (active() && this.#current.state !== 'blocked') this.#emitStatus(this.#current.state, 'QQ_MESSAGE_HANDLER_FAILED');
         }
@@ -399,6 +399,7 @@ export class QQAdapter {
       ...(mention?.members.length ? {mentionedMembers:mention.members} : {}),
       id: message.messageId,
       senderId: message.senderId,
+      ...(isGroup && typeof message.senderName === 'string' ? {senderName:message.senderName} : {}),
       text,
       ...(media.length?{media}:{}),
       replyTarget: { scope, targetId, msgId: message.messageId },

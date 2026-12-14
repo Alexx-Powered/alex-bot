@@ -77,6 +77,8 @@ export function prepareHelpContent({features = {}, words = [], privateChat = fal
   const activeTools = tools.filter(t=>enabled(t.feature));
   const utilities = activeTools.map(t=>({...t,command:prefix()+t.command}));
   if (enabled('voice')) utilities.push({group:'图片与语音',command:'发语音，说出问题',tag:'语音理解'});
+  if (!privateChat) utilities.push({group:'群聊反馈', command:prefix()+'反馈 内容',
+    tag:'每人每群每天 3 条', detail:'也可用 issue 代替反馈。请勿填写密码等敏感信息。'});
   const scheduled = subscriptionRows(enabled,privateChat,morningSchedule,subscriptions);
   const extra = GROUP_FEATURES.filter(t=>!t.hidden&&enabled(t.key)&&!known.has(t.key)).map(t=>({command:t.label,tag:'已开启'}));
   const examples = [];
