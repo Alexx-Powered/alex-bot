@@ -60,20 +60,68 @@ export class WeatherAlertDeliveryIndex {
     return later;
   }
 
+  // A city can be reported by its province, the city itself and several
+  // districts. Compare only original notices that actually reached this
+  // subscription (or may already have reached it), never a chain of relays.
+  #cityCoverage(target, scope, event, incoming) {
+    const records = this.#scopes.get([target, scope, event.family].join(':')) || [];
+    const latest = new Map();
+    let winner;
+    for (let i = records.length - 1; i >= 0; i--) {
+      const row = records[i], prior = row.event;
+      if (prior.stamp >= incoming.limit) continue;
+      if (prior.stamp < event.stamp - 6 * 3600) break;
+      if (!latest.has(prior.station)) latest.set(prior.station, prior.stage);
+      if (latest.get(prior.station) !== prior.stage) {
+        latest.set(prior.station, null); // don't cross a cancellation or a stage change
+        continue;
+      }
+      const source = row.city?.[scope];
+      if (prior.station === event.station && prior.stamp <= event.stamp) {
+        // Keep a reissue after an explicit lift, and a material change from
+        // the same issuing office. Exact repeats were already handled above.
+        if (prior.stage.startsWith('解除') || (source && prior.stage === event.stage)) return;
+        continue;
+      }
+      if (!source || prior.station === event.station || source.kind !== incoming.kind ||
+          event.stamp >= source.limit ||
+          incoming.start >= source.end || source.start >= incoming.end ||
+          source.rank < incoming.rank) continue;
+      if (source.hours && incoming.hours && source.hours !== incoming.hours) continue;
+      if (source.rank === incoming.rank && incoming.strength != null &&
+          incoming.strength > source.strength + source.margin) continue;
+      if (!winner || winner.city[scope].rank < source.rank) winner = row;
+    }
+    return winner;
+  }
+
   plan(target, alert) {
     const event = alert.deliveryEvent;
     if (!event) return {matches: alert.matches};
-    const matches = [], ends = {}, lows = {};
+    const matches = [], ends = {}, lows = {}, city = {};
+    const coveredCities = new Set();
     for (const match of alert.matches) {
       const code = match.area.code;
       const scope = match.deliveryScope ? code + '/' + match.deliveryScope : code;
-      const covered = this.#coveredBy(target, scope, code, event);
-      if (!covered) matches.push(match);
+      const outlook = match.cityOutlook;
+      const covered = this.#coveredBy(target, scope, code, event) ??
+        (outlook && alert.change !== '降级' && this.#cityCoverage(target, scope, event, outlook));
+      if (!covered) {
+        matches.push(match);
+        if (outlook) city[scope] = outlook;
+      } else if (outlook) {
+        coveredCities.add(code);
+      }
       ends[scope] = covered ? covered.ends[scope] : event.until;
       if (event.low) lows[scope] = covered?.lows?.[scope] ?? covered?.event.low ?? event.low;
     }
     const observation = {target, event, ends};
+    if (Object.keys(city).length) observation.city = city;
     if (event.low) observation.lows = lows;
-    return {matches, observation};
+    // The same provincial/city bulletin can also match a subscribed district.
+    // Don't re-send it via that route, but always keep the district's own notice.
+    const visible = matches.filter(m => m.area.level !== 'district' || m.deliveryScope ||
+      !['省级','市级'].includes(m.relation) || !coveredCities.has(m.area.code.slice(0, 4) + '00'));
+    return {matches:visible, observation};
   }
 }

@@ -18,6 +18,7 @@ from urllib.request import Request, urlopen
 from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 from weather_alert_event import delivery_event, delivery_scope
+from weather_alert_episode import city_outlook
 
 SOURCE = 'https://weather.cma.cn/api/alarm'
 TZ = timezone(timedelta(hours=8))
@@ -138,7 +139,8 @@ def normalize(row, now):
     issuer = re.split(r'发布|解除|取消|升级|变更|继续', headline)[0]
     issuer = re.sub(r'\d{4}年.*$', '', issuer).strip()
     published = issued
-    issued_match = re.search(r'(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日\s*(\d{1,2})时(?:(\d{1,2})分)?(?:继续)?发布', description[:200])
+    issued_match = re.search(r'(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日\s*(\d{1,2})时(?:(\d{1,2})分)?'
+                             r'(?:(?:继续)?发布|将.{1,25}?预警(?:信号)?(?:升级|降级|调整|变更)(?:为|至))', description[:200])
     if issued_match:
         year, month, day, hour, minute = issued_match.groups()
         try:
@@ -199,8 +201,16 @@ def decorate(values,codes,previous=None):
             scope = delivery_scope(a, match['area'], match['relation'])
             if scope:
                 match['deliveryScope'] = scope
+            outlook = city_outlook(a, match)
+            if outlook:
+                match['cityOutlook'] = outlook
+            if match['relation'] == '辖区':
+                district = areas().get(a['code'])
+                if district:
+                    match['districtName'] = district['name']
         a['provinceContext'] = [{'headline': p['headline'], 'publishedAt': p['publishedAt']}
-                               for p in values if p['code'] == a['code'][:2] + '0000' and p['id'] != a['id'] and not p['cancelled']][:8]
+                               for p in values if p['code'] == a['code'][:2] + '0000' and p['id'] != a['id']
+                               and p['hazard'] == a['hazard'] and not p['cancelled']][:8]
     values.sort(key=lambda a: (-a['severity'], a['publishedAt'], a['id']))
     return values
 

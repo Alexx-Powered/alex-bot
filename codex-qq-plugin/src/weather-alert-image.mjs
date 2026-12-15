@@ -63,7 +63,7 @@ export async function renderWeatherAlert(alert){
   if(!alert||!Array.isArray(alert.matches)||!alert.matches.length||typeof alert.description!=='string'||alert.description.length>9000)throw Error('ALERT_IMAGE_INVALID');
   const measuring=createCanvas(2,2),m=measuring.getContext('2d');
   const width=W.width,inner=width-80,colors=palette[alert.color]||palette.未分色;
-  const regions=[...new Set(alert.matches.map(v=>v.area.name))].join(' / ');
+  const regions=[...new Set(alert.matches.map(v=>v.districtName||v.area.name))].join(' / ');
   const regionLines=lines(m,regions,26,width-48,650);
   const {title,label,cleared}=weatherAlertHeading(alert);
   const redNotice=alert.color==='红色'&&!alert.cancelled&&alert.change!=='解除';

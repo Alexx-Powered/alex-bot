@@ -136,9 +136,13 @@ export class WeatherAlertsService {
         const key=hash(target.key+':'+alert.fingerprint);
         const family=alert.deliveryEvent?.family||alert.series;
         priority.set(family,Math.max(priority.get(family)||0,alert.severity));
-        jobs.push({target,alert:{...alert,matches},key,family});
+        const cityRank=alert.severity>=3 || matches.some(m=>m.cityOutlook) ? alert.severity : 0;
+        jobs.push({target,alert:{...alert,matches},key,family,cityRank});
       }
-      jobs.sort((a,b)=>priority.get(b.family)-priority.get(a.family)||Date.parse(a.alert.publishedAt)-Date.parse(b.alert.publishedAt));
+      // On a cold start, consider the strongest active city bulletin first.
+      // A lower-level relay from the same snapshot must not announce it twice.
+      jobs.sort((a,b)=>priority.get(b.family)-priority.get(a.family)||b.cityRank-a.cityRank||
+        Date.parse(a.alert.publishedAt)-Date.parse(b.alert.publishedAt));
       await this.#write(state=>{
         const retained=state.previous.filter(a=>feed.sourceFailures?.includes(a.sourceKey||(a.series==='beijing:air-pollution'?'beijing_air':'cma')));
         state.previous=[...retained,...feed.alerts.map(a=>({series:a.series,sourceKey:a.sourceKey||'cma',fingerprint:a.fingerprint,severity:a.severity,color:a.color,publishedAt:a.publishedAt}))].slice(0,3000);
@@ -153,6 +157,16 @@ export class WeatherAlertsService {
             // the current feed before deciding whether a new relay needs sending.
             row.observation=migration.plan(j.target.key,j.alert).observation;
             migration.add(row.observation);
+          }else if(row.observation && row.state!=='covered' && protectsDelivery(row)){
+            // Upgrade matching old receipts in place. Never invent a scope for
+            // an area this target had not subscribed to when the send occurred.
+            for(const match of j.alert.matches){
+              const code=match.area.code;
+              if(match.cityOutlook && Object.hasOwn(row.observation.ends,code)){
+                row.observation.city??={};
+                row.observation.city[code]??=match.cityOutlook;
+              }
+            }
           }
         }
         state.pending=pending;
@@ -163,7 +177,8 @@ export class WeatherAlertsService {
       const recorded=new Set(this.#state.history.map(row=>row.key));
       for(const job of jobs){
         const {target,key}=job;if(!current(target)||permissionDenied.has(target.key)||recorded.has(key))continue;
-        const {matches,observation}=index.plan(target.key,job.alert);
+        const pending=this.#state.pending[key];
+        const {matches,observation}=index.plan(target.key,{...job.alert,...pending});
         if(!matches.length){
           coveredRows.push({key,state:'covered',at:this.now(),observation});
           recorded.add(key);
@@ -171,7 +186,7 @@ export class WeatherAlertsService {
           continue;
         }
         if(attempted>=10)break; // Bounded burst; core quotas and serial admission remain authoritative.
-        const event={...job.alert,...this.#state.pending[key],matches,checkedAt:feed.checkedAt};
+        const event={...job.alert,...pending,matches,checkedAt:feed.checkedAt};
         const image=await measureSpan('warning_render',()=>this.render(event));
         if(!current(target))continue;
         // Claim BEFORE upload. A process crash/unknown send is never automatically replayed.
