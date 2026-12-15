@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {APP_ROOT, pythonExecutable} from '../src/runtime-paths.mjs';
+import {renderWeatherAlert} from '../src/weather-alert-image.mjs';
 import {WeatherAlertsService} from '../src/weather-alerts.mjs';
 import {WeatherAlertDeliveryIndex} from '../src/weather-alert-delivery-index.mjs';
 
@@ -32,10 +33,14 @@ class Clock(datetime):
 rows, codes = json.load(sys.stdin)
 all_rows, result, previous = [], [], []
 with patch.object(w,'datetime',Clock), patch('regional_air_alerts.sources',return_value=[]):
-    for code,stamp,hazard,color,body in rows:
-        head = '气象台发布' + hazard + color + '预警'
+    for code,stamp,hazard,color,body,*verb in rows:
+        if not code:
+            all_rows=[];previous=[]
+            result.append({'ok':True,'schema':'weather.alerts.v1','alerts':[],'checkedAt':Clock.now().isoformat()})
+            continue
+        head = '气象台' + (verb[0] if verb else '发布') + hazard + color + '预警'
         all_rows.append(dict(id=code+'41600000_20261215'+stamp+'00',headline=head,title=head,
-                             type=('p0006' if hazard=='暴雪' else 'p0011') + ('004' if color=='蓝色' else '003'),
+                             type={'暴雪':'p0006','暴雨':'p0002','大风':'p0007','雷电':'p0009'}.get(hazard,'p0011') + ('004' if color=='蓝色' else '003'),
                              description=head+'：'+body,effective='2026/12/15 08:00'))
         with patch.object(w,'fetch_feed',return_value={'code':0,'data':all_rows}):
             page = w.weather_alerts.invoke({'action':'poll','codes':codes,'previous':previous})
@@ -44,16 +49,16 @@ with patch.object(w,'datetime',Clock), patch('regional_air_alerts.sources',retur
         result.append(page)
 print(json.dumps(result,ensure_ascii=True))
 `;
-function snapshots(codes) {
+function snapshots(codes,inputRows=rows) {
   return JSON.parse(execFileSync(pythonExecutable(),['-B','-c',script],{
-    input:JSON.stringify([rows,codes]),cwd:path.join(APP_ROOT,'python'),encoding:'utf8',
+    input:JSON.stringify([inputRows,codes]),cwd:path.join(APP_ROOT,'python'),encoding:'utf8',
     timeout:30000,env:{...process.env,PYTHONUTF8:'1',LANGSMITH_TRACING:'false',LANGCHAIN_TRACING_V2:'false'},
   }));
 }
 const feed=snapshots([city]);
 const current=i=>feed[i].alerts.find(a=>a.code===rows[i][0]&&a.hazard===rows[i][2]);
 
-async function fixture(t, pages=feed, codes=[city]) {
+async function fixture(t, pages=feed, codes=[city], results=[]) {
   const home=await fs.mkdtemp(path.join(os.tmpdir(),'qq-city-warnings-'));
   const file=path.join(home,'.private','weather-alerts.json');
   const delivered=[];
@@ -61,6 +66,7 @@ async function fixture(t, pages=feed, codes=[city]) {
   const core={weatherAlertTargets:()=>[{key:target,allowed:true}],status:()=>({paused:false}),
     async notifyWeatherAlert({image,authorize}) {
       assert.equal(authorize(),true);
+      if(results.length)return results.shift();
       delivered.push(image);
       return {ok:true,code:'SENT'};
     }};
@@ -150,4 +156,99 @@ test('a red bulletin in the same snapshot takes priority over merged blue and ye
   await f.poll(0);
   assert.equal(f.delivered[0].color,'红色');
   assert.equal(f.delivered.filter(r=>r.color==='红色').length,1);
+});
+
+const rain=(code,time,body,color='蓝色')=>[code,time,'暴雨',color,'预计今天上午到傍晚，'+body];
+const summer=[
+  rain(city,'0759','江宁等地6小时雨量50毫米。'),
+  rain('320111','0803','我区江浦等地6小时雨量50毫米。'),
+  rain('320115','0822','我区谷里等地6小时雨量50毫米。'),
+  rain('320115','0827','我区谷里等地6小时雨量70毫米。','黄色'),
+  rain('320111','0831','原预警解除。').concat('解除'),
+  rain('320115','0835','我区谷里等地6小时雨量80毫米。','黄色'),
+  rain('320118','0837','我区将出现新一轮暴雨，6小时雨量50毫米。'),
+];
+const july=snapshots([city],summer);
+test('summer: immediate first, silent peers, escalation with current districts, lift and new wave',async t=>{
+  const a=await fixture(t,july);
+  const counts=[];
+  for(let i=0;i<july.length;i++){a.restart();counts.push(await a.poll(i));}
+  assert.deepEqual(counts,[1,0,0,1,1,1,1]);
+  assert.equal(a.delivered[1].change,'升级');
+  assert.deepEqual(a.delivered[1].bulletins.map(b=>b.code),['320115','320111',city]);
+  assert.equal(a.delivered[2].change,'解除');
+  assert.deepEqual(a.delivered[3].bulletins.map(b=>b.code),['320115',city]);
+  assert.equal(a.delivered[4].bulletins,undefined);
+  assert.equal((await a.read()).history.filter(h=>h.state==='covered').length,2);
+});
+test('three fresh stations form one real PNG, persist all claims and do not resend after restart',async t=>{
+  const a=await fixture(t,[july[2]]);
+  assert.equal(await a.poll(0),1);
+  const event=a.delivered[0];
+  assert.deepEqual(event.bulletins.map(b=>b.code),['320115','320111',city]);
+  const image=await renderWeatherAlert(event);
+  assert.equal(image.buffer.toString('ascii',1,4),'PNG');
+  assert.ok(image.buffer.length<5*1024*1024);
+  assert.equal((await a.read()).history.filter(r=>r.state==='sent').length,3);
+  a.restart();
+  assert.equal(await a.poll(0),0);
+});
+test('retryable batch releases all claims, uncertain batch protects all members',async t=>{
+  const a=await fixture(t,[july[2]],[city],[{ok:false,code:'RATE_LIMIT_TARGET'}]);
+  assert.equal(await a.poll(0),0);
+  assert.equal((await a.read()).history.length,0);
+  assert.equal(Object.keys((await a.read()).pending).length,3);
+  a.restart();assert.equal(await a.poll(0),1);
+  const b=await fixture(t,[july[2]],[city],[{ok:false,code:'QQ_SEND_TIMEOUT',deliveryState:'uncertain'}]);
+  assert.equal(await b.poll(0),0);
+  assert.equal((await b.read()).history.filter(h=>h.state==='uncertain').length,3);
+  b.restart();assert.equal(await b.poll(0),0);
+});
+test('same wording: signing words, a source gap, expiry and extension bypass both matchers',async t=>{
+  const lightning=(time,verb='发布')=>['320115',time,'雷电','黄色','预计未来6小时内我区将出现雷电。',verb];
+  const wind=time=>['320115',time,'大风','蓝色','预计未来12小时我区阵风8级。'];
+  const sequence=[lightning('0700'),lightning('0704','继续发布'),lightning('0708','再次发布'),
+    ['',0,0,0,0],lightning('0711'),lightning('0727'),lightning('1030'),wind('0600'),wind('1010')];
+  const a=await fixture(t,snapshots([city],sequence));
+  const counts=[];
+  for(let i=0;i<sequence.length;i++){a.restart();counts.push(await a.poll(i));}
+  assert.deepEqual(counts,[1,0,1,0,1,1,1,1,1]);
+});
+test('wind increase, extra risk, explicit expansion, current city and direct district remain visible',async t=>{
+  const storm=(code,stamp,extra)=>[code,stamp,'强对流','黄色','预计未来6小时内有雷电，'+extra];
+  const peers=[storm('320111','0800','阵风8级。'),storm('320115','0802','阵风8级。'),
+    storm('320118','0804','阵风10级。'),storm('320117','0806','阵风10级并伴冰雹。'),
+    storm(city,'0808','影响范围扩大，阵风10级。')];
+  const a=await fixture(t,snapshots([city],peers));
+  for(const [i,n] of [1,0,1,1,1].entries())assert.equal(await a.poll(i),n);
+  assert.equal(a.delivered.at(-1).bulletins.length,5);
+  const codes=[city,'320115'], b=await fixture(t,snapshots(codes,peers),codes);
+  assert.equal(await b.poll(0),1);
+  assert.equal(await b.poll(1),1);
+  assert.deepEqual(b.delivered[1].matches.map(m=>m.area.code),['320115']);
+});
+
+
+test('the first window is fixed even for a multi-issuer initial image, across restart',async t=>{
+  const sequence=[...summer.slice(0,3),rain('320117','0859','我区永阳等地6小时雨量50毫米。')];
+  const frames=snapshots([city],sequence);
+  const a=await fixture(t,[frames[2],frames[3]]);
+  assert.equal(await a.poll(0),1);
+  a.restart();
+  assert.equal(await a.poll(1),1);
+  assert.equal(a.delivered[1].code,'320117');
+  assert.equal(a.delivered[1].bulletins,undefined);
+});
+
+test('a widening forecast or renewed rain opens a send, old receivers cannot mask a new wave',async t=>{
+  const sequence=[
+    rain('320111','0759','江浦等地6小时雨量50毫米。'),
+    rain(city,'0802','全市6小时雨量50毫米。'),
+    rain('320115','0807','我区6小时雨量40毫米。').concat('再次发布'),
+    rain('320117','0811','我区6小时雨量45毫米。'),
+  ];
+  const a=await fixture(t,snapshots([city],sequence));
+  for(let i=0;i<sequence.length;i++)assert.equal(await a.poll(i),1);
+  assert.equal(a.delivered[2].bulletins,undefined);
+  assert.deepEqual(a.delivered[3].bulletins.map(b=>b.code),['320117','320115']);
 });

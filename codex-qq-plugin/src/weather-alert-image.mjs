@@ -58,9 +58,70 @@ export function weatherAlertHeading(alert){
   return {title:`${alert.hazard}${alert.color==='未分色'?'':alert.color}预警`,label,cleared:false};
 }
 
+// A city card names each issuing office and its own level. The highlighted
+// change belongs to the lead issuer; it is not necessarily a citywide level.
+async function renderDistricts(alert){
+  const list=alert.bulletins,area=alert.matches[0].area;
+  const scratch=createCanvas(1,1),m=scratch.getContext('2d');
+  const width=W.width,inner=width-80;
+  const {title,label}=weatherAlertHeading(alert);
+  const colors=palette[alert.color]||palette.未分色;
+  const names=lines(m,area.name,25,width-48,650);
+  const top=59+names.length*35;
+  const lead=lines(m,alert.issuer+' · '+stamp(alert.publishedAt),13,inner);
+  const hero=100+lead.length*20;
+  const red=list.some(b=>b.color==='红色');
+  const full=list.length<=4 && list.reduce((n,b)=>n+b.description.length,0)<=1100;
+  const items=list.map((b,i)=>{
+    const issuer=lines(m,b.issuer,15,inner-148,650);
+    const body=(i===0||full)?lines(m,bodyCopy(b),14,inner):[];
+    return {issuer,body,level:b.color,stamp:stamp(b.publishedAt),height:33+issuer.length*21+(body.length?body.length*21+10:0)};
+  });
+  const start=top+hero+14+(red?48:0),bottom=start+items.reduce((v,r)=>v+r.height,0);
+  const height=bottom+51;
+  // Limit canvas memory on large county lists and stay under the QQ upload limit.
+  const scale=Math.min(3,Math.sqrt(8000000/(width*height)),15000/height);
+  const canvas=createCanvas(Math.round(width*scale),Math.ceil(height*scale)),c=canvas.getContext('2d');
+  try{
+    c.scale(scale,scale);c.fillStyle=W.background;c.fillRect(0,0,width,height);
+    text(c,'亚历克斯 · 实时气象预警',24,34,12,W.muted,500);
+    text(c,'本轮 '+list.length+' 份通告',width-112,34,12,W.muted,500);
+    names.forEach((s,i)=>text(c,s,24,77+i*35,25,W.ink,650));
+    const gradient=c.createLinearGradient(24,top,width-24,top+hero);
+    gradient.addColorStop(0,colors[0]);gradient.addColorStop(1,colors[1]);
+    box(c,24,top,width-48,hero,gradient,22);
+    text(c,'本次'+label,41,top+28,12,'#ffffff',500);
+    text(c,title,40,top+66,28,'#ffffff',650);
+    lead.forEach((s,i)=>text(c,s,41,top+94+i*20,13,'#ffffff'));
+    if(red){
+      box(c,24,start-48,width-48,36,'#fff0f0',12);
+      text(c,'0 分 · 拉',40,start-24,15,'#af1930',650);
+      text(c,'红色预警期间应当避免外出',132,start-24,13,'#922036',600);
+    }
+    box(c,24,start,width-48,bottom-start,'#ffffff');
+    let y=start;
+    for(const [i,row] of items.entries()){
+      const tone=palette[row.level]||palette.未分色;
+      if(i){c.fillStyle=W.border;c.fillRect(40,y,inner,1);}
+      box(c,40,y+15,43,23,tone[2],7);
+      text(c,row.level,48,y+31,13,tone[0],650);
+      row.issuer.forEach((s,j)=>text(c,s,93,y+32+j*21,15,W.ink,650));
+      text(c,row.stamp,width-128,y+31,12,W.muted,500);
+      row.body.forEach((s,j)=>text(c,s,40,y+42+row.issuer.length*21+j*21,14,W.ink));
+      y+=row.height;
+    }
+    text(c,'来源：中国气象局',24,height-21,11,W.muted);
+    text(c,'各地以当地气象台通告为准',width-160,height-21,11,W.muted);
+    const buffer=await encodePngTiles({width:canvas.width,height:canvas.height,
+      renderTile:(top,tileHeight)=>Buffer.from(c.getImageData(0,top,canvas.width,tileHeight).data.buffer)});
+    return {buffer,mimeType:'image/png'};
+  }finally{canvas.width=1;canvas.height=1;}
+}
+
 /** Active warnings use their level color. The cleared notice uses a green header. */
 export async function renderWeatherAlert(alert){
   if(!alert||!Array.isArray(alert.matches)||!alert.matches.length||typeof alert.description!=='string'||alert.description.length>9000)throw Error('ALERT_IMAGE_INVALID');
+  if(alert.bulletins?.length>1)return renderDistricts(alert);
   const measuring=createCanvas(2,2),m=measuring.getContext('2d');
   const width=W.width,inner=width-80,colors=palette[alert.color]||palette.未分色;
   const regions=[...new Set(alert.matches.map(v=>v.districtName||v.area.name))].join(' / ');

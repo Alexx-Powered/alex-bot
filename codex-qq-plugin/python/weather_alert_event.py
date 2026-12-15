@@ -5,6 +5,7 @@ import unicodedata
 from datetime import datetime, timedelta
 
 from outdoor_warnings import forecast_end
+from weather_alert_episode import warning_wave
 
 
 def digest(text):
@@ -88,7 +89,11 @@ def delivery_event(alert):
             effective = published
         relay = '解除' + (effective.isoformat() if effective > published + timedelta(minutes=15) else '')
         detail = digest(relay)
-    return {'family': series[2], 'station': series[1], 'stage': ('解除' if alert['cancelled'] else '') + alert['color'],
+    event = {'family': series[2], 'station': series[1], 'stage': ('解除' if alert['cancelled'] else '') + alert['color'],
             'stamp': int(published.timestamp()), 'until': int(until.timestamp()), 'detail': detail,
             'relay': digest(relay) if relay else detail, 'low': low,
             'regional': bool(date_ranges and alert['hazard'] in {'寒潮', '低温', '高温', '霾', '沙尘暴'})}
+    wave = warning_wave(alert, published)
+    if wave:
+        event['wave'] = wave
+    return event

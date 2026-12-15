@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {atomicJson} from './storage.mjs';
 import {measureSpan} from './telemetry.mjs';
 import {renderWeatherAlert} from './weather-alert-image.mjs';
-import {protectsDelivery, WeatherAlertDeliveryIndex} from './weather-alert-delivery-index.mjs';
+import {protectsDelivery, sameWave, WeatherAlertDeliveryIndex} from './weather-alert-delivery-index.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const validKey=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -23,6 +23,46 @@ function validate(value){
     !Array.isArray(t.regions)||t.regions.length>5||new Set(t.regions.map(r=>r.code)).size!==t.regions.length||
     t.regions.some(r=>!/^\d{6}$/.test(r.code)||typeof r.enabled!=='boolean'||typeof r.name!=='string'||r.name.length>100))throw fail('ALERT_STORAGE_INVALID');
   return value;
+}
+
+// Form cards from the CURRENT snapshot, including previously silent districts.
+// A missing or lifted bulletin is not evidence of an active warning. Do not
+// join independently subscribed districts or a shared multi-city notice.
+function cityCards(jobs) {
+  const groups=new Map(), batches=new Map();
+  for(const job of jobs){
+    const {alert,target,family}=job, [match]=alert.matches;
+    if(alert.matches.length!==1||!(match.cityOutlook||match.citySummary)||!alert.deliveryEvent?.wave)continue;
+    const key=[target.key,match.area.code,family,alert.hazard].join(':');
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(job);
+  }
+  for(const group of groups.values()){
+    let batch=[];
+    for(const job of group.sort((a,b)=>a.alert.deliveryEvent.stamp-b.alert.deliveryEvent.stamp)){
+      // Compare with the start and every member. Adjacent districts must
+      // not relay a 30-minute window across the entire afternoon.
+      if(!batch.every(j=>sameWave(j.alert.deliveryEvent,job.alert.deliveryEvent)))batch=[];
+      batch.push(job);
+      batches.set(job,batch);
+    }
+  }
+  // Preserve priority ordering for the primary message and across targets.
+  const seen=new Set(), cards=[];
+  for(const job of jobs){
+    const batch=batches.get(job)||[job];
+    if(seen.has(batch))continue;
+    seen.add(batch);
+    cards.push(batch.slice().sort((a,b)=>b.alert.severity-a.alert.severity||
+      Number(b.alert.change==='升级')-Number(a.alert.change==='升级')||
+      b.alert.deliveryEvent.stamp-a.alert.deliveryEvent.stamp));
+  }
+  return cards;
+}
+
+function withDistricts(event,batch) {
+  if(batch.length<2)return event;
+  return {...event,bulletins:[event,...batch.filter(j=>j.alert.fingerprint!==event.fingerprint).map(j=>j.alert)]};
 }
 
 /** Persist subscriptions and delivery claims; the core alone resolves actual QQ recipients. */
@@ -158,13 +198,16 @@ export class WeatherAlertsService {
             row.observation=migration.plan(j.target.key,j.alert).observation;
             migration.add(row.observation);
           }else if(row.observation && row.state!=='covered' && protectsDelivery(row)){
+            if(j.alert.deliveryEvent?.wave && !row.observation.event.wave){
+              row.observation.event.wave=j.alert.deliveryEvent.wave;
+            }
             // Upgrade matching old receipts in place. Never invent a scope for
             // an area this target had not subscribed to when the send occurred.
             for(const match of j.alert.matches){
               const code=match.area.code;
               if(match.cityOutlook && Object.hasOwn(row.observation.ends,code)){
                 row.observation.city??={};
-                row.observation.city[code]??=match.cityOutlook;
+                row.observation.city[code]=match.cityOutlook;
               }
             }
           }
@@ -175,33 +218,56 @@ export class WeatherAlertsService {
       const permissionDenied=new Set();
       const index=new WeatherAlertDeliveryIndex(this.#state.history), coveredRows=[];
       const recorded=new Set(this.#state.history.map(row=>row.key));
-      for(const job of jobs){
-        const {target,key}=job;if(!current(target)||permissionDenied.has(target.key)||recorded.has(key))continue;
-        const pending=this.#state.pending[key];
-        const {matches,observation}=index.plan(target.key,{...job.alert,...pending});
-        if(!matches.length){
-          coveredRows.push({key,state:'covered',at:this.now(),observation});
-          recorded.add(key);
-          index.add(observation);
-          continue;
+      for(const batch of cityCards(jobs)){
+        const {target}=batch[0];
+        if(!current(target)||permissionDenied.has(target.key))continue;
+        const entries=[];
+        for(const {alert,key} of batch){
+          if(recorded.has(key))continue;
+          const next={...alert,...this.#state.pending[key]};
+          const {matches,observation}=index.plan(target.key,next);
+          if(!matches.length){
+            coveredRows.push({key,state:'covered',at:this.now(),observation});
+            recorded.add(key);
+            index.add(observation);
+          }else entries.push({key,observation,event:{...next,matches,checkedAt:feed.checkedAt}});
         }
+        if(!entries.length)continue;
         if(attempted>=10)break; // Bounded burst; core quotas and serial admission remain authoritative.
-        const event={...job.alert,...pending,matches,checkedAt:feed.checkedAt};
+        const event=withDistricts(entries[0].event,batch);
         const image=await measureSpan('warning_render',()=>this.render(event));
         if(!current(target))continue;
-        // Claim BEFORE upload. A process crash/unknown send is never automatically replayed.
-        await this.#write(state=>{state.history.push({key,state:'claimed',at:this.now(),observation});state.history=state.history.slice(-4000);});
-        const result=await this.core.notifyWeatherAlert({targetKey:target.key,image,idempotencyKey:'weather-alert:'+key,
-          authorize:()=>current(target)&&event.matches.some(m=>this.#enabled(target.key,m.area.code)),
+        // Claim every newly delivered bulletin atomically, before upload.
+        // Context from earlier deliveries never becomes a fresh receipt.
+        if(entries.length>1){
+          // Don't let a later member of this card extend its first window.
+          const scope=event.matches[0].area.code;
+          const end=Math.min(...entries.map(e=>e.observation.ends[scope]));
+          for(const entry of entries)entry.observation.ends[scope]=end;
+        }
+        const keys=new Set(entries.map(e=>e.key));
+        const cardKey=entries.length===1?entries[0].key:hash([...keys].sort().join(':'));
+        const at=this.now();
+        await this.#write(state=>{
+          for(const {key,observation} of entries)state.history.push({key,state:'claimed',at,observation});
+          state.history=state.history.slice(-4000);
+        });
+        const result=await this.core.notifyWeatherAlert({targetKey:target.key,image,idempotencyKey:'weather-alert:'+cardKey,
+          authorize:()=>current(target)&&entries.every(e=>e.event.matches.some(m=>this.#enabled(target.key,m.area.code))),
           deliveryDeadline:this.now()+120000});
         await this.#write(state=>{
-          const h=state.history.find(h=>h.key===key);
-          if(retryable.has(result.code)||result.code==='ALERT_CANCELLED')state.history=state.history.filter(h=>h.key!==key);
-          else if(h){h.state=result.code==='SENT'?'sent':result.deliveryState||'rejected';h.code=result.code;delete state.pending[key];}
+          if(retryable.has(result.code)||result.code==='ALERT_CANCELLED'){
+            state.history=state.history.filter(h=>!keys.has(h.key));
+          }else for(const h of state.history)if(keys.has(h.key)){
+            h.state=result.code==='SENT'?'sent':result.deliveryState||'rejected';
+            h.code=result.code;
+            delete state.pending[h.key];
+          }
         });
-        const receipt=this.#state.history.find(h=>h.key===key);
-        if(receipt)recorded.add(key);
-        if(receipt?.observation&&protectsDelivery(receipt))index.add(receipt.observation);
+        for(const receipt of this.#state.history)if(keys.has(receipt.key)){
+          recorded.add(receipt.key);
+          if(receipt.observation&&protectsDelivery(receipt))index.add(receipt.observation);
+        }
         if(result.code==='SENT')sent++;
         if(!retryable.has(result.code)&&result.code!=='ALERT_CANCELLED')attempted++;
         if(!result.ok&&result.code!=='DUPLICATE'){
@@ -222,7 +288,8 @@ export class WeatherAlertsService {
     if(!data.ok)return data;
     if(!data.alerts.length&&data.sourceFailures?.length)return {ok:false,code:'ALERT_SOURCE_PARTIAL',sourceFailures:data.sourceFailures,checkedAt:data.checkedAt};
     if(!data.alerts.length)return {ok:true,code:'ALERT_NONE',checkedAt:data.checkedAt};
-    const image=await this.render({...data.alerts[0],checkedAt:data.checkedAt});
-    return {ok:true,code:'ALERT_PREVIEW',checkedAt:data.checkedAt,alert:data.alerts[0],image:{mimeType:image.mimeType,base64:image.buffer.toString('base64')},qqSent:false};}
+    const [batch]=cityCards(data.alerts.map(alert=>({alert,target:{key:'preview'},family:alert.deliveryEvent?.family||alert.series})));
+    const image=await this.render(withDistricts({...batch[0].alert,checkedAt:data.checkedAt},batch));
+    return {ok:true,code:'ALERT_PREVIEW',checkedAt:data.checkedAt,alert:batch[0].alert,image:{mimeType:image.mimeType,base64:image.buffer.toString('base64')},qqSent:false};}
   close(){this.#closed=true;clearInterval(this.#timer);this.worker.close?.();}
 }

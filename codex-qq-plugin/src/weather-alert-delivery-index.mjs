@@ -4,8 +4,40 @@ export function protectsDelivery(row) {
   return protectedStates.has(row.state);
 }
 
+// A deadline belongs to the first announcement, never the most recent relay.
+// The original validity ("until") stays intact for other consumers.
+function deadline(event) {
+  if (!event.wave) return event.until;
+  return Math.min(event.until, event.stamp + event.wave.span, event.wave.end ?? Infinity);
+}
+
+export function sameWave(a, b) {
+  const [first, last] = a.stamp <= b.stamp ? [a, b] : [b, a];
+  const older = first.wave, newer = last.wave;
+  if (!older && !newer) return true; // older tools and unrelated hazards
+  if (last.stamp >= deadline(first) || last.stamp - first.stamp >= (newer?.span ?? Infinity)) return false;
+  if (newer?.fresh && first.stamp < last.stamp) return false;
+  if (!older || !newer) return !newer?.precise || last.until <= first.until;
+  if (older.kind !== newer.kind) return false;
+  if (older.end && newer.end) {
+    if (newer.start >= older.end || older.start >= newer.end) return false;
+    if (newer.precise && older.precise && newer.end - older.end >= older.tolerance) return false;
+  }
+  return true;
+}
+
+function stronger(source, incoming) {
+  if (incoming.citywide && !source.citywide) return true;
+  if (incoming.strength != null && (source.strength == null ||
+      incoming.strength > source.strength + source.margin)) return true;
+  for (const field of ['wind','rain','hourly']) {
+    if (incoming[field] != null && (source[field] == null || incoming[field] > source[field])) return true;
+  }
+  return incoming.risks?.some(risk => !source.risks?.includes(risk)) ?? false;
+}
+
 function sameForecast(previous, incoming, anchorLow) {
-  if (previous.stage !== incoming.stage) return false;
+  if (previous.stage !== incoming.stage || !sameWave(previous, incoming)) return false;
   if (previous.station === incoming.station) return previous.detail === incoming.detail;
   if (previous.relay !== incoming.relay) return false;
   if (!covers(previous.station, incoming.station.slice(0, 6)) &&
@@ -54,7 +86,7 @@ export class WeatherAlertDeliveryIndex {
       // A new forecast by this station, or a change of level affecting the
       // subscribed place, ends the preceding episode. Sibling districts may
       // have independent live warnings of different levels.
-      if (prior.station === event.station || (prior.stage !== event.stage &&
+      if (prior.wave?.fresh || prior.station === event.station || (prior.stage !== event.stage &&
           (covers(prior.station, code) || covers(prior.station, event.station.slice(0, 6))))) break;
     }
     return later;
@@ -66,11 +98,12 @@ export class WeatherAlertDeliveryIndex {
   #cityCoverage(target, scope, event, incoming) {
     const records = this.#scopes.get([target, scope, event.family].join(':')) || [];
     const latest = new Map();
+    const boundary = records.findLastIndex(r=>r.event.stamp<=event.stamp && r.event.wave?.fresh);
     let winner;
-    for (let i = records.length - 1; i >= 0; i--) {
+    for (let i = records.length - 1; i >= Math.max(boundary,0); i--) {
       const row = records[i], prior = row.event;
       if (prior.stamp >= incoming.limit) continue;
-      if (prior.stamp < event.stamp - 6 * 3600) break;
+      if (prior.stamp < event.stamp - (event.wave?.span ?? 6 * 3600)) break;
       if (!latest.has(prior.station)) latest.set(prior.station, prior.stage);
       if (latest.get(prior.station) !== prior.stage) {
         latest.set(prior.station, null); // don't cross a cancellation or a stage change
@@ -80,19 +113,36 @@ export class WeatherAlertDeliveryIndex {
       if (prior.station === event.station && prior.stamp <= event.stamp) {
         // Keep a reissue after an explicit lift, and a material change from
         // the same issuing office. Exact repeats were already handled above.
-        if (prior.stage.startsWith('解除') || (source && prior.stage === event.stage)) return;
+        if (prior.stage.startsWith('解除') || (prior.stage === event.stage &&
+            (source || prior.detail !== event.detail || !sameWave(prior, event)))) return;
         continue;
       }
       if (!source || prior.station === event.station || source.kind !== incoming.kind ||
-          event.stamp >= source.limit ||
+          !sameWave(prior, event) || event.stamp >= Math.min(row.ends[scope],source.limit) ||
           incoming.start >= source.end || source.start >= incoming.end ||
           source.rank < incoming.rank) continue;
       if (source.hours && incoming.hours && source.hours !== incoming.hours) continue;
-      if (source.rank === incoming.rank && incoming.strength != null &&
-          incoming.strength > source.strength + source.margin) continue;
+      if (source.rank === incoming.rank && stronger(source, incoming)) continue;
       if (!winner || winner.city[scope].rank < source.rank) winner = row;
     }
     return winner;
+  }
+
+  #mustSend(target, scope, alert) {
+    const event = alert.deliveryEvent;
+    if (!event.wave) return false;
+    if (event.wave.fresh || event.wave.important || ['升级','降级'].includes(alert.change)) return true;
+    // A source can drop an issuer between successful snapshots. Never infer a
+    // cancellation, but a NEW bulletin after that gap deserves a fresh send.
+    const records = this.#scopes.get([target, scope, event.family].join(':')) || [];
+    for (let i = records.length - 1; i >= 0; i--) {
+      const prior = records[i].event;
+      if (prior.stamp <= event.stamp - event.wave.span) break;
+      if (prior.stamp > event.stamp || prior.station !== event.station) continue;
+      return prior.stage !== event.stage || (prior.stamp < event.stamp && alert.change === '新增') ||
+        prior.detail !== event.detail || !sameWave(prior, event);
+    }
+    return false;
   }
 
   plan(target, alert) {
@@ -104,7 +154,7 @@ export class WeatherAlertDeliveryIndex {
       const code = match.area.code;
       const scope = match.deliveryScope ? code + '/' + match.deliveryScope : code;
       const outlook = match.cityOutlook;
-      const covered = this.#coveredBy(target, scope, code, event) ??
+      const covered = this.#mustSend(target, scope, alert) ? null : this.#coveredBy(target, scope, code, event) ??
         (outlook && alert.change !== '降级' && this.#cityCoverage(target, scope, event, outlook));
       if (!covered) {
         matches.push(match);
@@ -112,7 +162,7 @@ export class WeatherAlertDeliveryIndex {
       } else if (outlook) {
         coveredCities.add(code);
       }
-      ends[scope] = covered ? covered.ends[scope] : event.until;
+      ends[scope] = covered ? Math.min(covered.ends[scope], deadline(event)) : deadline(event);
       if (event.low) lows[scope] = covered?.lows?.[scope] ?? covered?.event.low ?? event.low;
     }
     const observation = {target, event, ends};

@@ -136,11 +136,11 @@ def normalize(row, now):
         before = re.search(r'(?:发布|解除|将)([\u3400-\u9fff]{1,24}?)(?:白色|蓝色|黄色|橙色|红色)预警',headline)
         hazard_name = transition[1] or (before[1] if before else hazard_name)
     cancelled = bool(re.search(r'(?:解除|取消|终止).{0,35}预警', headline))
-    issuer = re.split(r'发布|解除|取消|升级|变更|继续', headline)[0]
+    issuer = re.split(r'再次发布|重新发布|发布|解除|取消|升级|变更|继续', headline)[0]
     issuer = re.sub(r'\d{4}年.*$', '', issuer).strip()
     published = issued
     issued_match = re.search(r'(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日\s*(\d{1,2})时(?:(\d{1,2})分)?'
-                             r'(?:(?:继续)?发布|将.{1,25}?预警(?:信号)?(?:升级|降级|调整|变更)(?:为|至))', description[:200])
+                             r'(?:(?:继续|再次|重新)?发布|将.{1,25}?预警(?:信号)?(?:升级|降级|调整|变更)(?:为|至))', description[:200])
     if issued_match:
         year, month, day, hour, minute = issued_match.groups()
         try:
@@ -203,7 +203,7 @@ def decorate(values,codes,previous=None):
                 match['deliveryScope'] = scope
             outlook = city_outlook(a, match)
             if outlook:
-                match['cityOutlook'] = outlook
+                match['cityOutlook' if a['severity'] < 3 else 'citySummary'] = outlook
             if match['relation'] == '辖区':
                 district = areas().get(a['code'])
                 if district:
