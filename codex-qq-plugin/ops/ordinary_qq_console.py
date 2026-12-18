@@ -84,8 +84,43 @@ def login_event(invocation):
     return {}
 
 
+def delivery_evidence(invocation):
+    """Last outcome timestamps only. Never return journal text or QQ identities."""
+    if not re.fullmatch("[0-9a-f]{32}", invocation):
+        return {}
+    text = command("/usr/bin/journalctl", "--quiet", "--no-pager", "--since=-24h", "-o", "json",
+                   "--grep=调用 API /send_group_message", "--output-fields=MESSAGE",
+                   "_SYSTEMD_INVOCATION_ID=" + invocation)
+    result = {}
+    for line in text.splitlines():
+        item = json.loads(line)
+        raw = item.get("MESSAGE")
+        if not isinstance(raw, str) or len(raw) > 512:
+            continue
+        message = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+        match = re.fullmatch(r"\s*\d\d:\d\d:\d\d\s+(?:INFO|ERROR)\s+HttpModule\s+\S+\s+"
+                             r"调用 API /send_group_message（(成功|失败)\s+([^）]+)）\s*", message)
+        if not match:
+            continue
+        at = int(item["__REALTIME_TIMESTAMP"]) // 1000
+        if match[1] == "成功":
+            result["successAt"] = at
+        else:
+            result.update(failureAt=at, failureCode="signature" if "UrlSignException" in match[2] else "rejected")
+    return result
+
+
 def handle(op):
     yogurt, invocation, started = unit(YOGURT)
+    if op == b"evidence\n":
+        # Do not scan the journal on each QR or console refresh. The caller
+        # requests this snapshot on reconnect and to clarify a rejection.
+        sample = {"ok": True, "gatewayStarted": started}
+        try:
+            sample.update(delivery_evidence(invocation))
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+            pass
+        return sample
     nonebot, _, channel_started = unit(NONEBOT)
     state = {"ok": True, "yogurt": yogurt, "nonebot": nonebot, "invocation": invocation,
              "listening": listener(), "started": max(started, channel_started)}
@@ -103,7 +138,7 @@ def handle(op):
 if __name__ == "__main__":
     request = sys.stdin.buffer.readline(16)
     try:
-        response = handle(request) if request in (b"status\n", b"poll\n", b"start\n") else {"ok": False}
+        response = handle(request) if request in (b"status\n", b"poll\n", b"start\n", b"evidence\n") else {"ok": False}
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         response = {"ok": False}
     print(json.dumps(response, separators=(",", ":")), flush=True)

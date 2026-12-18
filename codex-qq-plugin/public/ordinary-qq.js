@@ -1,3 +1,14 @@
+function ordinarySummary(online, health, now = Date.now()) {
+  if (health?.accountOffline) return ['账号已下线', 'error'];
+  if (!online) return [online === false ? '未连接' : '状态未知', 'offline'];
+  if (!health) return ['已连接', 'online'];
+  if (health.send === 'uncertain') return ['已连接 · 回执未确认', 'pending'];
+  if (health.failures > 0) return ['已连接 · 发送异常', 'error'];
+  if (health.storageOk === false) return ['已连接 · 记录异常', 'pending'];
+  if (health.send === 'unverified' || !health.lastSuccessAt || now - health.lastSuccessAt > 86400000) return ['已连接 · 发送待验证', 'pending'];
+  return ['已连接 · 最近发送成功', 'online'];
+}
+
 function createOrdinaryQQPanel(api) {
   const stateText = document.getElementById('ordinaryState');
   const badge = document.getElementById('ordinaryBadge');
@@ -56,6 +67,51 @@ function createOrdinaryQQPanel(api) {
   }
   function setText(element, text) {
     if (element.textContent !== text) element.textContent = text;
+  }
+  function showHealth(state, health) {
+    const area = document.getElementById('ordinaryHealth');
+    if (!health) {
+      area.classList.add('hidden');
+      return;
+    }
+    area.classList.remove('hidden');
+    const clock = (at) => at ? new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).format(new Date(at)) : '';
+    const field = (id, text, tone = '') => {
+      const el = document.getElementById('ordinary' + id);
+      setText(el, text);
+      el.dataset.state = tone;
+    };
+    const reasons = { signature: '签名服务暂不可用', rejected: '网关拒绝发送',
+      uncertain: '投递结果未确认', unavailable: '通道不可用' };
+    const ok = state === 'online' && !health.accountOffline;
+    const problem = health.failures > 0;
+    const prior = health.lastFailureAt && !problem;
+    const [title, tone] = ordinarySummary(ok, health);
+    if (state === 'online') {
+      setText(badge, title);
+      badge.dataset.state = tone;
+      setText(stateText, health.accountOffline ? '账号已上报下线，请检查登录状态。' :
+        problem ? '群目录仍在同步。发送异常将通过官方 Bot 私聊提醒，收到新的成功回执后更新。' :
+        '收发状态依据真实消息和回执，时间为北京时间。检查状态不会向群内发消息。');
+    }
+    field('Account', health.accountOffline ? '已上报下线' : ok ? '已连接' : badges[state]?.[0] || '未确认',
+      ok ? 'online' : health.accountOffline ? 'error' : 'pending');
+    field('Roster', health.rosterFresh ? '已同步 · ' + clock(health.rosterAt) :
+      health.rosterAt ? '已过期 · ' + clock(health.rosterAt) : '等待同步', health.rosterFresh ? 'online' : 'pending');
+    field('Receive', health.receivedAt ? '最近收到 · ' + clock(health.receivedAt) : '尚无接收记录');
+    const last = health.lastSuccessAt;
+    field('Send', problem ? (reasons[health.send] || '未成功') + ' · ' + clock(health.lastFailureAt) :
+      last ? '上次成功 · ' + clock(last) : '尚无成功回执', problem ? (health.send === 'uncertain' ? 'pending' : 'error') : last && ok ? tone : 'pending');
+    const history = prior ? '上次异常 · ' + clock(health.lastFailureAt) + '　' + (reasons[health.lastFailureCode] || '') :
+      problem ? '连续异常 ' + health.failures + ' 次' + (last ? '，上次成功于 ' + clock(last) : '') : '';
+    setText(document.getElementById('ordinaryHistory'), history);
+    const notices = { waiting: '等待发送', claimed: '已提交，未确认', sent: '已取得成功回执',
+      failed: '未成功', uncertain: '未确认，未重复提交' };
+    setText(document.getElementById('ordinaryNotice'), health.storageOk === false ? '收发记录保存异常，正在重试。' :
+      health.notice && notices[health.notice] ? '官方 Bot 私聊提醒 · ' + notices[health.notice] : '');
   }
   async function update(start = false) {
     if (!visible || document.hidden || busy) return;
@@ -117,12 +173,14 @@ function createOrdinaryQQPanel(api) {
         }, remaining);
       } else hideQr();
       present(state);
+      showHealth(state, result.health);
       login.disabled =
         state === 'starting' || state === 'waiting_scan' || (state === 'verifying' && !!result.expiresAt);
     } catch {
       if (id !== sequence) return;
       hideQr();
       setText(services, '');
+      showHealth('unavailable');
       present('unavailable');
       login.disabled = false;
     } finally {

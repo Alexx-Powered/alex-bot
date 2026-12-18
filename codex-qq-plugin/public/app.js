@@ -74,13 +74,14 @@ function startConsole() {
     }
     const official = states[transport.state] || '状态未知';
     const ordinary = state.groupConnections?.online;
-    $('ordinaryConnection').textContent =
-      '普通 QQ ' + (ordinary === true ? '已连接' : ordinary === false ? '未连接' : '状态未知');
-    $('ordinaryDot').classList.toggle('online', ordinary === true);
+    const [summary, tone] = ordinarySummary(ordinary, state.groupConnections?.health);
+    $('ordinaryConnection').textContent = '普通 QQ ' + summary;
+    $('ordinaryDot').classList.toggle('online', tone === 'online');
+    $('ordinaryDot').dataset.state = tone;
     $('connection').textContent = '官方 QQ Bot ' + official;
     $('connectionDot').classList.toggle('online', transport.state === 'connected');
     $('stateDetails').textContent =
-      (core.paired ? '已配对本人' : '尚未配对') + ' · ' + (core.paused ? '发送暂停' : '发送可用');
+      (core.paired ? '已配对本人' : '尚未配对') + ' · ' + (core.paused ? '发送暂停' : '全局未暂停');
     $('officialBadge').textContent = official;
     $('officialBadge').dataset.state =
       transport.state === 'connected'

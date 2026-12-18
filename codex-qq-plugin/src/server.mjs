@@ -39,6 +39,7 @@ import {GlowService} from './glow.mjs';
 import {LightPollutionService} from './light-pollution.mjs';
 import {WeatherAlertsService} from './weather-alerts.mjs';
 import {OrdinaryQQControl} from './ordinary-qq-control.mjs';
+import {OrdinaryDeliveryHealth} from './ordinary-delivery-health.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const maxBody = 16384;
@@ -123,7 +124,17 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   }, saveState: state => store.saveState(state),
     send: (request) => measureSpan('qq_send',()=>connections.send(request)), now: () => groupMorningNow?Number(groupMorningNow()):Date.now(), limits, observeMessage:social?(data,context)=>social.observe(data,context):null, commandHandler: (text,context) => measureAgent(async()=>await weatherAlerts.handle(text,context)??await glow.handle(text,context)??await lightPollution.handle(text,context)??await agent.handle(text,context)) });
   await core.init();
-  connections=new GroupConnections({core,official:adapter,onMessage:receive,
+  const ordinaryQQ = new OrdinaryQQControl({roster:() =>
+    connections.live() && !connections.directoryUnavailable ? connections.lastRoster : 0});
+  const deliveryHealth = new OrdinaryDeliveryHealth({home,core,official:adapter,inspect:async()=>{
+    const sample=await ordinaryQQ.evidence();
+    const records=(await monitoring.status()).recent;
+    sample.receivedAt=Math.max(0,...records.filter(t=>t.transport==='milky'&&!t.synthetic&&t.nonebotReceivedAt)
+      .map(t=>Date.parse(t.nonebotReceivedAt)).filter(Number.isFinite));
+    return sample;
+  }});
+  await deliveryHealth.init();
+  connections=new GroupConnections({core,official:adapter,onMessage:receive,deliveryHealth,
     onState:(operation,at)=>void monitoring.run({operation,transport:'milky'},()=>milkyTimeline()({stateEventAt:at})).catch(()=>{}),
     socketPath:process.env.QQ_GROUP_CHANNEL_SOCKET});
   const groupTransport={status:()=>adapter.status().state==='connected'||core.groupRoutes().some(r=>r.active==='milky'&&connections.available(r,'milky'))
@@ -137,8 +148,6 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const morningScheduleStatus=createGroupMorningStatus();
   if(prewarm){worker.prewarm();await worker.warmup().catch(()=>false);}
   let configBusy = false;
-  const ordinaryQQ = new OrdinaryQQControl({roster:() =>
-    connections.live() && !connections.directoryUnavailable ? connections.lastRoster : 0});
   let connectionGeneration = 0;
   let boundPort = port;
   const devices = new McpDevices(home);
@@ -213,7 +222,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
           weatherGroups:core.captureMorningTargets('morningWeather').length,campusGroups:core.captureMorningTargets('morningCampus').length},
         ...(admin?{weatherAlerts:groupOrder.subscriptions(await weatherAlerts.status()),
           glow:groupOrder.subscriptions(await glow.status()),groupConnections:groupOrder.connections(connections.summary())}:{} ) });
-      if (req.method === 'GET' && pathname === '/api/ordinary-qq/status') return json(res, 200, await ordinaryQQ.status());
+      if (req.method === 'GET' && pathname === '/api/ordinary-qq/status') return json(res, 200, {...await ordinaryQQ.status(),health:connections.health()});
       if(req.method==='GET'&&pathname==='/api/glow/status')return json(res,200,groupOrder.subscriptions(await glow.status()));
       if(req.method==='GET'&&pathname==='/api/weather-alerts/status')return json(res,200,groupOrder.subscriptions(await weatherAlerts.status()));
       if (req.method === 'GET' && pathname === '/api/monitoring/status') return json(res,200,{ok:true,config:await monitoringConfigStore.status(),telemetry:await monitoring.status(),transportDiagnostics:adapter.diagnostics?.()});
@@ -573,6 +582,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     async close() {
       clearInterval(scheduledTimer);
       connections.close();
+      await deliveryHealth.close();
       weatherAlerts.close();glow.close();lightPollution.close();weatherScheduler.close();
       clearInterval(ragMaintenance);
       mediaPool.close();
@@ -612,4 +622,3 @@ if (await isEntrypoint(import.meta.url)) {
     process.exitCode = 1;
   }
 }
-

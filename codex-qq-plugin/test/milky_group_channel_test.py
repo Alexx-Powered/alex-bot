@@ -136,6 +136,9 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
             elif api == "send_group_message":
                 calls.append(json.loads(req.content))
                 self.assertEqual(req.timeout, 210)
+                if calls[-1]["message"][0]["data"].get("text") == "签名异常":
+                    return Response(200, content=json.dumps({"status": "failed", "retcode": -1,
+                        "message": "UrlSignException: Signing service is temporarily unavailable (private)"}).encode())
                 started.set()
                 await release.wait()
                 data = {"message_seq": sequence + 1, "time": timestamp}
@@ -196,6 +199,10 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(calls[-1], {"group_id": 80001, "message": [
                             {"type": "mention", "data": {"user_id": int(target)}},
                             {"type": "text", "data": {"text": "提醒：交作业"}}]})
+                    await ws.send_json(dict(payload, parts=[{"type": "text", "text": "签名异常"}]))
+                    rejection = await ws.receive_json(timeout=2)
+                    self.assertEqual((rejection["outcome"], rejection.get("reason")), ("rejected", "signature"))
+                    self.assertNotIn("private", json.dumps(rejection))
                     before = list(requests)
                     event = {"time": timestamp, "self_id": 70001, "event_type": "bot_offline",
                              "data": {"reason": "synthetic reason must stay private"}}

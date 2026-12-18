@@ -18,8 +18,8 @@ const offlineNoticeTTL=15*60_000;
 const noticeTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 
 export class GroupConnections {
-  constructor({core,official,onMessage,onState,socketPath,now=Date.now}) {
-    Object.assign(this,{core,official,onMessage,onState,socketPath,now});
+  constructor({core,official,onMessage,onState,socketPath,deliveryHealth,now=Date.now}) {
+    Object.assign(this,{core,official,onMessage,onState,socketPath,deliveryHealth,now});
     this.directory=new Map(); this.pending=new Map(); this.observed=new Map();
     this.profileChecks=new Map();
     this.memberships=new Map();
@@ -183,8 +183,13 @@ export class GroupConnections {
     if(!current())return {ok:false,code:'GROUP_ROUTE_OFFLINE'};
     return this.core.openOrdinaryGroup(account,number,this.directory.get(number),current);
   }
+  health() {
+    const rosterFresh=this.live()&&!this.directoryUnavailable;
+    return {...this.deliveryHealth?.view(),rosterAt:this.lastRoster||null,rosterFresh,
+      accountOffline:Boolean(this.offlineAccount&&this.offlineAccount===this.account)};
+  }
   summary() {
-    const routes=this.core.groupRoutes(),online=this.live();
+    const routes=this.core.groupRoutes(),online=this.live()&&!this.directoryUnavailable;
     const pair=this.activePair();
     const byNumber=new Map(routes.filter(r=>r.account===this.account&&r.peer).map(r=>[r.peer,r]));
     const directory=[];
@@ -196,6 +201,7 @@ export class GroupConnections {
     const linkable=directory.filter(g=>!g.removed);
     const discoveredGroups=online&&!this.directoryUnavailable?this.core.discoveredOrdinaryGroups():[];
     return {online,officialOnline:this.official.status().state==='connected',
+      ...(this.deliveryHealth?{health:this.health()}:{}),
       groups:routes.map(r=>{
         const official=this.officialPresence(r);
         const candidates=r.peer?[]:linkable.filter(g=>r.names.official&&g.name===r.names.official);
@@ -318,6 +324,8 @@ export class GroupConnections {
       if(!decimal(frame.account)||!Number.isSafeInteger(frame.at)||frame.at<now-offlineNoticeTTL||frame.at>now+5000)return;
       const key='ordinary-offline:'+frame.account+':'+frame.at;
       if(this.offlineNotice && (this.offlineNotice.key===key || this.offlineNotice.at>frame.at))return;
+      this.offlineAccount=frame.account;
+      this.offlineAt=frame.at;
       this.onState?.('milky.account_offline',frame.at);
       this.offlineNotice={key,at:frame.at,submitted:false};
       this.sendOfflineNotice();
@@ -345,8 +353,11 @@ export class GroupConnections {
         directory.set(g.number,g.name);
       }
       if(frame.account!==this.account||this.directoryUnavailable)this.onState?.('milky.roster_ready',this.now());
-      if(frame.account!==this.account)this.reset({socketClosed:false});
-      this.account=frame.account;this.directory=directory;this.lastRoster=this.now();this.directoryUnavailable=false;this.sync();
+      const reconnect=frame.account!==this.account;
+      if(reconnect)this.reset({socketClosed:false});
+      this.account=frame.account;this.directory=directory;this.lastRoster=this.now();this.directoryUnavailable=false;
+      this.deliveryHealth?.attach(frame.account,reconnect);
+      this.sync();
       const current=()=>this.account===frame.account&&this.directory===directory&&this.live()&&!this.directoryUnavailable;
       void this.core.reconcileOrdinaryDirectory(frame.account,directory,current).catch(()=>console.warn('ORDINARY_DIRECTORY_SYNC_FAILED'));
       return;
@@ -355,10 +366,14 @@ export class GroupConnections {
       const request=this.pending.get(frame.request);
       if(!request)return;
       request.timeline?.({nonebotDeliveryAt:frame.deliveryAt,gatewayReturnedAt:frame.returnedAt,nodeReceiptAt:this.now()});
-      if(frame.outcome==='accepted'&&decimal(frame.seq))request.finish(null,{ok:true});
+      if(frame.outcome==='accepted'&&decimal(frame.seq)){
+        if(this.account===request.account)this.offlineAccount=null;
+        request.finish(null,{ok:true});
+      }
       else if(frame.outcome==='cancelled')request.finish(error('QQ_SEND_CANCELLED'));
       else if(frame.outcome==='rejected')request.finish(new QQAdapterError('QQ_SEND_REJECTED',{
-        bizCode:Number.isSafeInteger(frame.retcode)?frame.retcode:undefined,phase:'send',messageAttempted:true}));
+        bizCode:Number.isSafeInteger(frame.retcode)?frame.retcode:undefined,phase:'send',messageAttempted:true}),
+          null,frame.reason==='signature'?'signature':'rejected');
       else request.finish(error('QQ_SERVICE_UNAVAILABLE',true));
       return;
     }
@@ -366,6 +381,8 @@ export class GroupConnections {
     if((frame.type!=='message'&&!queued)||!this.live()||this.directoryUnavailable||frame.account!==this.account||!this.directory.has(frame.peer)||
        !decimal(frame.sender)||!decimal(frame.seq)||frame.sender===this.account||typeof frame.text!=='string'||
        frame.text.length>4000||!Number.isSafeInteger(frame.at)||frame.at>this.now()+60000||frame.at<=this.now()-(queued?7*86400000:300000))return;
+    if(!queued&&frame.at>this.offlineAt)this.offlineAccount=null;
+    this.deliveryHealth?.received(frame.receivedAt??frame.at);
     const p=this.activePair();
     if(!queued&&p?.mode==='probe'&&frame.text===p.command){
       if(p.startedAt===undefined||p.account!==this.account||frame.at<p.startedAt-1000||frame.at>this.now()+1000)return;
@@ -428,7 +445,10 @@ export class GroupConnections {
         throw failure;
       }
     }
-    if(!this.available(route,'milky'))throw error('QQ_SERVICE_UNAVAILABLE');
+    if(!this.available(route,'milky')){
+      if(!this.closed&&this.account===route.account)this.deliveryHealth?.capture()('unavailable');
+      throw error('QQ_SERVICE_UNAVAILABLE');
+    }
     if(!this.core.canDeliver(request))throw error('QQ_SEND_CANCELLED');
     if(!request.proactiveGroup&&!request.weatherAlertPermit){
       const msg=this.observed.get(request.replyTarget?.msgId);
@@ -445,13 +465,19 @@ export class GroupConnections {
     }
     const id=randomUUID();
     return new Promise((resolve,reject)=>{
-      const finish=(failure,value)=>{
-        clearTimeout(timer);this.pending.delete(id);if(failure)reject(failure);else resolve(value);
+      const capture=this.deliveryHealth?.capture();
+      const finish=(failure,value,reason)=>{
+        if(!this.pending.delete(id))return;
+        clearTimeout(timer);
+        if(!this.closed&&failure?.code!=='QQ_SEND_CANCELLED'){
+          capture?.(reason??(!failure?'accepted':failure.messageAttempted?'uncertain':'unavailable'));
+        }
+        if(failure)reject(failure);else resolve(value);
       };
       const timer=setTimeout(()=>finish(error('QQ_SERVICE_UNAVAILABLE',true)),220000);
       const timeline=milkyTimeline();
       timeline({nodeSubmittedAt:this.now()});
-      this.pending.set(id,{finish,timeline});
+      this.pending.set(id,{finish,timeline,account:route.account});
       try{this.socket.send(JSON.stringify({type:'deliver',request:id,account:route.account,peer:route.peer,parts,
         deadline:request.deliveryDeadline??null}),err=>{if(err&&this.pending.has(id))finish(error('QQ_SERVICE_UNAVAILABLE',true));});}
       catch{finish(error('QQ_SERVICE_UNAVAILABLE'));}

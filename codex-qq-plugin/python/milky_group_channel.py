@@ -280,7 +280,12 @@ class GroupChannel:
             return dict(ack, outcome="accepted", seq=str(result.message_seq))
         except ActionFailed as failure:
             code = failure.info.get("retcode")
-            return dict(ack, outcome="rejected", retcode=code if type(code) is int else None)
+            result = dict(ack, outcome="rejected", retcode=code if type(code) is int else None)
+            message = failure.info.get("message")
+            if isinstance(message, str) and ("UrlSignException" in message or
+                                              "Signing service is temporarily unavailable" in message):
+                result["reason"] = "signature"
+            return result
         except Exception:
             return dict(ack, outcome="unknown")
 

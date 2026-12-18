@@ -37,6 +37,12 @@ export class OrdinaryQQControl {
     this.retryAfter = 0;
   }
 
+  async evidence() {
+    const info=await this.call('evidence');
+    return {started:info.gatewayStarted??info.started,successAt:info.successAt,
+      failureAt:info.failureAt,failureCode:info.failureCode};
+  }
+
   async startLogin() {
     if (this.starting) return this.starting;
     if ((this.attempt && this.now() < this.attempt.until) || this.now() < this.retryAfter) return this.status();
