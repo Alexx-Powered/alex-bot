@@ -119,9 +119,9 @@ export class GlowService {
   #target(key) {
     return this.core.weatherAlertTargets().find((t) => t.key === key);
   }
-  async helpSubscriptions(groupKey) {
+  async helpSubscriptions(groupKey,ownerKey) {
     const target = this.core.weatherAlertTargets().find((t) =>
-      groupKey ? t.groupKey === groupKey : t.scope === 'c2c',
+      groupKey ? t.groupKey === groupKey : t.scope === 'c2c' && (!ownerKey || t.key === ownerKey),
     );
     if (!target?.allowed) return {};
     try {

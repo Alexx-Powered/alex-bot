@@ -1,4 +1,4 @@
-"""Pass verified group events and delivery receipts to the local business service."""
+"""Route subscribed groups and the operator-bound owner friend over the local socket."""
 import asyncio
 from contextlib import suppress
 import json
@@ -12,7 +12,7 @@ import unicodedata
 import nonebot
 from aiohttp import WSMsgType, web
 from nonebot.adapters.milky import Adapter, Bot, MessageSegment
-from nonebot.adapters.milky.event import BotOfflineEvent, GroupMessageEvent
+from nonebot.adapters.milky.event import BotOfflineEvent, FriendMessageEvent, GroupMessageEvent
 from nonebot.adapters.milky.exception import ActionFailed
 from nonebot.drivers import Timeout
 
@@ -134,12 +134,14 @@ class GroupChannel:
         self.last_offline = None
         self.groups = {}
         self.peers = set()
+        self.owner_peer = None
         self.verification = None
         self.changed = asyncio.Event()
         self.resource_slots = asyncio.Semaphore(2)
 
     def clear_subscription(self):
         self.peers.clear()
+        self.owner_peer = None
         self.subscribed = False
         self.feedback.sent.clear()
         self.verification = None
@@ -217,6 +219,9 @@ class GroupChannel:
                 if data.get("type") == "subscriptions":
                     if self.bot and data.get("account") == self.bot.self_id:
                         self.peers = set(data["peers"]).intersection(self.groups)
+                        peer = data.get("ownerPeer")
+                        self.owner_peer = peer if (isinstance(peer, str) and re.fullmatch(r"[1-9][0-9]{0,18}", peer)
+                                                   and int(peer) < 2**63 and peer != self.bot.self_id) else None
                         self.feedback_rules = {r["peer"]: r for r in data.get("feedback", [])
                                                if r["peer"] in self.peers}
                         self.subscribed = True
@@ -231,7 +236,7 @@ class GroupChannel:
                         await self.feedback.flush(ws, self.bot.self_id, self.feedback_rules)
                 elif data.get("type") == "refresh":
                     self.changed.set()
-                elif data.get("type") == "deliver":
+                elif data.get("type") in ("deliver", "deliver_friend"):
                     if len(deliveries) >= 4:
                         await ws.send_json({"type": "receipt", "request": data.get("request"), "outcome": "cancelled"})
                         continue
@@ -256,7 +261,13 @@ class GroupChannel:
     async def deliver(self, data):
         bot, peer = self.bot, data.get("peer")
         ack = {"type": "receipt", "request": data.get("request"), "outcome": "cancelled"}
-        if not bot or bot.self_id != data.get("account") or peer not in self.peers or peer not in self.groups:
+        private = data.get("type") == "deliver_friend"
+        if not bot or bot.self_id != data.get("account"):
+            return ack
+        if private:
+            if not self.subscribed or not self.owner_peer or peer != self.owner_peer:
+                return ack
+        elif peer not in self.peers or peer not in self.groups:
             return ack
         if data.get("deadline") is not None and time.time()*1000 >= data["deadline"]:
             return ack
@@ -264,7 +275,7 @@ class GroupChannel:
         for item in data["parts"]:
             if item["type"] == "text":
                 segments.append(MessageSegment.text(item["text"]))
-            elif item["type"] == "mention":
+            elif item["type"] == "mention" and not private:
                 user = item.get("userId")
                 if not isinstance(user, str) or not user.isascii() or not user.isdecimal() or not 1 <= len(user) <= 19 or not 0 < int(user) < 2**63:
                     return ack
@@ -276,7 +287,9 @@ class GroupChannel:
             else:
                 return ack
         try:
-            result = await asyncio.wait_for(bot.send_group_message(group_id=int(peer), message=segments), 215)
+            call = (bot.send_private_message(user_id=int(peer), message=segments) if private else
+                    bot.send_group_message(group_id=int(peer), message=segments))
+            result = await asyncio.wait_for(call, 215)
             return dict(ack, outcome="accepted", seq=str(result.message_seq))
         except ActionFailed as failure:
             code = failure.info.get("retcode")
@@ -325,18 +338,7 @@ class GroupChannel:
         verifying = verification and verification["peer"] in ("", peer) and verification["command"] == text
         if not verifying and peer not in self.peers:
             return
-        media = []
-        for seg in segments:
-            kind = {"record": "audio", "image": "image"}.get(seg["type"])
-            if not kind or len(media) >= 4 or verifying:
-                continue
-            resource = seg["data"].get("resource_id")
-            if resource:
-                try:
-                    url = await asyncio.wait_for(self.resource_url(bot, resource), 3)
-                    media.append({"kind": kind, "url": url, "animated": seg["data"].get("sub_type") == "sticker"})
-                except Exception:
-                    pass
+        media = [] if verifying else await self.incoming_media(bot, segments)
         if not text and media:
             text = "[语音]" if any(m["kind"] == "audio" for m in media) else "[图片]"
         if not text or len(text)>4000 or self.ws is not ws or ws.closed or self.bot is not bot:
@@ -346,6 +348,44 @@ class GroupChannel:
         await ws.send_json({"type": "message", "account": bot.self_id, "peer": peer,
                             "sender": str(event.data.sender_id), "seq": str(event.data.message_seq),
                             "at": event.data.time*1000, "receivedAt": received_at, "text": text, "mentioned": mentioned, "mentionedMembers": members[:100], "media": media})
+
+    async def incoming_friend(self, bot: Bot, event: FriendMessageEvent):
+        ws, peer = self.ws, self.owner_peer
+        data = event.data
+        received_at = time.time_ns() // 1_000_000
+        at = data.time * 1000
+        if (not peer or not self.subscribed or not ws or ws.closed or bot is not self.bot
+                or str(event.self_id) != bot.self_id or data.message_scene != "friend"
+                or str(data.peer_id) != peer or str(data.sender_id) != peer or peer == bot.self_id
+                or not received_at - 300000 < at <= received_at + 60000):
+            return
+        text = "".join(seg["data"]["text"] for seg in data.segments if seg["type"] == "text").strip()
+        if len(text) > 4000:
+            return
+        media = await self.incoming_media(bot, data.segments)
+        if not text and media:
+            text = "[语音]" if any(m["kind"] == "audio" for m in media) else "[图片]"
+        if (not text or self.ws is not ws or ws.closed or self.bot is not bot
+                or self.owner_peer != peer or not self.subscribed):
+            return
+        await ws.send_json({"type": "friend", "account": bot.self_id, "peer": peer, "sender": peer,
+                            "seq": str(data.message_seq), "at": at, "receivedAt": received_at,
+                            "text": text, "media": media})
+
+    async def incoming_media(self, bot, segments):
+        media = []
+        for seg in segments:
+            kind = {"record": "audio", "image": "image"}.get(seg["type"])
+            if not kind or len(media) >= 4:
+                continue
+            resource = seg["data"].get("resource_id")
+            if resource:
+                try:
+                    url = await asyncio.wait_for(self.resource_url(bot, resource), 3)
+                    media.append({"kind": kind, "url": url, "animated": seg["data"].get("sub_type") == "sticker"})
+                except Exception:
+                    pass
+        return media
 
     async def resource_url(self, bot, resource):
         async with self.resource_slots:
@@ -363,6 +403,7 @@ def main():
     channel = GroupChannel(runtime)
     matcher = nonebot.on_message(block=False)
     matcher.handle()(channel.incoming)
+    nonebot.on_message(block=False).handle()(channel.incoming_friend)
     # Milky 1.3.0 calls this event type "meta".
     nonebot.on("meta", block=False).handle()(channel.account_offline)
     app = web.Application()

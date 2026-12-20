@@ -93,7 +93,7 @@ test('owner pause, offline, reconnect and uncertain official receipt do not bypa
   official.status=()=>({state:'connected'});await next.flush();
   assert.equal(next.view().notice,'sent');assert.equal(sent.length,1);
   next.capture()('accepted');
-  core.notify=async input=>{sent.push(input);return {ok:false,code:'DELIVERY_UNCERTAIN'};};
+  core.notifyOfficialOwner=async input=>{sent.push(input);return {ok:false,code:'DELIVERY_UNCERTAIN'};};
   next.capture()('unavailable');
   await until(()=>next.view().notice==='uncertain');
   const last=await restart();
@@ -123,7 +123,7 @@ test('pre-submit quota deferral uses a stable key and only a correlated gateway 
   const {restart,core}=await setup(t);
   const now=Date.now(),calls=[];
   const h=await restart({now:()=>now,inspect:async()=>({failureAt:now-8,failureCode:'signature'})});
-  core.notify=async value=>{calls.push(value);return calls.length===1?{code:'RATE_LIMIT_MINUTE'}:{ok:true};};
+  core.notifyOfficialOwner=async value=>{calls.push(value);return calls.length===1?{code:'RATE_LIMIT_MINUTE'}:{ok:true};};
   h.capture()('rejected');
   await until(()=>calls.length===1);
   await until(()=>h.view().notice==='waiting');

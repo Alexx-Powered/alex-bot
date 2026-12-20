@@ -5,6 +5,7 @@ if (incoming && /^[0-9a-f]{64}$/.test(incoming)) sessionStorage.setItem('qq-loca
 if (location.hash) history.replaceState(null, '', '/');
 const token = sessionStorage.getItem('qq-local-token');
 const descriptions = {
+  NOT_SUBSCRIBED: '请先在「连接与账号」选择接收主动通知的私聊账号。',
   GROUP_ORDER_SAVED: '群聊显示顺序已保存。',
   GROUP_ORDER_CHANGED: '群列表或排序已变化，请重新打开排序窗口。',
   GROUP_ORDER_UNAVAILABLE: '无法保存排序，请检查控制台存储。',

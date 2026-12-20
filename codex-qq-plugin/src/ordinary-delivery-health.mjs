@@ -140,7 +140,7 @@ export class OrdinaryDeliveryHealth {
         '请查看控制台「连接与账号 → 普通 QQ」。';
       // No group target. The core serializes this official owner DM and
       // applies the same pairing, pause, limit and idempotency protections.
-      const receipt=await this.core.notify({text,idempotencyKey:'ordinary-send:'+n.id});
+      const receipt=await this.core.notifyOfficialOwner({text,idempotencyKey:'ordinary-send:'+n.id});
       n.state=receipt.ok?'sent':waiting.has(receipt.code)?'waiting':
         ['DUPLICATE','DELIVERY_UNCERTAIN'].includes(receipt.code)?'uncertain':'failed';
     }catch{n.state='uncertain';}

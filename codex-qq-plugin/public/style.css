@@ -375,6 +375,24 @@ section {
 }
 .dot[data-state='error'] { background: #d53242; }
 .dot[data-state='pending'] { background: #db8b19; }
+.owner-private {
+  margin-top: 18px;
+  padding: 20px;
+  border: 1px solid var(--whale-border);
+  border-radius: 14px;
+  background: white;
+}
+.owner-private p { font-size: 14px; margin: 10px 0 0; line-height: 1.55; }
+.owner-private p:empty { display: none; }
+.owner-private fieldset { margin: 18px 0 0; padding: 0; border: 0; min-width: 0; }
+.owner-private legend { font-size: 14px; font-weight: 600; padding: 0; }
+.owner-private label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 12px 24px 4px 0;
+  font-weight: 500;
+}
 .ordinary-health {
   margin: 0 0 12px;
   padding: 2px 14px;

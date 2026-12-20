@@ -311,13 +311,20 @@ export class BridgeCore {
   #morningRevisions = new Map();
   #qqRateLimitUntil = new Map();
   #ordinaryDirectory;
+  #ownerChannels;
+  ordinaryOwner(){return this.#ownerChannels?.forOwner(this.#state?.ownerId)??null;}
+  ownerPreferences(){return this.ordinaryOwner()?this.#ownerChannels.preferences():{official:true,milky:false};}
+  configureOwnerNotifications(data){
+    return this.#enqueue(()=>this.ordinaryOwner()?this.#ownerChannels.change(data):result(false,'NOT_PAIRED'));
+  }
   #removedEntries;
   #removedKeys=new Set();
 
-  constructor({ loadState, saveState, send, now = Date.now, commandHandler = null, feedbackStore = null, observeMessage = null, helpSubscriptions = () => ({}), limits = {} }) {
+  constructor({ loadState, saveState, send, ownerChannels, now = Date.now, commandHandler = null, feedbackStore = null, observeMessage = null, helpSubscriptions = () => ({}), limits = {} }) {
     if (![loadState, saveState, send, now].every((fn) => typeof fn === 'function')) {
       throw new TypeError('INVALID_CORE_DEPENDENCIES');
     }
+    this.#ownerChannels = ownerChannels;
     this.#loadState = loadState;
     this.#saveState = saveState;
     this.#send = send;
@@ -1204,8 +1211,15 @@ export class BridgeCore {
     if (!this.#ready) return result(false, 'NOT_READY');
     if (!message || !['c2c','group'].includes(message.kind)) return result(false, 'SCOPE_DENIED');
     if (!validId(message.id) || !validId(message.senderId) || typeof message.text !== 'string' || message.text.length > CORE_LIMITS.textLength) return result(false, 'INVALID_INPUT');
+    const privateLink=channel==='milky'&&message.kind==='c2c'?this.ordinaryOwner():null;
+    const expectedOwner=privateLink?.alias??this.#state.ownerId;
+    if(message.kind==='c2c'&&channel!=='official'&&
+       (!privateLink||message.senderId!==privateLink.alias||message.replyTarget?.targetId!==privateLink.alias||
+        message.replyTarget.scope!=='c2c'||message.replyTarget.msgId!==message.id||!Number.isSafeInteger(replyExpiresAt))){
+      return result(false,'SENDER_DENIED');
+    }
     if (this.#ready && this.#state.ownerId && message?.kind === 'c2c' &&
-        message.senderId === this.#state.ownerId && validId(message.id) &&
+        message.senderId === expectedOwner && validId(message.id) &&
         typeof message.text === 'string' && message.text.trim() === '/pause') {
       this.#pauseRequested = true;
       this.#pauseEpoch++;
@@ -1246,7 +1260,7 @@ export class BridgeCore {
         if(this.groupEnabled(groupId))setTraceMessage(text);
       } else if (!this.#groupPairing) return result(false, 'GROUP_DENIED');
     } else if (this.#ready && this.#state.ownerId && message?.kind === 'c2c') {
-      if (message.senderId !== this.#state.ownerId) return result(false, 'SENDER_DENIED');
+      if (message.senderId !== expectedOwner) return result(false, 'SENDER_DENIED');
       countedIncoming = !ownerControlCommands.has(message.text.trim());
       if (countedIncoming && (this.#state.paused || this.#pauseRequested)) return result(false, 'PAUSED');
       if(!this.#state.incoming.includes(hash(`incoming:c2c:${message.id}`)))setTraceMessage(message.text);
@@ -1255,7 +1269,7 @@ export class BridgeCore {
     // Only the official adapter supplies the verified passive-reply deadline.
     // Pairing traffic retains its own small admission bound.
     const official = Number.isSafeInteger(replyExpiresAt) &&
-      (message.kind === 'group' ? Boolean(groupContext) : this.#state.ownerId === message.senderId && message.text.trim() !== '/pause');
+      (message.kind === 'group' ? Boolean(groupContext) : expectedOwner === message.senderId && message.text.trim() !== '/pause');
     if (!official && countedIncoming && this.#pendingIncoming >= MAX_PENDING_INCOMING) return result(false, 'BUSY');
     if (!official && countedIncoming) this.#pendingIncoming++;
     const work = async () => {
@@ -1283,7 +1297,7 @@ export class BridgeCore {
         this.#pairing = null; // One use. A second sender cannot replace the candidate.
         return result(true, 'PAIRING_PENDING', { candidateHint: hint(senderId) });
       }
-      if (senderId !== this.#state.ownerId) return result(false, 'SENDER_DENIED');
+      if (senderId !== expectedOwner) return result(false, 'SENDER_DENIED');
       const incomingKey = hash(`incoming:c2c:${id}`);
       if (this.#state.incoming.includes(incomingKey)) return result(false, 'DUPLICATE');
       const next = structuredClone(this.#state);
@@ -1308,7 +1322,7 @@ export class BridgeCore {
       if (['帮助', '菜单', '/help'].includes(command)) {
         const budgetCode=this.#budgetCode(this.#time(),{reply:true,target:senderId});
         if (budgetCode) return result(false,budgetCode);
-        const image=await this.#helpImage();
+        const image=await this.#helpImage(undefined,privateLink?.key);
         return this.#notify({text:'私聊使用指南',image,idempotencyKey:`reply:${incomingKey}`},replyTarget);
       }
       if (this.#commandHandler) {
@@ -1337,7 +1351,8 @@ export class BridgeCore {
   #observe(message,context) {
     if(typeof this.observeMessage!=='function')return;
     const revision=this.#groupRevisions.get(message.groupId);
-    const isAllowed=()=>this.sendingEnabled()&&(message.kind==='group'?this.groupEnabled(message.groupId)&&this.#groupRevisions.get(message.groupId)===revision:this.#state.ownerId===message.senderId);
+    const isAllowed=()=>this.sendingEnabled()&&(message.kind==='group'?this.groupEnabled(message.groupId)&&this.#groupRevisions.get(message.groupId)===revision:
+      this.#state.ownerId===message.senderId||this.ordinaryOwner()?.alias===message.senderId);
     if(!isAllowed())return;
     const media = message.media || [];
     // Owner voice is processed once in the foreground after memory opt-out checks.
@@ -1435,12 +1450,13 @@ export class BridgeCore {
       const routes=new Map(this.groupRoutes().map(route=>[hash('chat-scope-group:'+route.id),route]));
       for(const task of due){
         const route=routes.get(task.scopeKey);
-        if(task.scopeKey!==ownerKey&&!route)continue;
+        const ordinary=task.scopeKey===this.ordinaryOwner()?.key;
+        if(task.scopeKey!==ownerKey&&!ordinary&&!route)continue;
         if(task.mention&&!matchesMentionRoute(task.mention,route))continue;
         if(!this.canDeliver({groupId:route?.id,requiredFeature:'scheduledTasks',proactiveGroup:Boolean(route)})||
-          !available(route)||this.#budgetCode(now,{target:route?.id??this.#state.ownerId}))continue;
+          !available(route,ordinary?'milky':'official')||this.#budgetCode(now,{target:route?.id??this.#state.ownerId}))continue;
         const text=task.kind==='reminder'?'提醒：'+task.body:task.body;
-        return this.#notify({text,scheduledTask:task.id,mention:task.mention,requiredFeature:'scheduledTasks',
+        return this.#notify({text,ownerChannel:ordinary?'milky':undefined,scheduledTask:task.id,mention:task.mention,requiredFeature:'scheduledTasks',
           idempotencyKey:'schedule:'+task.id+':'+task.due},undefined,route?.id,Boolean(route));
       }
     },false);
@@ -1450,7 +1466,32 @@ export class BridgeCore {
     // replyTarget in input is deliberately ignored. Public/API notifications
     // always address the persisted owner, never a caller-specified destination.
     const {text,idempotencyKey}=input??{};
-    return this.#enqueue(() => this.#notify({text,idempotencyKey}));
+    return this.#enqueue(() => this.#notifyOwners({text,idempotencyKey}));
+  }
+
+  // Incidents affecting the ordinary account must never loop back to it.
+  notifyOfficialOwner({text,idempotencyKey}){
+    return this.#enqueue(()=>this.#notify({text,idempotencyKey}));
+  }
+
+  #ownerTargets(key){
+    const prefs=this.ownerPreferences();
+    return [
+      ...(prefs.official?[{destination:'owner',idempotencyKey:key}]:[]),
+      ...(prefs.milky?[{destination:'owner-milky',ownerChannel:'milky',
+        idempotencyKey:'owner-milky:'+hash(this.ordinaryOwner().key+':'+key)}]:[]),
+    ];
+  }
+
+  async #notifyOwners(input){
+    if(!validId(input.idempotencyKey))return result(false,'INVALID_INPUT');
+    const targets=this.#ownerTargets(input.idempotencyKey);
+    if(!targets.length)return result(false,'NOT_SUBSCRIBED');
+    const receipts=[];
+    for(const target of targets){
+      receipts.push(await this.#notify({...input,...target}));
+    }
+    return receipts.find(r=>!r.ok&&r.code!=='DUPLICATE')??receipts.find(r=>r.ok)??receipts[0];
   }
 
   notifyGroupProbe(groupKey,nonce,deadline,isCurrent) {
@@ -1466,10 +1507,10 @@ export class BridgeCore {
     });
   }
 
-  async #helpImage(groupId) {
+  async #helpImage(groupId,ownerKey) {
     const {renderHelpImage}=await import('./help-image.mjs');
     const groupKey=groupId===undefined ? undefined : groupKeyFor(groupId);
-    const subscriptions=await this.#helpSubscriptions(groupKey);
+    const subscriptions=await this.#helpSubscriptions(groupKey,ownerKey);
     if(groupId===undefined) return renderHelpImage({
       features:{...defaultGroupFeatures('white'),scheduledTasks:true},privateChat:true,subscriptions,
     });
@@ -1500,11 +1541,13 @@ export class BridgeCore {
     // Called only with media generated by the local weather service; no HTTP
     // or MCP input can supply images, file paths, URLs or arbitrary recipients.
     if(image===undefined)return result(false,'INVALID_INPUT');
-    return this.#enqueue(() => this.#notify({text:'',image,idempotencyKey}));
+    return this.#enqueue(() => this.#notifyOwners({text:'',image,idempotencyKey}));
   }
 
   weatherAlertTargets(){
-    return [...(this.#state.ownerId?[{key:hash('chat-scope-c2c:'+this.#state.ownerId),scope:'c2c',name:'主人私聊',allowed:true}]:[]),
+    const link=this.ordinaryOwner();
+    return [...(this.#state.ownerId?[{key:hash('chat-scope-c2c:'+this.#state.ownerId),scope:'c2c',name:link?'主人私聊 · 官方 Bot':'主人私聊',allowed:true}]:[]),
+      ...(link?[{key:link.key,scope:'c2c',name:'主人私聊 · 小瘦鱼（普通 QQ）',allowed:true}]:[]),
       ...this.#state.allowedGroups.map(g=>({key:hash('chat-scope-group:'+g.id),groupKey:groupKeyFor(g.id),scope:'group',name:g.name,
         allowed:this.groupEnabled(g.id)&&this.canUseFeature(g.id,'weather')}))];
   }
@@ -1520,7 +1563,8 @@ export class BridgeCore {
 
   /** A local subscription grant, never a recipient supplied by a model or QQ text. */
   notifyWeatherAlert({targetKey,text='',image,idempotencyKey,authorize,deliveryDeadline}={}){
-    const owner=this.#state.ownerId&&hash('chat-scope-c2c:'+this.#state.ownerId)===targetKey;
+    const ordinary=Boolean(targetKey&&this.ordinaryOwner()?.key===targetKey);
+    const owner=ordinary||this.#state.ownerId&&hash('chat-scope-c2c:'+this.#state.ownerId)===targetKey;
     const group=this.#state.allowedGroups.find(g=>hash('chat-scope-group:'+g.id)===targetKey);
     if((!owner&&!group)||typeof authorize!=='function')return Promise.resolve(result(false,'ALERT_TARGET_DENIED'));
     const revision=this.#groupRevisions.get(group?.id),epoch=this.#pauseEpoch,ownerId=this.#state.ownerId;
@@ -1528,7 +1572,7 @@ export class BridgeCore {
       (!group||this.#groupRevisions.get(group.id)===revision)};
     this.#weatherAlertPermits.add(permit);
     return this.#enqueue(()=>!permit.current()?result(false,'ALERT_CANCELLED'):
-      this.#notify({text,image,idempotencyKey,requiredFeature:'weather',deliveryDeadline,weatherAlertPermit:permit},undefined,group?.id,Boolean(group)))
+      this.#notify({text,image,idempotencyKey,ownerChannel:ordinary?'milky':undefined,requiredFeature:'weather',deliveryDeadline,weatherAlertPermit:permit},undefined,group?.id,Boolean(group)))
       .finally(()=>this.#weatherAlertPermits.delete(permit));
   }
 
@@ -1627,7 +1671,7 @@ export class BridgeCore {
       // Validate before enumerating or sending any target, including after queue wait.
       if (image !== undefined && (!Buffer.isBuffer(image?.buffer) || image.buffer.length < 8 || image.buffer.length > 5 * 1024 * 1024 || !['image/png','image/jpeg'].includes(image.mimeType))) return empty('INVALID_INPUT');
       const operation = hash(`broadcast:${idempotencyKey}`);
-      const targets = [...(groupsOnly?[]:[{ destination: 'owner', idempotencyKey: `broadcast:${operation}:owner` }]),
+      const targets = [...(groupsOnly?[]:this.#ownerTargets(`broadcast:${operation}:owner`)),
         ...this.#broadcastGroups(requiredFeature,groupTargets).map(group => ({ destination: group.name, groupId: group.id,
           idempotencyKey: `broadcast:${operation}:${groupKeyFor(group.id)}` }))];
       // Snapshot existing records before new sends can evict settled history.
@@ -1636,6 +1680,7 @@ export class BridgeCore {
         target.existing = this.#state.deliveries.find(entry => entry.key === target.key);
       }
       const duplicate = target => ({ destination: target.destination, ok: false, code: 'DUPLICATE', deliveryState: target.existing.state });
+      if(!targets.length&&!groupsOnly)return empty('NOT_SUBSCRIBED');
       const needed = targets.filter(target => !target.existing).length;
       if (!needed) return result(false, 'DUPLICATE', { results: targets.map(duplicate), attempted: 0, sent: 0 });
       const blocked = code => result(false, code, { results: targets.map(target => target.existing ? duplicate(target) :
@@ -1643,7 +1688,7 @@ export class BridgeCore {
       if (this.#state.paused || this.#pauseRequested) return blocked('PAUSED');
       const budgetCode = this.#budgetCode(this.#time(), { count: needed });
       if (budgetCode) return blocked(budgetCode);
-      const results = []; let attempted = 0, sent = 0, stoppedCode = null, groupFailureCode = null;
+      const results = []; let attempted = 0, sent = 0, stoppedCode = null, groupFailureCode = null, privateFailure = null;
       for (const target of targets) {
         if (target.existing) { results.push(duplicate(target)); continue; }
         if(deliveryDeadline!==undefined&&this.#time()>=deliveryDeadline){
@@ -1655,15 +1700,16 @@ export class BridgeCore {
           stoppedCode ??= code;
           results.push({ destination: target.destination, ok: false, code }); continue;
         }
-        const delivery = await this.#notify({ text, ...(image !== undefined ? {image} : {}), ...(requiredFeature?{requiredFeature}:{}), ...(deliveryDeadline!==undefined?{deliveryDeadline}:{}), idempotencyKey: target.idempotencyKey }, undefined, target.groupId, target.groupId !== undefined);
+        const delivery = await this.#notify({ text, ...(image !== undefined ? {image} : {}), ...(requiredFeature?{requiredFeature}:{}), ...(deliveryDeadline!==undefined?{deliveryDeadline}:{}), idempotencyKey: target.idempotencyKey, ownerChannel:target.ownerChannel }, undefined, target.groupId, target.groupId !== undefined);
         if (this.#state.deliveries.some(entry => entry.key === target.key)) attempted++;
         if (delivery.code === 'SENT') sent++;
         results.push({ destination: target.destination, ok: delivery.ok, code: delivery.code,
           ...(delivery.deliveryState ? { deliveryState: delivery.deliveryState } : {}) });
-        if(target.groupId && this.sendingEnabled() && isGroupDeliveryError(delivery.code)) groupFailureCode ??= delivery.code;
+        if(target.ownerChannel==='milky'&&this.sendingEnabled()&&isGroupDeliveryError(delivery.code)) privateFailure=delivery.code;
+        else if(target.groupId && this.sendingEnabled() && isGroupDeliveryError(delivery.code)) groupFailureCode ??= delivery.code;
         else if (!delivery.ok && delivery.code !== 'DUPLICATE') stoppedCode = delivery.code;
       }
-      const failure=stoppedCode??groupFailureCode;
+      const failure=stoppedCode??groupFailureCode??privateFailure;
       return result(failure===null, failure??'SENT', { results, attempted, sent,
         ...(groupFailureCode && !stoppedCode ? {groupFailure:true} : {}) });
     });
@@ -1728,7 +1774,10 @@ export class BridgeCore {
 
   async #submitDelivery({input, replyTarget, groupId, proactiveGroup, text, image, video}) {
     try {
-      const response = await this.#send({ ownerId: this.#state.ownerId, text, ...(input?.scheduledTask&&input.mention?{mention:input.mention}:{}), ...(input?.weatherAlertPermit?{weatherAlertPermit:input.weatherAlertPermit}:{}), ...(input?.deliveryDeadline!==undefined?{deliveryDeadline:input.deliveryDeadline}:{}), ...(input?.richMedia===true?{richMedia:true}:{}), ...(groupId !== undefined ? { groupId,requiredAccess:proactiveGroup?'white':input?.requiredAccess||(image||video?'white':'chat'),...(input?.requiredFeature?{requiredFeature:input.requiredFeature}:{}) } : {}), ...(proactiveGroup ? { proactiveGroup: true } : {}), ...(replyTarget ? { replyTarget } : {}), ...(image ? { image } : {}),...(video?{video}:{}) });
+      const channel=replyTarget?this.#officialRequest.getStore()?.channel:input.ownerChannel;
+      const ordinary=groupId===undefined&&channel==='milky';
+      if(ordinary&&!this.ordinaryOwner())return {code:'QQ_SEND_CANCELLED',messageAttempted:false};
+      const response = await this.#send({ ownerId: this.#state.ownerId, ...(ordinary?{ownerChannel:'milky'}:{}), text, ...(input?.scheduledTask&&input.mention?{mention:input.mention}:{}), ...(input?.weatherAlertPermit?{weatherAlertPermit:input.weatherAlertPermit}:{}), ...(input?.deliveryDeadline!==undefined?{deliveryDeadline:input.deliveryDeadline}:{}), ...(input?.richMedia===true?{richMedia:true}:{}), ...(groupId !== undefined ? { groupId,requiredAccess:proactiveGroup?'white':input?.requiredAccess||(image||video?'white':'chat'),...(input?.requiredFeature?{requiredFeature:input.requiredFeature}:{}) } : {}), ...(proactiveGroup ? { proactiveGroup: true } : {}), ...(replyTarget ? { replyTarget } : {}), ...(image ? { image } : {}),...(video?{video}:{}) });
       if (response?.ok === false) throw response;
       return null;
     } catch (error) { return error || new Error('QQ_SEND_FAILED'); }

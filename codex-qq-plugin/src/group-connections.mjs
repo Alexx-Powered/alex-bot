@@ -159,6 +159,11 @@ export class GroupConnections {
     }
     return this.pair;
   }
+  privateOnline(){
+    const link=this.core.ordinaryOwner?.();
+    return Boolean(link&&link.account===this.account&&this.live()&&!this.directoryUnavailable&&
+      this.offlineAccount!==this.account&&!this.closed);
+  }
   sync() {
     if(!this.live())return;
     const routes=this.core.sendingEnabled()?this.core.groupRoutes().filter(r=>r.active==='milky'&&this.available(r,'milky')&&this.core.groupEnabled(r.id)):[];
@@ -168,7 +173,9 @@ export class GroupConnections {
       return words ? [{peer,key,revision,words}] : [];
     });
     const pair=this.activePair();
+    const owner=this.core.ordinaryOwner?.();
     const frame=JSON.stringify({type:'subscriptions',account:this.account,peers,feedback,
+      ...(owner&&owner.account===this.account&&this.core.sendingEnabled()?{ownerPeer:owner.peer}:{}),
       // Observe this one nonce across the directory so a copied command cannot
       // appear to prove the selected number while another group also saw it.
       verification:pair&&pair.account===this.account?{peer:'',command:pair.command,probe:pair.mode==='probe'}:null});
@@ -202,6 +209,8 @@ export class GroupConnections {
     const discoveredGroups=online&&!this.directoryUnavailable?this.core.discoveredOrdinaryGroups():[];
     return {online,officialOnline:this.official.status().state==='connected',
       ...(this.deliveryHealth?{health:this.health()}:{}),
+      ...(this.core.ordinaryOwner?.()?{ownerPrivate:{online:this.privateOnline(),
+        ...this.core.ownerPreferences()}}:{}),
       groups:routes.map(r=>{
         const official=this.officialPresence(r);
         const candidates=r.peer?[]:linkable.filter(g=>r.names.official&&g.name===r.names.official);
@@ -314,7 +323,7 @@ export class GroupConnections {
     }
     notice.submitted=true;
     const text='普通 QQ 掉线提醒。北京时间 '+noticeTime.format(notice.at)+'，Milky 上报了账号下线。请在控制台「连接与账号 → 普通 QQ」查看当前状态。';
-    void this.core.notify({text,idempotencyKey:notice.key}).then(result=>{
+    void this.core.notifyOfficialOwner({text,idempotencyKey:notice.key}).then(result=>{
       if(!result.ok && result.code!=='DUPLICATE')console.warn('ordinary_qq_offline_notice',result.code);
     }).catch(()=>console.warn('ordinary_qq_offline_notice','DELIVERY_ERROR'));
   }
@@ -377,6 +386,24 @@ export class GroupConnections {
       else request.finish(error('QQ_SERVICE_UNAVAILABLE',true));
       return;
     }
+    if(frame.type==='friend'){
+      const owner=this.core.ordinaryOwner?.();
+      if(!owner||!this.privateOnline()||!this.core.sendingEnabled()||frame.account!==owner.account||
+         frame.sender!==owner.peer||frame.peer!==owner.peer||!decimal(frame.seq)||
+         !Number.isSafeInteger(frame.at)||frame.at>this.now()+60000||frame.at<=this.now()-300000||
+         typeof frame.text!=='string'||!frame.text.trim()||frame.text.length>4000)return;
+      const id='milky-private:'+createHash('sha256').update(owner.key+':'+frame.seq+':'+frame.at).digest('hex');
+      if(this.observed.has(id))return;
+      this.deliveryHealth?.received(frame.receivedAt??frame.at);
+      const expires=Math.min(frame.at,this.now())+300000;
+      while(this.observed.size>=512)this.observed.delete(this.observed.keys().next().value);
+      this.observed.set(id,{key:owner.key,expires});
+      const message={kind:'c2c',senderId:owner.alias,id,sentAt:frame.at,text:frame.text,
+        media:copyIncomingMedia(frame.media),replyTarget:{scope:'c2c',targetId:owner.alias,msgId:id}};
+      void Promise.resolve(this.onMessage(message,expires,'milky',{
+        qqEventAt:frame.at,nonebotReceivedAt:frame.receivedAt,nodeReceivedAt:this.now()})).catch(()=>{});
+      return;
+    }
     const queued=frame.type==='feedback';
     if((frame.type!=='message'&&!queued)||!this.live()||this.directoryUnavailable||frame.account!==this.account||!this.directory.has(frame.peer)||
        !decimal(frame.sender)||!decimal(frame.seq)||frame.sender===this.account||typeof frame.text!=='string'||
@@ -429,6 +456,19 @@ export class GroupConnections {
       }).catch(()=>{});
   }
   async send(request) {
+    if(request.ownerChannel==='milky'){
+      const owner=this.core.ordinaryOwner?.(),reply=request.replyTarget;
+      if(!owner||request.groupId!==undefined||request.proactiveGroup||request.mention||!this.core.canDeliver(request))
+        throw error('QQ_SEND_CANCELLED');
+      if(!this.privateOnline())throw error('QQ_SERVICE_UNAVAILABLE');
+      if(reply){
+        const seen=this.observed.get(reply.msgId);
+        if(reply.scope!=='c2c'||reply.targetId!==owner.alias||seen?.key!==owner.key||seen.expires<=this.now())
+          throw error('QQ_SEND_CANCELLED');
+      }
+      recordDeliveryTransport('milky');
+      return this.deliverMilky(request,owner,true);
+    }
     const route=request.groupId&&this.core.groupRoutes().find(r=>r.id===request.groupId);
     if(request.mention!==undefined&&(!matchesMentionRoute(request.mention,route)||!request.proactiveGroup||
       request.requiredFeature!=='scheduledTasks'||request.image||request.video))throw error('QQ_SEND_CANCELLED');
@@ -454,6 +494,9 @@ export class GroupConnections {
       const msg=this.observed.get(request.replyTarget?.msgId);
       if(!msg||msg.key!==route.key||msg.revision!==route.revision||msg.expires<=this.now())throw error('QQ_SEND_CANCELLED');
     }
+    return this.deliverMilky(request,route,false);
+  }
+  async deliverMilky(request,route,privateChat) {
     const parts=[];
     if(request.mention)parts.push({type:'mention',userId:request.mention.memberId});
     if(typeof request.text!=='string'||request.text.length>4000||(request.image&&request.video))throw error('QQ_TEXT_INVALID');
@@ -465,7 +508,7 @@ export class GroupConnections {
     }
     const id=randomUUID();
     return new Promise((resolve,reject)=>{
-      const capture=this.deliveryHealth?.capture();
+      const capture=privateChat?null:this.deliveryHealth?.capture();
       const finish=(failure,value,reason)=>{
         if(!this.pending.delete(id))return;
         clearTimeout(timer);
@@ -478,7 +521,7 @@ export class GroupConnections {
       const timeline=milkyTimeline();
       timeline({nodeSubmittedAt:this.now()});
       this.pending.set(id,{finish,timeline,account:route.account});
-      try{this.socket.send(JSON.stringify({type:'deliver',request:id,account:route.account,peer:route.peer,parts,
+      try{this.socket.send(JSON.stringify({type:privateChat?'deliver_friend':'deliver',request:id,account:route.account,peer:route.peer,parts,
         deadline:request.deliveryDeadline??null}),err=>{if(err&&this.pending.has(id))finish(error('QQ_SERVICE_UNAVAILABLE',true));});}
       catch{finish(error('QQ_SERVICE_UNAVAILABLE'));}
     });

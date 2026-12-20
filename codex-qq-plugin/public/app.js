@@ -33,6 +33,7 @@ function startConsole() {
   const weatherAlertsConsole = createWeatherAlertsConsole({ api, refresh });
   const wakeWordConsole = createWakeWordEditor({ container: $('globalWakeWords'), action });
   const ordinaryQQPanel = createOrdinaryQQPanel(api);
+  const updateOwnerChannels = createOwnerChannelsPanel(api, refresh);
   const devicePanel = createMcpDevicesPanel(api);
   const updateCampus = createCampusPanel({ api, action, refresh });
   const refreshMonitoring = createMonitoring({ api, action });
@@ -73,6 +74,7 @@ function startConsole() {
       $('agentModel').value = agent.model || 'deepseek-flash';
     }
     const official = states[transport.state] || '状态未知';
+    updateOwnerChannels(state.groupConnections?.ownerPrivate);
     const ordinary = state.groupConnections?.online;
     const [summary, tone] = ordinarySummary(ordinary, state.groupConnections?.health);
     $('ordinaryConnection').textContent = '普通 QQ ' + summary;

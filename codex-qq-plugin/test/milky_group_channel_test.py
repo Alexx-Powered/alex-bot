@@ -118,6 +118,7 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
         channel = GroupChannel()
         self.addCleanup(channel.feedback.db.close)
         nonebot.on_message(block=False).handle()(channel.incoming)
+        nonebot.on_message(block=False).handle()(channel.incoming_friend)
         nonebot.on("meta", block=False).handle()(channel.account_offline)
         app = web.Application()
         app.router.add_get("/groups", channel.events)
@@ -133,6 +134,9 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
             if api == "get_group_list":
                 data = {"groups": [{"group_id": 80001, "group_name": "测试群",
                                     "member_count": 3, "max_member_count": 20}]}
+            elif api == "send_private_message":
+                calls.append(json.loads(req.content))
+                data = {"message_seq": sequence + 3, "time": timestamp}
             elif api == "send_group_message":
                 calls.append(json.loads(req.content))
                 self.assertEqual(req.timeout, 210)
@@ -203,6 +207,38 @@ class GroupSocketTest(unittest.IsolatedAsyncioTestCase):
                     rejection = await ws.receive_json(timeout=2)
                     self.assertEqual((rejection["outcome"], rejection.get("reason")), ("rejected", "signature"))
                     self.assertNotIn("private", json.dumps(rejection))
+                    # Friend and group may have the exact same numeric ID.
+                    owner = dict(type="subscriptions", account="70001", peers=["80001"], ownerPeer="80001")
+                    await ws.send_json(owner)
+                    await ws.send_json({"type": "refresh"})
+                    await ws.receive_json(timeout=2)
+
+                    async def friend(scene, number, sender, text):
+                        data = {"time": timestamp, "message_seq": sequence+7, "sender_id": sender, "peer_id": number,
+                                "message_scene": scene, "segments": [{"type": "text", "data": {"text": text}}]}
+                        ev = Adapter.json_to_event({"time": timestamp, "self_id": 70001,
+                                                    "event_type": "message_receive", "data": data})
+                        await asyncio.wait_for(bot.handle_event(ev), 2)
+
+                    await friend("friend", 80002, 80002, "stranger")
+                    await friend("friend", 80001, 70001, "echo")
+                    await friend("friend", 80001, 80002, "mismatch")
+                    await friend("temp", 80001, 80001, "temporary")
+                    await friend("friend", 80001, 80001, "主人指令")
+                    private = await ws.receive_json(timeout=2)
+                    self.assertEqual((private["type"], private["text"], private["sender"]),
+                                     ("friend", "主人指令", "80001"))
+                    await ws.send_json(dict(payload, type="deliver_friend", peer="80002"))
+                    self.assertEqual((await ws.receive_json(timeout=2))["outcome"], "cancelled")
+                    await ws.send_json(dict(payload, type="deliver_friend"))
+                    self.assertEqual((await ws.receive_json(timeout=2))["outcome"], "accepted")
+                    self.assertEqual(requests[-1], "send_private_message")
+                    self.assertEqual(calls[-1]["user_id"], 80001)
+                    self.assertNotIn("group_id", calls[-1])
+                    self.assertEqual(calls[-1]["message"][1]["data"]["uri"], "base64://AQID")
+                    await ws.send_json(dict(owner, ownerPeer=None))
+                    await ws.send_json(dict(payload, type="deliver_friend"))
+                    self.assertEqual((await ws.receive_json(timeout=2))["outcome"], "cancelled")
                     before = list(requests)
                     event = {"time": timestamp, "self_id": 70001, "event_type": "bot_offline",
                              "data": {"reason": "synthetic reason must stay private"}}

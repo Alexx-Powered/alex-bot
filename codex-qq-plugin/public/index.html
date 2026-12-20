@@ -242,6 +242,20 @@
                   </details>
                 </section>
               </div>
+              <div id="ownerPrivate" class="owner-private hidden">
+                <div class="account-heading">
+                  <h3>主人私聊</h3>
+                  <span class="account-badge" id="ownerPrivateState" role="status"></span>
+                </div>
+                <p>从哪个账号提问，就由哪个账号回复。定时提醒也发回原会话。</p>
+                <fieldset>
+                  <legend>接收主动通知</legend>
+                  <label><input type="checkbox" id="ownerOfficialNotices" />官方 Bot</label>
+                  <label><input type="checkbox" id="ownerOrdinaryNotices" />小瘦鱼（普通 QQ）</label>
+                </fieldset>
+                <p class="help">同时勾选会各收一份。天气预警和晚霞在各自页面分开订阅。普通 QQ 故障提醒仍通过官方 Bot 发送。</p>
+                <p id="ownerNoticeStatus" role="status"></p>
+              </div>
               <p id="disconnectEffect" class="help account-note">
                 重新登录普通 QQ 会短暂断开该账号。断开官方 Bot
                 或更换其凭据会暂停所有消息发送，可在「消息与发送」中恢复。

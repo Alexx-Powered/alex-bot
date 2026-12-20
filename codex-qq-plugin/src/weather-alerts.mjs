@@ -17,7 +17,7 @@ const fail=code=>Object.assign(new Error(code),{code});
 const initial=()=>({version:1,revision:0,targets:{},previous:[],history:[],pending:{}});
 function validate(value){
   if(value?.version!==1||!Number.isSafeInteger(value.revision)||!value.targets||Array.isArray(value.targets)||
-    Object.keys(value.targets).length>21||!Array.isArray(value.previous)||value.previous.length>3000||
+    Object.keys(value.targets).length>22||!Array.isArray(value.previous)||value.previous.length>3000||
     !Array.isArray(value.history)||value.history.length>4000||!value.pending||Object.keys(value.pending).length>3000)throw fail('ALERT_STORAGE_INVALID');
   for(const [key,t] of Object.entries(value.targets))if(!validKey(key)||typeof t.enabled!=='boolean'||!Number.isSafeInteger(t.revision)||
     !Array.isArray(t.regions)||t.regions.length>5||new Set(t.regions.map(r=>r.code)).size!==t.regions.length||
@@ -117,7 +117,7 @@ export class WeatherAlertsService {
       if(authorize()!==true||((operation==='add'||enabled===true)&&!this.#target(targetKey)?.allowed))return {ok:false,code:'ALERT_TARGET_DENIED'};
       if(this.#epochs.get(targetKey)!==epoch)return {ok:false,code:'ALERT_CONFIG_CHANGED'};
       if(revision!==undefined&&revision!==state.revision)return {ok:false,code:'ALERT_CONFIG_CHANGED'};
-      if(!state.targets[targetKey]&&Object.keys(state.targets).length>=21)return {ok:false,code:'ALERT_LIMIT'};
+      if(!state.targets[targetKey]&&Object.keys(state.targets).length>=22)return {ok:false,code:'ALERT_LIMIT'};
       const t=state.targets[targetKey]??={enabled:false,revision:0,regions:[]};
       if(operation==='add'){
         const existing=t.regions.find(r=>r.code===area.code);

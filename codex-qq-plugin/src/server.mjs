@@ -11,6 +11,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { PrivateStore } from './storage.mjs';
 import { McpDevices } from './mcp-devices.mjs';
 import { BridgeCore } from './core.mjs';
+import {OwnerChannels} from './owner-channels.mjs';
 import {GroupFeedback} from './group-feedback.mjs';
 import {GroupOrder} from './group-order.mjs';
 import { QQAdapter } from './qq-adapter.mjs';
@@ -77,7 +78,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   let ragMaintenance=null,scheduledTimer,scheduledRun;
   const tickScheduled=()=>{
     if(scheduledRun)return;
-    scheduledRun=core.deliverScheduledTasks(route=>route?.active==='milky'
+    scheduledRun=core.deliverScheduledTasks((route,channel)=>channel==='milky'?connections.privateOnline():route?.active==='milky'
       ?connections.available(route,'milky'):adapter.status().state==='connected')
       .catch(()=>console.warn('[qq-schedule] TICK_FAILED')).finally(()=>{scheduledRun=null;});
   };
@@ -117,7 +118,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       }
     },
   });
-  core = new BridgeCore({ feedbackStore, helpSubscriptions:groupKey=>glow?.helpSubscriptions(groupKey)??{}, loadState: async () => {
+  const ownerChannels=new OwnerChannels();
+  await ownerChannels.init(home);
+  core = new BridgeCore({ ownerChannels, feedbackStore, helpSubscriptions:(groupKey,ownerKey)=>glow?.helpSubscriptions(groupKey,ownerKey)??{}, loadState: async () => {
     const raw = await store.loadState();
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
@@ -137,7 +140,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   connections=new GroupConnections({core,official:adapter,onMessage:receive,deliveryHealth,
     onState:(operation,at)=>void monitoring.run({operation,transport:'milky'},()=>milkyTimeline()({stateEventAt:at})).catch(()=>{}),
     socketPath:process.env.QQ_GROUP_CHANNEL_SOCKET});
-  const groupTransport={status:()=>adapter.status().state==='connected'||core.groupRoutes().some(r=>r.active==='milky'&&connections.available(r,'milky'))
+  const groupTransport={status:()=>adapter.status().state==='connected'||connections.privateOnline()||core.groupRoutes().some(r=>r.active==='milky'&&connections.available(r,'milky'))
     ? {state:'connected'} : {state:'disconnected'}};
   glow=new GlowService({home,core,adapter:groupTransport});
   weatherAlerts=new WeatherAlertsService({home,core,adapter:groupTransport});
@@ -352,6 +355,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       configBusy = true; mutationHeld = true;
       let result;
       switch (pathname) {
+        case '/api/owner/notifications':
+          result=await core.configureOwnerNotifications(data);break;
         case '/api/group/order':
           result = await groupOrder.save(data, connections.summary());
           break;
@@ -493,7 +498,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
           result = await core.notify({ text: 'Codex QQ 最小测试：这是一条由本机发送的主动通知。', idempotencyKey: 'ui-test-' + randomUUID() }); break;
         case '/api/notify':
           if (typeof data.text !== 'string' || data.text.length > 1500 || typeof data.idempotencyKey !== 'string' || !/^[a-zA-Z0-9._:-]{1,100}$/.test(data.idempotencyKey)) throw new Error('INVALID_INPUT');
-          result = await core.notify({ text: data.text, idempotencyKey: data.idempotencyKey }); break;
+          result = await (admin&&/^ordinary-health:[a-f0-9]{32}$/.test(data.idempotencyKey)
+            ? core.notifyOfficialOwner({text:data.text,idempotencyKey:data.idempotencyKey})
+            : core.notify({text:data.text,idempotencyKey:data.idempotencyKey})); break;
         case '/api/weather/preview': {
           result=await monitoring.run({scope:'c2c'},async()=>{
             const report=await weatherTools.briefing({cities:data.cities || ['beijing'],renderImage:false});

@@ -17,6 +17,31 @@ test('top status distinguishes a stale success from a live, failed or uncertain 
   assert.equal(label(false, state, now)[1], 'offline');
 });
 
+test('private notice switches persist independently and revert an unsuccessful save', async () => {
+  const elements = {};
+  for (const name of ['ownerPrivate','ownerPrivateState','ownerOfficialNotices','ownerOrdinaryNotices','ownerNoticeStatus']) {
+    assert.ok(page('index.html').includes('id="'+name+'"'));
+    elements[name]={dataset:{},classList:{toggle(){}},addEventListener(_,fn){this.change=fn;}};
+  }
+  const calls=[];
+  const create=runInNewContext(page('ordinary-qq.js')+'\ncreateOwnerChannelsPanel',
+    {document:{getElementById:name=>elements[name]}});
+  const render=create(async (route,data)=>{
+    calls.push({route,...data});return {ok:calls.length===1};
+  },async()=>{});
+  render({online:true,official:true,milky:false});
+  assert.equal(elements.ownerOfficialNotices.checked,true);
+  assert.equal(elements.ownerOrdinaryNotices.checked,false);
+  elements.ownerOrdinaryNotices.checked=true;
+  await elements.ownerOrdinaryNotices.change();
+  assert.deepEqual(calls[0],{route:'owner/notifications',official:true,milky:true});
+  elements.ownerOfficialNotices.checked=false;
+  await elements.ownerOfficialNotices.change();
+  assert.equal(elements.ownerOfficialNotices.checked,true);
+  assert.equal(elements.ownerOrdinaryNotices.checked,true);
+  assert.match(elements.ownerNoticeStatus.textContent,/未能保存/);
+});
+
 test('connection tab has two sibling accounts, separate controls and an explicit global pause notice', () => {
   const html = page('index.html').split('id="panel-connection"')[1].split('id="panel-pairing"')[0];
   const cards = [...html.matchAll(/<section class="account-card"[^>]*>([\s\S]*?)<\/section>/g)].map(

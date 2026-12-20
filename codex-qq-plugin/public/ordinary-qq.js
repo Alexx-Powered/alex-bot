@@ -9,6 +9,44 @@ function ordinarySummary(online, health, now = Date.now()) {
   return ['已连接 · 最近发送成功', 'online'];
 }
 
+function createOwnerChannelsPanel(api, refresh) {
+  const el = (name) => document.getElementById(name);
+  const fields = { official: el('ownerOfficialNotices'), milky: el('ownerOrdinaryNotices') };
+  const status = el('ownerNoticeStatus');
+  let busy = false, current;
+  function render(state) {
+    el('ownerPrivate').classList.toggle('hidden', !state);
+    if (!state || busy) return;
+    current = state;
+    const badge = el('ownerPrivateState');
+    badge.dataset.state = state.online ? 'online' : 'pending';
+    badge.textContent = state.online ? '小瘦鱼已绑定 · 在线' : '小瘦鱼已绑定 · 离线';
+    for (const [key, field] of Object.entries(fields)) field.checked = state[key];
+  }
+  async function save() {
+    if (busy || !current) return;
+    busy = true;
+    for (const field of Object.values(fields)) field.disabled = true;
+    const next = { official: fields.official.checked, milky: fields.milky.checked };
+    status.textContent = '正在保存…';
+    try {
+      const result = await api('owner/notifications', next);
+      if (!result.ok) throw Error();
+      current = { ...current, ...next };
+      status.textContent = '已保存';
+    } catch {
+      status.textContent = '未能保存，请检查连接后重试。';
+    } finally {
+      busy = false;
+      render(current);
+      for (const field of Object.values(fields)) field.disabled = false;
+    }
+    await refresh();
+  }
+  for (const field of Object.values(fields)) field.addEventListener('change', save);
+  return render;
+}
+
 function createOrdinaryQQPanel(api) {
   const stateText = document.getElementById('ordinaryState');
   const badge = document.getElementById('ordinaryBadge');
