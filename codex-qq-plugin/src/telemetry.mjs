@@ -313,6 +313,16 @@ function runPayload(trace,span,project,orders,request){
   return result;
 }
 
+// Older official traces stored the channel only on the send span. Never
+// infer a private channel from the absence of Milky timing fields.
+function privateChannel(trace){
+  if(trace.scope!=='c2c'||trace.synthetic)return;
+  if(['official','milky'].includes(trace.transport))return trace.transport;
+  const channels=new Set(trace.spans.filter(s=>s.name==='qq_send'&&
+    ['official','milky'].includes(s.transport)).map(s=>s.transport));
+  if(channels.size===1)return channels.values().next().value;
+}
+
 export class Telemetry{
   #home;#directory;#file;#configStore;#fetch;#now;#clock;
   #recent=[];#loaded;#persistScheduled=false;#persisting=false;#dirty=false;
@@ -428,9 +438,26 @@ export class Telemetry{
       try{response.body?.cancel()?.catch(()=>{});}catch{}
     }finally{clearTimeout(timeout);}
   }
+  async privateReplies(){
+    await this.#loaded;
+    const replies={};
+    for(const trace of this.#recent){
+      const channel=privateChannel(trace);
+      if(!channel)continue;
+      for(const span of trace.spans){
+        if(span.name!=='qq_send'||span.status!=='ok'||span.transport!==channel)continue;
+        const at=Date.parse(span.endTime);
+        if(Number.isFinite(at)&&at>(replies[channel]??0))replies[channel]=at;
+      }
+    }
+    return replies;
+  }
   async status(){
     await this.#loaded;
-    const recent=structuredClone(this.#recent).map(trace=>({...trace,at:trace.startTime,stages:trace.spans}));
+    const recent=structuredClone(this.#recent).map(trace=>{
+      const channel=privateChannel(trace);
+      return {...trace,...(channel?{transport:channel}:{}),at:trace.startTime,stages:trace.spans};
+    });
     return {recent,summary:summary(recent),local:{...this.#local},langsmith:{...this.#remote,pending:this.#queue.length+this.#inFlight}};
   }
 }

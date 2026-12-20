@@ -17,6 +17,40 @@ test('top status distinguishes a stale success from a live, failed or uncertain 
   assert.equal(label(false, state, now)[1], 'offline');
 });
 
+test('owner pairing rows and the test notification hint distinguish linked, online and opted-in accounts', () => {
+  const render=runInNewContext(page('ordinary-qq.js')+'\nrenderOwnerPairing');
+  const elements={};
+  const el=name=>{
+    assert.ok(page('index.html').includes('id="'+name+'"'),name);
+    return elements[name]??={dataset:{}};
+  };
+  const show=(secondary,paused=false)=>render(el,{paired:true,paused},{state:'disconnected'},secondary,
+    {milky:Date.parse('2026-12-21T00:08:42+08:00'),official:Date.parse('2026-12-20T16:28:54+08:00')});
+  const active={online:true,official:false,milky:true};
+  show(active);
+  assert.match(el('pairOfficialBadge').textContent,/离线/);
+  assert.match(el('pairOrdinaryBadge').textContent,/在线/);
+  assert.match(el('pairOfficialReply').textContent,/16:28:54/);
+  assert.match(el('pairOrdinaryReply').textContent,/00:08:42/);
+  assert.equal(el('testNotify').disabled,false);
+  assert.match(el('testNotifyHint').textContent,/小瘦鱼/);
+  assert.doesNotMatch(el('testNotifyHint').textContent,/官方/);
+  show({...active,official:true});
+  assert.match(el('testNotifyHint').textContent,/官方 Bot和小瘦鱼/);
+  assert.equal(el('testNotify').disabled,true);
+  show(active,true);assert.equal(el('testNotify').disabled,true);
+  show(undefined);assert.equal(el('pairOrdinaryBadge').textContent,'未绑定');
+  assert.equal(el('pairOrdinaryReply').textContent,'');
+});
+
+test('monitoring distinguishes ordinary and official chats without guessing for old records',()=>{
+  const scene=runInNewContext(page('console-monitoring.js')+'\ntraceScene');
+  assert.equal(scene({scope:'c2c',transport:'milky'}),'私聊 · 小瘦鱼');
+  assert.equal(scene({scope:'c2c',transport:'official'}),'私聊 · 官方 Bot');
+  assert.equal(scene({scope:'group',transport:'milky'}),'群聊 · 小瘦鱼');
+  assert.equal(scene({scope:'c2c'}),'私聊');
+});
+
 test('private notice switches persist independently and revert an unsuccessful save', async () => {
   const elements = {};
   for (const name of ['ownerPrivate','ownerPrivateState','ownerOfficialNotices','ownerOrdinaryNotices','ownerNoticeStatus']) {

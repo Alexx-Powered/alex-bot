@@ -375,6 +375,11 @@ section {
 }
 .dot[data-state='error'] { background: #d53242; }
 .dot[data-state='pending'] { background: #db8b19; }
+.owner-pair-grid { margin: 20px 0; }
+.owner-pair-grid .owner-pair-info { margin: 16px 0 6px; font-size: 14px; }
+.owner-pair-grid .help, #ownerPrivateState { color: #545f70; }
+.owner-pair-grid .help { margin: 0; font-variant-numeric: tabular-nums; }
+#testNotifyHint { display: block; margin-bottom: 6px; }
 .owner-private {
   margin-top: 18px;
   padding: 20px;

@@ -249,6 +249,35 @@ test('automatic group identification requires one peer, preserves remarks, and r
   assert.equal(restored.status().allowedGroups[0].name,'官方识别名');
 });
 
+test('subscription labels follow the group list across discovery, renames, route switches and restarts',async()=>{
+  const f=await fixture(), key=f.key;
+  const raw=await f.store.loadState();
+  const placeholder='新加入群 · '+key.slice(0,8);
+  raw.allowedGroups[0].name=placeholder;
+  await f.store.saveState(raw);
+  const core=new BridgeCore({...f.store,send:async()=>({ok:true})});await core.init();
+  const [first,second]=core.groupRoutes();
+  const target=(c,k)=>c.weatherAlertTargets().find(t=>t.groupKey===k);
+  const original=target(core,key).key;
+  assert.equal(target(core,key).name,placeholder);
+  await core.rememberGroupNames([{key,name:'自动识别名'},{key:second.key,name:'真实群名'}],'official');
+  assert.equal(target(core,key).name,'自动识别名');
+  assert.equal(target(core,second.key).name,'同名群'); // explicit administrator note
+  assert.ok((await core.linkGroupRoute(first.key,'111','222','普通群名')).ok);
+  assert.equal(target(core,key).name,'自动识别名');
+  assert.ok((await core.selectGroupRoute({groupKey:key,channel:'milky',revision:1},()=>true)).ok);
+  assert.equal(target(core,key).name,'普通群名');
+  await core.reconcileOrdinaryDirectory('111',new Map([['222','改名后的普通群']]),()=>true);
+  const restored=new BridgeCore({...f.store,send:async()=>({ok:true})});await restored.init();
+  for(const current of [core,restored]){
+    const group=current.status().allowedGroups.find(g=>g.groupKey===key);
+    assert.equal(group.name,'改名后的普通群');
+    assert.equal(target(current,key).name,group.name);
+    assert.equal(target(current,key).key,original);
+  }
+  assert.equal((await f.store.loadState()).allowedGroups[0].name,placeholder);
+});
+
 test('an explicit number cannot hide conflicting evidence in another ordinary or official group',async()=>{
   const {core,router,key,wire,officialEvent,milkyEvent}=await fixture();
   for(const otherSide of ['ordinary','official']){

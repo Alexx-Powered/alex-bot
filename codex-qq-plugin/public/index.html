@@ -245,7 +245,7 @@
               <div id="ownerPrivate" class="owner-private hidden">
                 <div class="account-heading">
                   <h3>主人私聊</h3>
-                  <span class="account-badge" id="ownerPrivateState" role="status"></span>
+                  <span class="help" id="ownerPrivateState" role="status"></span>
                 </div>
                 <p>从哪个账号提问，就由哪个账号回复。定时提醒也发回原会话。</p>
                 <fieldset>
@@ -268,15 +268,36 @@
               role="tabpanel"
               aria-labelledby="nav-pairing"
             >
-              <h2>配对本人 QQ</h2>
-              <p>连接成功后生成一次性配对码。用自己的 QQ 私聊机器人发送下面的命令，再回到这里确认。</p>
+              <h2>主人配对</h2>
+              <p class="panel-intro">两个账号各自回复私聊。主动通知在「连接与账号」中分别设置，天气预警和晚霞在各自页面订阅。</p>
+              <div class="account-grid owner-pair-grid">
+                <section class="account-card" aria-labelledby="pairOfficialTitle">
+                  <div class="account-heading">
+                    <h3 id="pairOfficialTitle">官方 Bot</h3>
+                    <span id="pairOfficialBadge" class="account-badge" role="status">检查中</span>
+                  </div>
+                  <p id="pairOfficialInfo" class="owner-pair-info"></p>
+                  <p id="pairOfficialReply" class="help"></p>
+                  <p id="pairStatus" class="help">尚未配对。</p>
+                </section>
+                <section class="account-card" aria-labelledby="pairOrdinaryTitle">
+                  <div class="account-heading">
+                    <h3 id="pairOrdinaryTitle">小瘦鱼（普通 QQ）</h3>
+                    <span id="pairOrdinaryBadge" class="account-badge" role="status">检查中</span>
+                  </div>
+                  <p id="pairOrdinaryInfo" class="owner-pair-info"></p>
+                  <p id="pairOrdinaryReply" class="help"></p>
+                </section>
+              </div>
+              <div id="officialPairSetup">
+              <p>连接官方 Bot 后生成一次性配对码。用自己的 QQ 私聊官方 Bot 发送下面的命令，再回到这里确认。</p>
               <button id="pairStart" class="secondary">生成配对码</button>
               <div id="pairBox" class="hidden">
                 <p class="help">5 分钟内有效。只在你与机器人的私聊中发送。</p>
                 <pre id="pairCommand"></pre>
               </div>
-              <p id="pairStatus" class="help">尚未配对。</p>
               <button id="pairConfirm" class="secondary" disabled>确认绑定这个私聊账号</button>
+              </div>
             </section>
             <section
               id="panel-messages"
@@ -291,11 +312,12 @@
                 >、<code>发 雾霾 北京</code> 或 <code>发 天气 北京</code>。发送“帮助”查看完整用法。
               </p>
               <div class="actions">
-                <button id="testNotify">发送一条测试通知</button
+                <button id="testNotify" disabled>发送测试通知</button
                 ><button id="resume" class="secondary">恢复发送</button
                 ><button id="pause" class="subtle">暂停发送</button>
               </div>
               <p class="help">
+                <span id="testNotifyHint"></span>
                 <span id="sendLimits">正在读取本地发送限额。</span
                 >拒收或平台错误会暂停发送，不自动重试。数据失效时不会用旧图冒充最新图；模型预报不是实测。07:30
                 早间日报在 ECS 按群设置运行，手动或错误暂停状态跨重启保留。

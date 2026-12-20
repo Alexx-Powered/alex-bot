@@ -1,3 +1,10 @@
+function traceScene(trace) {
+  const scene = trace.scope === 'group' ? '群聊' : trace.scope === 'c2c' ? '私聊' : '请求';
+  if (trace.transport === 'milky') return scene + ' · 小瘦鱼';
+  if (trace.transport === 'official') return scene + ' · 官方 Bot';
+  return scene;
+}
+
 function createMonitoring({ api, action }) {
   let monitoringInitialized = false,
     monitoringDirty = false,
@@ -125,11 +132,7 @@ function createMonitoring({ api, action }) {
           ? scheduledTraceNames[trace.operation]
           : trace.synthetic === true
             ? '监控自检'
-            : trace.scope === 'group'
-              ? '群聊'
-              : trace.scope === 'c2c'
-                ? '私聊'
-                : '请求';
+            : traceScene(trace);
         const values = [
           Number.isFinite(stamp.getTime()) ? stamp.toLocaleTimeString('zh-CN', { hour12: false }) : '—',
           scene,

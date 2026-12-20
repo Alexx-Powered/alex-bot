@@ -188,7 +188,11 @@ window.createGroupConsole = ({api,action}) => {
     }
     controls.append(options);
     panel.replaceChildren(heading,accounts,controls);
-    const identity=[names.official&&names.official!==group.name?'官方群名 '+names.official:null,route.number?'已核实群号 '+route.number:null].filter(Boolean);
+    const identity=[
+      names.official&&names.official!==group.name?'官方群名 '+names.official:null,
+      names.milky&&names.milky!==group.name&&names.milky!==names.official?'普通 QQ 群名 '+names.milky:null,
+      route.number?'已核实群号 '+route.number:null,
+    ].filter(Boolean);
     if(identity.length)panel.append(element('p',identity.join(' · '),'help'));
     if(!route.number){
       const pair=connections.pairing;

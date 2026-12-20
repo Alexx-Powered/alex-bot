@@ -74,7 +74,9 @@ function startConsole() {
       $('agentModel').value = agent.model || 'deepseek-flash';
     }
     const official = states[transport.state] || '状态未知';
-    updateOwnerChannels(state.groupConnections?.ownerPrivate);
+    const secondary = state.groupConnections?.ownerPrivate;
+    updateOwnerChannels(secondary && { ...secondary, officialOnline: transport.state === 'connected' });
+    renderOwnerPairing($, core, transport, secondary, state.privateReplies);
     const ordinary = state.groupConnections?.online;
     const [summary, tone] = ordinarySummary(ordinary, state.groupConnections?.health);
     $('ordinaryConnection').textContent = '普通 QQ ' + summary;
@@ -83,7 +85,7 @@ function startConsole() {
     $('connection').textContent = '官方 QQ Bot ' + official;
     $('connectionDot').classList.toggle('online', transport.state === 'connected');
     $('stateDetails').textContent =
-      (core.paired ? '已配对本人' : '尚未配对') + ' · ' + (core.paused ? '发送暂停' : '全局未暂停');
+      (secondary ? '主人私聊已绑定两个账号' : core.paired ? '已配对本人' : '尚未配对') + ' · ' + (core.paused ? '发送暂停' : '全局未暂停');
     $('officialBadge').textContent = official;
     $('officialBadge').dataset.state =
       transport.state === 'connected'
@@ -104,13 +106,12 @@ function startConsole() {
       credentialPanelInitialized = true;
     }
     $('pairStatus').textContent = core.paired
-      ? '已绑定本人 ' + (core.ownerHint || '')
+      ? '配对标识 ' + (core.ownerHint || '已确认')
       : core.pendingPairing
         ? '已收到配对消息 ' + (core.candidateHint || '') + '。确认这是你刚才发送的命令。'
         : '尚未收到配对消息。';
     $('pairConfirm').disabled = !core.pendingPairing || core.paired;
     $('pairStart').disabled = core.paired || transport.state !== 'connected';
-    $('testNotify').disabled = !core.paired || core.paused || transport.state !== 'connected';
     if (core.paired) $('pairBox').classList.add('hidden');
     const pendingGroup = core.pendingGroup;
     pendingGroupKey = pendingGroup?.groupKey || null;

@@ -558,8 +558,10 @@ export class BridgeCore {
 
   #displayName(group) {
     if(!group||group.name!==discoveredName(group.id))return group?.name;
-    const names=this.#state.groupNames?.[groupKeyFor(group.id)];
-    return names?.official||names?.milky||group.name;
+    const key=groupKeyFor(group.id);
+    const names=this.#state.groupNames?.[key];
+    const active=this.#state.groupLinks?.[key]?.active;
+    return names?.[active]||names?.official||names?.milky||group.name;
   }
 
   async openOrdinaryGroup(account,peer,groupName,isCurrent) {
@@ -1548,7 +1550,7 @@ export class BridgeCore {
     const link=this.ordinaryOwner();
     return [...(this.#state.ownerId?[{key:hash('chat-scope-c2c:'+this.#state.ownerId),scope:'c2c',name:link?'主人私聊 · 官方 Bot':'主人私聊',allowed:true}]:[]),
       ...(link?[{key:link.key,scope:'c2c',name:'主人私聊 · 小瘦鱼（普通 QQ）',allowed:true}]:[]),
-      ...this.#state.allowedGroups.map(g=>({key:hash('chat-scope-group:'+g.id),groupKey:groupKeyFor(g.id),scope:'group',name:g.name,
+      ...this.#state.allowedGroups.map(g=>({key:hash('chat-scope-group:'+g.id),groupKey:groupKeyFor(g.id),scope:'group',name:this.#displayName(g),
         allowed:this.groupEnabled(g.id)&&this.canUseFeature(g.id,'weather')}))];
   }
 
@@ -1672,7 +1674,7 @@ export class BridgeCore {
       if (image !== undefined && (!Buffer.isBuffer(image?.buffer) || image.buffer.length < 8 || image.buffer.length > 5 * 1024 * 1024 || !['image/png','image/jpeg'].includes(image.mimeType))) return empty('INVALID_INPUT');
       const operation = hash(`broadcast:${idempotencyKey}`);
       const targets = [...(groupsOnly?[]:this.#ownerTargets(`broadcast:${operation}:owner`)),
-        ...this.#broadcastGroups(requiredFeature,groupTargets).map(group => ({ destination: group.name, groupId: group.id,
+        ...this.#broadcastGroups(requiredFeature,groupTargets).map(group => ({ destination: this.#displayName(group), groupId: group.id,
           idempotencyKey: `broadcast:${operation}:${groupKeyFor(group.id)}` }))];
       // Snapshot existing records before new sends can evict settled history.
       for (const target of targets) {

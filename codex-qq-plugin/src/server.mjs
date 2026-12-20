@@ -94,7 +94,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const groupOrder = new GroupOrder(home);
   await groupOrder.init();
   let core,weatherAlerts,glow,connections;
-  const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind},()=>{
+  const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind,transport:channel},()=>{
     if(channel==='milky')milkyTimeline()(times??{});
     return core.handleMessage(message,expires,channel);
   });
@@ -223,7 +223,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       if (req.method === 'GET' && pathname === '/api/status') return json(res, 200, { ok: true, version: '0.2.1', configured, transport: adapter.status(), core: core.status({includeHelpNotes:admin}), agent:await agentStatus(), campus:await campus.status(),
         groupMorning:{...await morningScheduleStatus(),preparation:groupMorning.status(),enabledGroups:core.captureMorningTargets().length,
           weatherGroups:core.captureMorningTargets('morningWeather').length,campusGroups:core.captureMorningTargets('morningCampus').length},
-        ...(admin?{weatherAlerts:groupOrder.subscriptions(await weatherAlerts.status()),
+        ...(admin?{privateReplies:await monitoring.privateReplies?.()??{},
+          weatherAlerts:groupOrder.subscriptions(await weatherAlerts.status()),
           glow:groupOrder.subscriptions(await glow.status()),groupConnections:groupOrder.connections(connections.summary())}:{} ) });
       if (req.method === 'GET' && pathname === '/api/ordinary-qq/status') return json(res, 200, {...await ordinaryQQ.status(),health:connections.health()});
       if(req.method==='GET'&&pathname==='/api/glow/status')return json(res,200,groupOrder.subscriptions(await glow.status()));

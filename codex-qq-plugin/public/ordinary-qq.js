@@ -9,6 +9,37 @@ function ordinarySummary(online, health, now = Date.now()) {
   return ['已连接 · 最近发送成功', 'online'];
 }
 
+function renderOwnerPairing(el, core, transport, secondary, replies = {}) {
+  const paired = Boolean(core.paired);
+  const accounts = [
+    { id: 'Official', name: '官方 Bot', paired, online: transport.state === 'connected',
+      enabled: secondary?.official ?? true, reply: replies.official },
+    { id: 'Ordinary', name: '小瘦鱼', paired: paired && Boolean(secondary), online: secondary?.online,
+      enabled: secondary?.milky, reply: replies.milky },
+  ];
+  const clock = (ms) => new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit',
+    minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).format(ms);
+  for (const account of accounts) {
+    const field = (part) => el('pair' + account.id + part);
+    const badge = field('Badge');
+    badge.dataset.state = !account.paired ? 'offline' : account.online ? 'online' : 'pending';
+    badge.textContent = !account.paired ? '未绑定' : account.online ? '已绑定 · 在线' : '已绑定 · 离线';
+    field('Info').textContent = account.paired ? '主动通知' + (account.enabled ? '已开启' : '未开启') :
+      account.id === 'Official' ? '等待主人配对' : '仅接受已核验的主人好友私聊';
+    field('Reply').textContent = !account.paired ? '' : account.reply
+      ? '最近成功回复 · ' + clock(account.reply) + '（北京时间）' : '近期暂无成功回复记录';
+  }
+  el('officialPairSetup').hidden = paired;
+  const selected = accounts.filter(a => a.paired && a.enabled);
+  el('testNotify').disabled = Boolean(core.paused || !selected.length || selected.some(a => !a.online));
+  el('testNotifyHint').textContent = !paired ? '请先完成主人配对。' : !selected.length
+    ? '尚未选择接收主动通知的账号。'
+    : '测试通知将发给' + selected.map(a => a.name).join('和') + '。' +
+      (selected.some(a => !a.online) ? '请等待已选账号上线。' : '');
+}
+
 function createOwnerChannelsPanel(api, refresh) {
   const el = (name) => document.getElementById(name);
   const fields = { official: el('ownerOfficialNotices'), milky: el('ownerOrdinaryNotices') };
@@ -19,8 +50,7 @@ function createOwnerChannelsPanel(api, refresh) {
     if (!state || busy) return;
     current = state;
     const badge = el('ownerPrivateState');
-    badge.dataset.state = state.online ? 'online' : 'pending';
-    badge.textContent = state.online ? '小瘦鱼已绑定 · 在线' : '小瘦鱼已绑定 · 离线';
+    badge.textContent = '官方 Bot ' + (state.officialOnline ? '在线' : '离线') + ' · 小瘦鱼 ' + (state.online ? '在线' : '离线');
     for (const [key, field] of Object.entries(fields)) field.checked = state[key];
   }
   async function save() {

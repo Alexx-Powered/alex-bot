@@ -18,6 +18,31 @@ async function fixture(t,options={}){
   return {home,file,telemetry,requests,settle};
 }
 
+test('private reply history uses the actual send channel across restart and ignores groups, self-tests and failed sends',async t=>{
+  let now=Date.now()-20000;
+  const f=await fixture(t,{now:()=>now});
+  const send=(context,channel,fail=false)=>f.telemetry.run(context,()=>measureSpan('qq_send',async()=>{
+    if(channel)recordDeliveryTransport(channel);
+    if(fail)throw Error('test failure');
+  }));
+  const official=now;
+  await send({scope:'c2c'},'official');
+  now+=1000;
+  const milky=now;
+  await send({scope:'c2c',transport:'milky'},'milky');
+  now+=1000;await send({scope:'group',transport:'milky'},'milky');
+  now+=1000;await send({scope:'c2c',synthetic:true},'official');
+  now+=1000;await assert.rejects(send({scope:'c2c',transport:'official'},'official',true));
+  now+=1000;await send({scope:'c2c'},null);
+  assert.deepEqual(await f.telemetry.privateReplies(),{official,milky});
+  await f.settle();
+  const restored=new Telemetry({home:f.home,configStore:{read:async()=>({enabled:false})}});
+  assert.deepEqual(await restored.privateReplies(),{official,milky});
+  const saved=(await restored.status()).recent;
+  assert.equal(saved.find(t=>Date.parse(t.endTime)===official).transport,'official');
+  assert.equal(saved.find(t=>Date.parse(t.endTime)===now).transport,undefined);
+});
+
 test('paused replies carry a PAUSED outcome without collecting an unadmitted message',async t=>{
   const f=await fixture(t);
   const result=await f.telemetry.run({scope:'c2c'},async()=>({ok:false,code:'PAUSED',text:'private-unadmitted-text'}));
