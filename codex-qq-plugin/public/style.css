@@ -1089,6 +1089,32 @@ footer {
 #alertRegions .setting-title {
   overflow-wrap: anywhere;
 } /* Glow subscriptions */
+.stars-time {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  margin: 15px 0 18px;
+  border-radius: 12px;
+  padding: 13px 15px;
+  color: #dee8fd;
+  background: radial-gradient(ellipse at 100% 100%, #375579, #17283f 90%);
+  font-size: 13px;
+}
+.stars-time strong { font-size: 23px; color: white; font-variant-numeric: tabular-nums; }
+.stars-note { line-height: 1.7; color: #536276; font-size: 13px; margin: 12px 0 0; }
+#starForm, #starRule { min-width: 0; }
+#starForm select, #starPlace { width: 100%; min-width: 0; }
+#starRule { margin-top: 16px; }
+#starPermission:empty, #starFeedback:empty { display: none; }
+#starPermission, #starResolved, #starFeedback, #starResult { overflow-wrap: anywhere; line-height: 1.55; }
+#starResolved { margin-bottom: 0; }
+#starZoom { padding: 0; background: #0e192a; border-radius: 12px; overflow: hidden; width: 100%; cursor: zoom-in; }
+#starImage { display: block; width: 100%; max-height: 440px; object-fit: cover; object-position: top center; }
+#starDialog { padding: 0; border: 0; border-radius: 15px; width: min(92vw, 840px); max-height: 92vh; }
+#starDialog::backdrop { background: rgb(10 17 29 / 65%); }
+#starDialog form { position: sticky; top: 0; background: white; display: flex; justify-content: flex-end; padding: 8px; }
+#starFull { width: 100%; display: block; }
 .glow-layout {
   display: grid;
   grid-template-columns: minmax(305px, 0.95fr) minmax(0, 1.05fr);

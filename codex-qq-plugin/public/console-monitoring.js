@@ -30,6 +30,8 @@ function createMonitoring({ api, action }) {
     weather_place_model: '地名补查选参',
     weather_place_search: '地名候选查询',
     morning_weather_prepare: '准备早间天气',
+    morning_stars_prepare: '准备观星指数',
+    morning_stars_delivery: '投递观星指数',
     morning_campus_prepare: '准备自习简报',
     morning_outdoor_index: '计算户外指数',
     morning_weather_delivery: '投递早间天气',

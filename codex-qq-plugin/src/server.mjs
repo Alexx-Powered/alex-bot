@@ -1,4 +1,5 @@
 import {GroupWeatherScheduler} from './group-weather-scheduler.mjs';
+import {StargazingSubscriptions} from './stargazing-subscriptions.mjs';
 import {validMorningInput} from './morning-settings.mjs';
 import {SocialConfigStore} from './social-config.mjs';
 import {GroupMorningService,createGroupMorningStatus,groupMorningClock} from './group-morning.mjs';
@@ -93,7 +94,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   const feedbackStore = new GroupFeedback(home);
   const groupOrder = new GroupOrder(home);
   await groupOrder.init();
-  let core,weatherAlerts,glow,connections;
+  let core,weatherAlerts,glow,stars,connections;
   const receive=(message,expires,channel,times)=>monitoring.run({scope:message.kind,transport:channel},()=>{
     if(channel==='milky')milkyTimeline()(times??{});
     return core.handleMessage(message,expires,channel);
@@ -120,7 +121,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   });
   const ownerChannels=new OwnerChannels();
   await ownerChannels.init(home);
-  core = new BridgeCore({ ownerChannels, feedbackStore, helpSubscriptions:(groupKey,ownerKey)=>glow?.helpSubscriptions(groupKey,ownerKey)??{}, loadState: async () => {
+  core = new BridgeCore({ ownerChannels, feedbackStore, helpSubscriptions:async(groupKey,ownerKey)=>({
+    ...await glow?.helpSubscriptions(groupKey,ownerKey),stars:await stars?.help(groupKey,ownerKey),
+  }), loadState: async () => {
     const raw = await store.loadState();
     if (raw?.identityDomain != null) throw Error('TRANSPORT_STATE_MISMATCH');
     return raw;
@@ -146,6 +149,9 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   weatherAlerts=new WeatherAlertsService({home,core,adapter:groupTransport});
   const morningOptions={core,adapter:groupTransport,morning,campus,
     runRetry:(context,work)=>monitoring.run(context,work),now:groupMorningNow,sleep:groupMorningSleep};
+  stars=new StargazingSubscriptions({...morningOptions,home,locations:weatherCommands.locations});
+  await stars.init().catch(()=>console.warn('STARGAZING_SUBSCRIPTIONS_UNAVAILABLE'));
+  morningOptions.stars=stars;
   const groupMorning=new GroupMorningService(morningOptions);
   const weatherScheduler=new GroupWeatherScheduler(morningOptions,(context,work)=>monitoring.run(context,work));
   const morningScheduleStatus=createGroupMorningStatus();
@@ -196,7 +202,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
     assets['/group-order.js']=['group-order.js','text/javascript'];
     assets['/mcp-devices.js']=['mcp-devices.js','text/javascript'];
     assets['/wake-words.js']=['wake-words.js','text/javascript'];
-    for(const name of ['console-shell.js','console-monitoring.js','console-campus.js','glow.js'])assets['/'+name]=[name,'text/javascript'];
+    for(const name of ['console-shell.js','console-monitoring.js','console-campus.js','glow.js','stargazing.js'])assets['/'+name]=[name,'text/javascript'];
     assets['/weather-alerts.js']=['weather-alerts.js','text/javascript'];
     if (req.method === 'GET' && assets[pathname]) {
       const [file, type] = assets[pathname];
@@ -225,8 +231,10 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
           weatherGroups:core.captureMorningTargets('morningWeather').length,campusGroups:core.captureMorningTargets('morningCampus').length},
         ...(admin?{privateReplies:await monitoring.privateReplies?.()??{},
           weatherAlerts:groupOrder.subscriptions(await weatherAlerts.status()),
+          stars:groupOrder.subscriptions(await stars.status()),
           glow:groupOrder.subscriptions(await glow.status()),groupConnections:groupOrder.connections(connections.summary())}:{} ) });
       if (req.method === 'GET' && pathname === '/api/ordinary-qq/status') return json(res, 200, {...await ordinaryQQ.status(),health:connections.health()});
+      if(req.method==='GET'&&pathname==='/api/stars/status')return json(res,200,groupOrder.subscriptions(await stars.status()));
       if(req.method==='GET'&&pathname==='/api/glow/status')return json(res,200,groupOrder.subscriptions(await glow.status()));
       if(req.method==='GET'&&pathname==='/api/weather-alerts/status')return json(res,200,groupOrder.subscriptions(await weatherAlerts.status()));
       if (req.method === 'GET' && pathname === '/api/monitoring/status') return json(res,200,{ok:true,config:await monitoringConfigStore.status(),telemetry:await monitoring.status(),transportDiagnostics:adapter.diagnostics?.()});
@@ -260,6 +268,8 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
           await core.selectGroupRoute(data,(route,channel)=>connections.available(route,channel));
         return json(res,200,result);
       }
+      if(pathname==='/api/stars/configure')return json(res,200,await stars.configure(data));
+      if(pathname==='/api/stars/preview')return json(res,200,await stars.preview(data));
       if(pathname==='/api/glow/configure')return json(res,200,await glow.configure(data));
       if(pathname==='/api/glow/preview')return json(res,200,await glow.preview(data));
       if(pathname==='/api/weather-alerts/search'){
@@ -305,6 +315,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       if(pathname==='/api/group/remove'||(pathname==='/api/group/access'&&data.access==='gray')){
         if(!/^[a-f0-9]{64}$/.test(data.groupKey||''))throw new Error('INVALID_INPUT');
         if(pathname.endsWith('/remove'))await glow.forget(data.groupKey);
+        await stars.forget(data.groupKey);
         return json(res,200,await(pathname.endsWith('/remove')?core.removeAllowedGroup({groupKey:data.groupKey}):core.setGroupAccess({groupKey:data.groupKey,access:'gray'})));
       }
       if (pathname==='/api/group/help/owner-copy') {
@@ -574,7 +585,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 3000;
   return {
-    server, core, adapter, store, monitoring, readTransportCredentials, weatherAlerts, glow,
+    server, core, adapter, store, monitoring, readTransportCredentials, weatherAlerts, glow, stars,
     async listen() {
       await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
       boundPort = server.address().port;
@@ -591,7 +602,7 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
       clearInterval(scheduledTimer);
       connections.close();
       await deliveryHealth.close();
-      weatherAlerts.close();glow.close();lightPollution.close();weatherScheduler.close();
+      weatherAlerts.close();glow.close();stars.close();lightPollution.close();weatherScheduler.close();
       clearInterval(ragMaintenance);
       mediaPool.close();
       worker.close();

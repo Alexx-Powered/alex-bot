@@ -336,7 +336,11 @@ window.createGroupConsole = ({api,action}) => {
     glowLink.textContent='晚霞订阅';
     glowLink.disabled=Boolean(group.discovered)||group.access==='gray';
     glowLink.onclick=()=>document.dispatchEvent(new CustomEvent('glow-select',{detail:group.groupKey}));
-    const related=document.createElement('div');related.className='actions';related.append(alertLink,glowLink);
+    const starLink=document.createElement('button');
+    starLink.type='button';starLink.className='secondary';starLink.textContent='观星指数订阅';
+    starLink.disabled=glowLink.disabled;
+    starLink.onclick=()=>document.dispatchEvent(new CustomEvent('stars-select',{detail:group.groupKey}));
+    const related=document.createElement('div');related.className='actions';related.append(alertLink,glowLink,starLink);
     form.append(enabledRow,features,related,helpNoteLabel,helpNoteHint,note,controls);
     form.onsubmit=async event=>{
       event.preventDefault();save.disabled=true;

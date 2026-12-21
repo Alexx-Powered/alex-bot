@@ -38,6 +38,7 @@ function startConsole() {
   const updateCampus = createCampusPanel({ api, action, refresh });
   const refreshMonitoring = createMonitoring({ api, action });
   const glow = createGlowPanel({ api, refresh });
+  const stars = createStargazingPanel({ api, refresh });
   const inbox = createFeedbackInbox(api);
   const activePanel = createNavigation((key) => {
     inbox.show(key === 'inbox');
@@ -127,6 +128,7 @@ function startConsole() {
     weatherAlertsConsole.update(state.weatherAlerts);
     wakeWordConsole.update(core);
     glow.update(state.glow);
+    stars.update(state.stars);
     if (activePanel() === 'monitoring') void refreshMonitoring();
   }
   $('agentConfig').addEventListener('submit', async (event) => {

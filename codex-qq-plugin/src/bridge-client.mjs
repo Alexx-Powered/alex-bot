@@ -100,7 +100,7 @@ function projectGroupMorning(body) {
     if(Number.isSafeInteger(body[key])&&body[key]>=0)result[key]=body[key];
   }
   if(Array.isArray(body.failedParts)){
-    result.failedParts=body.failedParts.slice(0,2).filter(row=>row?.part==='weather'||row?.part==='campus')
+    result.failedParts=body.failedParts.slice(0,3).filter(row=>row?.part==='weather'||row?.part==='campus'||row?.part==='stars')
       .map(({part,code})=>({part,code:failureDetail('morning',{code}).code??safeCode(code)??'UNKNOWN'}));
   }
   if(typeof body.failureNotice?.ok==='boolean')result.failureNotice=projectNotify(body.failureNotice);

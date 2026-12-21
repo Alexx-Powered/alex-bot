@@ -49,9 +49,9 @@ export function createGroupMorningStatus() {
 /** Fixed daily orchestration. Recipients and delivery keys remain core-owned. */
 export class GroupMorningService {
   #plan=null;#sending=null;
-  constructor({core,adapter,morning,campus,schedule=null,now=()=>new Date(),sleep=delay,
+  constructor({core,adapter,morning,campus,stars,schedule=null,now=()=>new Date(),sleep=delay,
     deadlineSignal=ms=>AbortSignal.timeout(ms),runRetry=(_context,work)=>work()}) {
-    Object.assign(this,{core,adapter,morning,campus,now,sleep,deadlineSignal,runRetry,schedule});
+    Object.assign(this,{core,adapter,morning,campus,stars,now,sleep,deadlineSignal,runRetry,schedule});
     this.scope=morningScheduleKey(schedule);
   }
 
@@ -181,7 +181,32 @@ export class GroupMorningService {
     }
   }
 
-  async prepare() {
+  prepare(){return this.#batch(false);}
+
+  async #batch(sending){
+    if(!this.stars)return sending?this.#run():this.#prepare();
+    // Prepare in parallel. Release the star cards after weather delivery
+    // even if the campus job is still pending.
+    let release;
+    const ready=new Promise(resolve=>{release=resolve;});
+    const clock=this.#clock();
+    const normal=(sending?this.#run(release):this.#prepare()).finally(()=>release());
+    const extra=this.ready()?null:this.stars.process(clock,this.schedule,sending?ready:null);
+    const [base,stars]=await Promise.all([normal,extra]);
+    if(!stars)return base;
+    if(['NO_MORNING_GROUPS','DUPLICATE','MORNING_CANCELLED'].includes(base.code))return stars;
+    const merged={...base};
+    for(const k of ['attempted','sent','prepared','groupFailures','skipped']){
+      if(stars[k])merged[k]=(base[k]??0)+stars[k];
+    }
+    if(stars.failedParts)merged.failedParts=[...(base.failedParts??[]),...stars.failedParts];
+    if(stars.failureNotice&&!base.failureNotice)merged.failureNotice=stars.failureNotice;
+    if(base.ok&&!stars.ok){merged.ok=false;merged.code=stars.code;}
+    if(merged.ok&&stars.groupFailures)merged.code='MORNING_GROUP_FAILURES';
+    return merged;
+  }
+
+  async #prepare() {
     await this.core.waitForPendingOperations();
     const clock=this.#clock();
     const stop=code=>({ok:false,code,attempted:0,sent:0});
@@ -198,11 +223,11 @@ export class GroupMorningService {
 
   run() {
     if(this.#sending)return this.#sending;
-    const task=this.#run();this.#sending=task;
+    const task=this.#batch(true);this.#sending=task;
     return task.finally(()=>{if(this.#sending===task)this.#sending=null;});
   }
 
-  async #run() {
+  async #run(weatherDone=()=>{}) {
     await this.core.waitForPendingOperations();
     const clock=this.#clock();
     const stop=code=>({ok:false,code,attempted:0,sent:0});
@@ -216,14 +241,19 @@ export class GroupMorningService {
     const plan=this.#start(clock);
     const deliveryFailures=[];
     const remaining=new Set(Object.keys(plan.jobs));
+    if(!remaining.has('weather'))weatherDone(plan.permissionDenied);
     let attempted=0,sent=0,groupFailures=0,skipped=0;
     // A ready weather image can leave at 07:30 while campus is still collecting,
     // and vice versa. Generation and sending are single-flight per day/entry.
     while(remaining.size) {
       const part=await Promise.race([...remaining].map(part=>plan.jobs[part].promise.then(()=>part)));
       remaining.delete(part);const job=plan.jobs[part];
-      if(job.state!=='ready')continue;
+      if(job.state!=='ready'){
+        if(part==='weather')weatherDone(plan.permissionDenied);
+        continue;
+      }
       const delivery=await measureSpan('morning_'+part+'_delivery',()=>this.#deliverPart(plan,part),result=>result.ok?null:result);
+      if(part==='weather')weatherDone(plan.permissionDenied);
       attempted+=delivery.attempted;sent+=delivery.sent;
       groupFailures+=delivery.groupFailures;skipped+=delivery.skipped;
       if(!delivery.ok){

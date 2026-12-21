@@ -33,8 +33,12 @@ function subscriptionRows(enabled,privateChat,schedule,subscriptions) {
   if(!privateChat && enabled('morningCampus')) {
     rows.push({command:'三号楼自习简报',tag:'每天 '+defaultMorningTime});
   }
+  if(enabled('weather')&&subscriptions.stars){
+    const {name,time}=subscriptions.stars;
+    rows.push({command:name+' · 观星指数',tag:'每天 '+time,detail:'今晚观星长图，随早报发送，不限分数。'});
+  }
   if(enabled('weather')) for (const [city,rules] of Object.entries(subscriptions)) {
-    const rule=rules.晚霞;
+    const rule=rules?.晚霞;
     if(!rule?.enabled)continue;
     const threshold=typeof rule.minimum==='number'?'指数达到 '+rule.minimum:'达到「'+rule.minimum+'」或以上';
     rows.push({command:city+' · 晚霞',tag:'11:00 检查',detail:threshold+'时推送当日预报。'});
@@ -65,7 +69,7 @@ export function prepareHelpContent({features = {}, words = [], privateChat = fal
   const weather = WEATHER_TOOLS.filter(t=>enabled(t.feature)&&!hiddenWeatherTools.has(t.tool)).flatMap(t=>{
     const command=weatherLabels[t.tool]?.command || t.command;
     const rows=[{command:prefix()+command,tag:weatherLabels[t.tool]?.tag || t.title}];
-    if(t.tool==='stargazing_image') rows.push({command:prefix()+'发 观星云图 珠峰大本营',tag:'整夜平均云量'});
+    if(t.tool==='stargazing_image') rows.push({command:prefix()+'发 观星云图 珠峰大本营',tag:'整夜平均云量',detail:'观星指数可在控制台订阅，每天随早报发送。'});
     if(t.tool==='weather_image') rows.push(
       {command:prefix()+'发 晚霞 北京',tag:'北京、天津'},
       {command:prefix()+'发 朝霞 天津',tag:'北京、天津 · 手动查询'},

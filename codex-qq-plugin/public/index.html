@@ -91,6 +91,9 @@
             >
               <span aria-hidden="true">☀</span>晚霞订阅
             </button>
+            <button type="button" id="nav-stars" data-console-target="stars" role="tab" aria-controls="panel-stars">
+              <span aria-hidden="true">☾</span>观星指数订阅
+            </button>
             <div class="nav-label" aria-hidden="true">功能与服务</div>
             <button
               type="button"
@@ -253,7 +256,7 @@
                   <label><input type="checkbox" id="ownerOfficialNotices" />官方 Bot</label>
                   <label><input type="checkbox" id="ownerOrdinaryNotices" />小瘦鱼（普通 QQ）</label>
                 </fieldset>
-                <p class="help">同时勾选会各收一份。天气预警和晚霞在各自页面分开订阅。普通 QQ 故障提醒仍通过官方 Bot 发送。</p>
+                <p class="help">同时勾选会各收一份。天气预警、晚霞和观星指数在各自页面分开订阅。普通 QQ 故障提醒仍通过官方 Bot 发送。</p>
                 <p id="ownerNoticeStatus" role="status"></p>
               </div>
               <p id="disconnectEffect" class="help account-note">
@@ -269,7 +272,7 @@
               aria-labelledby="nav-pairing"
             >
               <h2>主人配对</h2>
-              <p class="panel-intro">两个账号各自回复私聊。主动通知在「连接与账号」中分别设置，天气预警和晚霞在各自页面订阅。</p>
+              <p class="panel-intro">两个账号各自回复私聊。主动通知在「连接与账号」中分别设置，天气预警、晚霞和观星指数在各自页面订阅。</p>
               <div class="account-grid owner-pair-grid">
                 <section class="account-card" aria-labelledby="pairOfficialTitle">
                   <div class="account-heading">
@@ -484,6 +487,59 @@
               <dialog id="glowDialog">
                 <form method="dialog"><button class="subtle">关闭</button></form>
                 <img id="glowFull" alt="全市预报原图" />
+              </dialog>
+            </section>
+            <section id="panel-stars" class="console-panel hidden" data-console-panel="stars" role="tabpanel" aria-labelledby="nav-stars">
+              <div class="panel-heading">
+                <h2>观星指数订阅</h2>
+                <span id="starCount" class="count-badge">读取中</span>
+              </div>
+              <p class="panel-intro">每天早上推送今晚的观星长图，不限分数。已订阅天气早报时，观星图接在天气图之后。</p>
+              <div class="glow-layout">
+                <form id="starForm">
+                  <label>接收会话<select id="starTarget" required></select></label>
+                  <p id="starPermission" class="help"></p>
+                  <fieldset class="glow-rule" id="starRule" disabled>
+                    <legend class="glow-kind">每日预报</legend>
+                    <label class="glow-switch">订阅观星指数<input id="starEnabled" type="checkbox" role="switch" /></label>
+                    <div class="stars-time">
+                      <strong id="starTime">07:30</strong><span id="starClockHint"></span>
+                    </div>
+                    <label>观测地点
+                      <select id="starMode">
+                        <option value="follow">跟随早报地点</option>
+                        <option value="fixed">指定观测点</option>
+                      </select>
+                    </label>
+                    <label id="starPlaceRow" hidden>城市、区县或具体地点
+                      <input type="text" maxlength="60" id="starPlace" placeholder="例如 北航沙河校区" autocomplete="off" />
+                    </label>
+                    <p class="help" id="starResolved"></p>
+                  </fieldset>
+                  <div class="actions">
+                    <button id="starSave" type="submit" disabled>保存订阅</button>
+                    <button id="starReset" type="button" class="subtle" disabled>撤销更改</button>
+                  </div>
+                  <p id="starFeedback" class="help" role="status"></p>
+                </form>
+                <div class="glow-preview">
+                  <div class="panel-heading">
+                    <h3>今晚的观星条件</h3>
+                    <button id="starPreview" type="button" class="secondary" disabled>预览观星图</button>
+                  </div>
+                  <p id="starResult" role="status" class="help">按当前地点预览，不保存设置，也不向 QQ 发送消息。</p>
+                  <div id="starOutput" hidden>
+                    <button id="starZoom" type="button" aria-label="查看完整观星长图">
+                      <img id="starImage" alt="今晚的观星指数预报" />
+                    </button>
+                    <p class="help">点击图片查看完整长图</p>
+                  </div>
+                  <p class="stars-note">预报覆盖天文昏影终至次日天文晨光始，包含推荐时段、前后半夜云图和空气质量。光污染单独列出，不参与评分。</p>
+                </div>
+              </div>
+              <dialog id="starDialog" aria-label="完整观星指数预报">
+                <form method="dialog"><button class="subtle">关闭</button></form>
+                <img id="starFull" alt="完整观星长图" />
               </dialog>
             </section>
             <section
@@ -799,6 +855,7 @@
     <script src="/console-campus.js"></script>
     <script src="/console-monitoring.js"></script>
     <script src="/glow.js"></script>
+    <script src="/stargazing.js"></script>
     <script src="/group-feedback.js"></script>
     <script src="/app.js"></script>
   </body>

@@ -16,7 +16,9 @@ export class GroupWeatherScheduler {
     this.lastMinute=minute;
     for(const [key,job] of this.jobs)if(job.cutoff<=Number(now))this.jobs.delete(key);
     const work=[],seen=new Set();
-    for(const {morningSchedule:schedule} of this.options.core.captureMorningTargets('morningWeather')){
+    const schedules=this.options.core.captureMorningTargets('morningWeather').map(t=>t.morningSchedule);
+    schedules.push(...(this.options.stars?.schedules()??[]));
+    for(const schedule of schedules){
       const key=morningScheduleKey(schedule);
       if(!key||seen.has(key))continue;
       seen.add(key);

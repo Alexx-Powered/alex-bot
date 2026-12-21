@@ -48,7 +48,7 @@ for(const name of [...videoWorkerStages,...campusWorkerStages,'weather_video','r
   'weather_forecast_primary','weather_metadata_primary','weather_forecast_backup','weather_metadata_backup',
   'weather_ecmwf_snapshot','weather_ecmwf_backup','weather_summary',
   'morning_air_cams','morning_air_gefs','morning_air_select',
-  'morning_weather_prepare','morning_campus_prepare','morning_outdoor_index','morning_weather_delivery','morning_campus_delivery','morning_failure_notice',
+  'morning_stars_prepare','morning_stars_delivery','morning_weather_prepare','morning_campus_prepare','morning_outdoor_index','morning_weather_delivery','morning_campus_delivery','morning_failure_notice',
   'rag_retrieval','rag_lexical','rag_embedding','rag_vector','rag_source_verify','hiking_route','hiking_locate','hiking_fetch','hiking_render'])STAGES.add(name);
 export function setTraceOperation(name,onlyIfUnnamed=false){
   const trace=activeTrace.getStore();
@@ -281,8 +281,8 @@ function morningOutputs(outcome, failure){
   }
   if(['cams_global','gefs_aerosols'].includes(outcome.pm25Source))result.pm25Source=outcome.pm25Source;
   if(Array.isArray(outcome.failedParts)){
-    result.failedParts=outcome.failedParts.slice(0,2)
-      .filter(row=>row?.part==='weather'||row?.part==='campus')
+    result.failedParts=outcome.failedParts.slice(0,3)
+      .filter(row=>row?.part==='weather'||row?.part==='campus'||row?.part==='stars')
       .map(({part,code})=>({part,code:failureDetail('morning',{code}).code??'UNKNOWN'}));
   }
   if(typeof outcome.failureNotice?.ok==='boolean'){
@@ -352,7 +352,7 @@ export class Telemetry{
     const scheduled=MORNING_OPERATIONS.has(context?.operation);
     const date=scheduled&&typeof context.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(context.date)?context.date:undefined;
     const parameters=date?{date}:{};
-    if(scheduled&&typeof context.part==='string'&&Object.hasOwn(MORNING_PART_FEATURES,context.part))parameters.part=context.part;
+    if(scheduled&&typeof context.part==='string'&&(context.part==='stars'||Object.hasOwn(MORNING_PART_FEATURES,context.part)))parameters.part=context.part;
     if(context?.operation==='morning.retry'){
       if(Number.isInteger(context.retry)&&context.retry>=1&&context.retry<=MORNING_MAX_RETRIES)parameters.retry=context.retry;
     }
