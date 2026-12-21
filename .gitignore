@@ -67,3 +67,5 @@
 /docs/images/*
 !/docs/images/*.webp
 !/docs/images/*.gif
+!/docs/images/console-stars.png
+!/docs/images/stargazing-beijing-subscription.png
