@@ -7,6 +7,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import numpy as np
+import stargazing_art as art
 import stargazing_card as card
 import stargazing_clouds as cl
 import stargazing_data as d
@@ -103,6 +104,37 @@ class StargazingArtTests(unittest.TestCase):
                 self.assertTrue(image == self.art(dict(report, score=high)))
                 self.assertTrue(image != previous)
                 previous = image
+
+    def test_lowest_grade_has_no_stars_even_if_low_score_is_due_to_wind(self):
+        for report in (self.night(100), self.night(wind=11, gust=17)):
+            with (
+                self.subTest(score=report["score"]),
+                patch("stargazing_art._stars") as clear_stars,
+                patch("stargazing_art._broken_clouds") as partial,
+                patch.object(card.Canvas, "header_stars") as dots,
+            ):
+                self.assertEqual(card.night_style(report).label, "不宜")
+                image = self.art(report)
+                clear_stars.assert_not_called()
+                partial.assert_not_called()
+                dots.assert_not_called()
+                self.assertGreater(len(set(image)), 40)
+                self.assertLess(max(image), 230)
+
+    def test_40_point_boundary_changes_the_sky_without_changing_forecast(self):
+        report = self.night(55)
+        with patch("stargazing_art._broken_clouds", wraps=art._broken_clouds) as gaps, \
+                patch("stargazing_art._overcast", wraps=art._overcast) as overcast:
+            poor = self.art(dict(report, score=40))
+            gaps.assert_called_once()
+            overcast.assert_not_called()
+            closed = self.art(dict(report, score=39))
+            gaps.assert_called_once()
+            overcast.assert_called_once()
+        self.assertGreater(max(poor), 245)
+        self.assertLess(max(closed), 230)
+        self.assertEqual(card.night_style(dict(report, score=40)).cover,
+                         card.night_style(dict(report, score=39)).cover)
 
     def test_zero_score_and_missing_data_have_different_skies(self):
         report = self.night(100)
