@@ -164,6 +164,117 @@ def clock(t):
     return minute(t).strftime("%H:%M")
 
 
+def event_time(t, report):
+    day = minute(report["night"][0]).date()
+    return ("次日 " if minute(t).date() != day else "") + clock(t)
+
+
+def moon_limited(report):
+    return bool(report.get("moon") and report.get("weatherBest") and not report["best"])
+
+
+def moon_hint(report):
+    moon = report.get("moon")
+    if not moon:
+        return "月光资料暂缺，仅评估天气"
+    if moon["eclipse"]:
+        return "今晚有月食，食甚前后亮度会变化"
+    best = report["best"]
+    if moon_limited(report):
+        strength = max(v or 0 for v in moon["halves"])
+        if strength >= .25 and not moon["dark"]:
+            return "可看月面或亮星，拍银河宜另选时间"
+        if moon["dark"]:
+            if all(end - start < 2 * H for start, end in moon["dark"]):
+                return "连续无月时间不足两小时"
+            return "无月时段的天气未达到推荐条件"
+        return "天气和月光共同影响，暗星较难看清"
+    if not best:
+        return None
+    a, b = best
+    for t, name in moon["events"]:
+        if t < report["issued"]:
+            continue
+        if name == "月落" and b > t and t < a - 2 * H:
+            return "推荐时段月亮已落，天空更暗"
+        if name == "月落" and b > t:
+            return event_time(t, report) + " 月落后，天空更暗"
+        if name == "月出" and a < t and b <= t:
+            return event_time(t, report) + " 月出，之前更暗"
+        if name == "月出" and a < t < b:
+            return event_time(t, report) + " 月出，前一段更暗"
+    if any(start <= a and b <= end for start, end in moon["dark"]):
+        if moon["events"]:
+            return "推荐时段无月光干扰"
+        return None
+    loss = sum(p["loss"] * w for p, w in weighted_rows(moon["parts"], a, b)) / 2
+    if loss >= .16:
+        return "月光明显，优先看远离月亮的天空"
+    if loss >= .05:
+        return "月光稍有影响，避开月亮附近"
+    return None
+
+
+def moon_label(mean):
+    if mean is None:
+        return "无月", TEAL
+    if mean < .06:
+        return "轻微", TEAL
+    if mean < .20:
+        return "中等", "#f5cf8f"
+    return ("较强" if mean < .35 else "很强"), "#ffa7a5"
+
+
+def duration_text(seconds):
+    minutes = round(seconds/60)
+    if not minutes:
+        return "不足 1 分钟"
+    h, m = divmod(minutes, 60)
+    return f"{h} 小时 {m:02d} 分" if h else f"{m} 分钟"
+
+
+def moon_strip(c, top, report, px):
+    moon = report.get("moon")
+    y = top + 220
+    if not moon:
+        c.tx(35, top + 235, "月光资料暂缺，图中仅显示天气评分", 13, MUTED)
+        return
+    # The bar shares its x axis with the hourly observing scores.
+    dark = "#438a94"
+    size = xy(448, 11)
+    with Image.new("RGB", size, dark) as bar, Image.new("L", size) as mask:
+        pen = ImageDraw.Draw(bar)
+        for part in moon["parts"]:
+            if not part["up"]:
+                continue
+            factor = min(1, part["loss"] / .50)
+            color = tuple(round(a + (b - a) * factor) for a, b in
+                          zip((157, 129, 88), (255, 228, 155)))
+            a, b = (round((px(part[key])-36)*S) for key in ("time", "end"))
+            if b > a:
+                pen.rectangle((a, 0, b-1, size[1]-1), color)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, size[0]-1, size[1]-1), size[1]//2, fill=255)
+        c.image.paste(bar, xy(36,y), mask)
+    for t, _ in moon["events"]:
+        x = px(t)
+        c.line(x, y - 2, x, y + 13, WHITE, 1.2)
+
+    events = "  ·  ".join(event_time(t, report) + " " + name for t, name in moon["events"])
+    dark_seconds = sum((end - start).total_seconds() for start, end in moon["dark"])
+    if moon["eclipse"]:
+        events = "月食  ·  " + (events or "月亮整夜在地平线上方")
+    if not events:
+        events = "整夜无月光干扰" if dark_seconds else "月亮整夜在地平线上方"
+    c.tx(35, top + 251, events, 13.5, INK, True, limit=289)
+    detail = ("无月 " + duration_text(dark_seconds) if dark_seconds
+              else f"最高仰角约 {max(0, moon['maxAltitude']):.0f}°")
+    c.tx(485, top + 251, detail, 12.5, TEAL if dark_seconds else "#ffda99", True, "rm", 158)
+    c.box(35, top + 276, 49, top + 284, 2, dark)
+    c.tx(56, top + 280, "无月", 11.5, MUTED)
+    c.box(105, top + 276, 119, top + 284, 2, "#efc98c")
+    c.tx(126, top + 280, "有月，越亮干扰越强", 11.5, MUTED)
+
+
 def verdict(report):
     halves = report["halves"]
     incomplete = any(r.get("missing") or r.get("score") is None for r in report["rows"])
@@ -176,6 +287,9 @@ def verdict(report):
         return "有雨雪或雾的风险，留意临近预报"
     if a["risk"] > 55 and b["risk"] > 55:
         return "云层遮挡较多，晴空难以持续"
+    hint = moon_hint(report)
+    if hint:
+        return hint
     if b["score"] - a["score"] >= 5:
         if b["area"] + 8 < a["area"]:
             return "后半夜云量减少，观测条件更好"
@@ -229,7 +343,8 @@ def overview(c, report):
     draw_sky(c.image, xy(14, top, 492, 161), style, radius=18 * S)
     accent = PALETTES[style.label][-1]
     soft = "#c1d2ea"
-    c.tx(35, top + 27, "整夜评分", 13, soft, True)
+    moon = report.get("moon")
+    c.tx(35, top + 27, "整夜评分" if moon else "天气评分", 13, soft, True)
     c.tx(
         31,
         top + 70,
@@ -257,6 +372,8 @@ def overview(c, report):
             "不宜": "不建议观星",
             "缺测": "仅供逐时参考",
         }.get(style.label, "暂无稳定观星时段")
+        if moon_limited(report):
+            headline = "暗星较难观测" if not report["moon"]["eclipse"] else "留意月食时段"
         c.tx(
             180,
             top + 58,
@@ -271,6 +388,7 @@ def overview(c, report):
             (
                 "余下时间不足两小时"
                 if end - report["issued"] < 2 * H
+                else "月光让夜空变亮" if moon_limited(report)
                 else "没有连续两小时达到 60 分"
             )
             if score is not None
@@ -288,14 +406,16 @@ def overview(c, report):
         accent,
     )
     c.tx(62, top + 123, label, 14, "#48361d", True, "mm")
-    c.tx(102, top + 123, verdict(report), 13.5, WHITE, False, limit=268)
+    c.tx(102, top + 123, verdict(report), 13.5, WHITE, False, limit=260)
+    if moon:
+        c.tx(485, top + 123, f"{moon['phase']}  {moon['lit']:.0%}", 13.5,
+             "#f7e8c5", True, "rm", 105)
 
 
 def timeline(c, top, report):
     dusk, mid, dawn = report["night"]
-    minutes = round((dawn - dusk).total_seconds() / 60)
-    duration = f"{minutes // 60} 小时 {minutes % 60:02d} 分"
-    c.card(top, 246, "01", "天文夜", duration)
+    duration = duration_text((dawn - dusk).total_seconds())
+    c.card(top, 302, "01", "天文夜", duration)
     for t, title, x, anchor in [
         (dusk, "天文昏影终", 35, "lm"),
         (mid, "夜间中点", 260, "mm"),
@@ -323,7 +443,7 @@ def timeline(c, top, report):
             if right - left > 10:
                 c.tx((left + right) / 2, bottom - 20, "—", 11, MUTED, False, "mm")
             continue
-        score = r["score"]
+        score = r.get("observingScore", r["score"])
         col = "#73dac8" if score >= 70 else "#eac17d" if score >= 55 else "#a47c85"
         y = bottom - 5 - 0.63 * score
         if right - left > 1:
@@ -337,19 +457,18 @@ def timeline(c, top, report):
             )
     if report["best"]:
         a, b = report["best"]
-        c.box(px(a), y0 + 3, px(b), y0 + 6, 1.5, "#ffd794")
+        c.box(px(a), y0 + 3, px(b), y0 + 6, 1.5, "#cfbcff")
     tick = 2 if dawn - dusk <= 13 * H else 3
     for r in report["rows"]:
         t = r["time"]
         if t.hour % tick == 0 and x0 + 17 < px(t) < x1 - 17:
             c.tx(px(t), top + 204, t.strftime("%H时"), 10.5, MUTED, False, "mm")
-    c.tx(35, top + 227, "柱越高，观星条件越好", 12, MUTED)
+    moon_strip(c, top, report, px)
     if report["best"]:
-        c.line(393, top + 227, 411, top + 227, "#ffd794", 2.5)
-        c.tx(485, top + 227, "推荐时段", 12, "#ffd794", True, "rm")
-    else:
-        c.tx(485, top + 227, "含首尾不足一小时的时段", 11, MUTED, False, "rm")
-    return top + 260
+        c.line(316, top + 280, 332, top + 280, "#cfbcff", 2.5)
+        c.tx(340, top + 280, "推荐", 11.5, "#cfbcff")
+    c.tx(485, top + 280, "柱越高越适宜", 11.5, MUTED, False, "rm")
+    return top + 316
 
 
 def polar(c, x, y, coverage, area):
@@ -538,7 +657,7 @@ def air_value(half, key):
     return text, CONDITION_COLORS[level]
 
 
-def condition_rows(halves, clouds=None):
+def condition_rows(halves, clouds=None, moon=None):
     keys = [
         ("risk", "云层遮挡"),
         ("transparency", "大气透明度"),
@@ -593,6 +712,8 @@ def condition_rows(halves, clouds=None):
             )
     if not changed:
         changed = [("周边云量", *((fmt(h["area"]) + "%", INK) for h in halves))]
+    if moon:
+        changed.append(("月光干扰", *(moon_label(v) for v in moon["halves"])))
     changed.append(("视宁度预报", *(seeing_forecast(h) for h in halves)))
     air = [
         ("PM2.5", *(air_value(h, "pm") for h in halves)),
@@ -621,8 +742,11 @@ def details(c, top, report, conditions):
         note = "接近露点，长时间拍摄请注意镜头结露。"
     elif max(h["risk"] for h in halves) > 55:
         note = "云层可能中断连续观测，优先选择少云时段。"
+    elif moon_limited(report):
+        note = "背向月亮观测，避开有路灯的方向。"
     else:
-        note = "留意月光和目标方向的遮挡。"
+        note = "观测暗星时，尽量选择背离月亮的方向。" if report.get("moon") and any(
+            r["up"] for r in report["moon"]["parts"]) else "注意周围灯光和观测方向上的遮挡。"
     c.card(top, h, "04", "观测条件", "前半夜与后半夜对比")
     c.tx(34, top + 60, note, 13.5, INK, True, limit=451)
     y0 = top + 80
@@ -669,15 +793,16 @@ def light_card(c, top, mag):
 
 
 def render(report, clouds=None):
-    conditions = condition_rows(report["halves"], clouds)
-    c = Canvas(289 + 260 + 384 + conditions[2] + 14 + 180 + 66)
+    conditions = condition_rows(report["halves"], clouds, report.get("moon"))
+    c = Canvas(289 + 316 + 384 + conditions[2] + 14 + 180 + 66)
     try:
         overview(c, report)
         y = timeline(c, 289, report)
         y = cloud_card(c, y, report, clouds)
         y = light_card(c, y, report["light"])
         y = details(c, y, report, conditions)
-        c.tx(18, y + 8, "天气评分未计月光  ·  云图为时段平均", 11.5, MUTED, limit=278)
+        foot = "月面照亮比例取夜间中点  ·  月出月落未计山体遮挡" if report.get("moon") else "月光资料暂缺  ·  仅评估天气"
+        c.tx(18, y + 8, foot, 11.5, MUTED, limit=326)
         c.tx(
             502, y + 8, f"{report['issued']:%m-%d %H:%M} 生成", 11.5, MUTED, False, "rm"
         )
@@ -685,7 +810,7 @@ def render(report, clouds=None):
         c.tx(
             18,
             y + 44,
-            "Open-Meteo  /  ECMWF  /  GFS  /  CAMS  /  7Timer!  /  Lorenz 2025",
+            "Open-Meteo  /  ECMWF  /  GFS  /  CAMS  /  7Timer!  /  Lorenz 2025  /  Astronomy Engine",
             11,
             MUTED,
             limit=481,

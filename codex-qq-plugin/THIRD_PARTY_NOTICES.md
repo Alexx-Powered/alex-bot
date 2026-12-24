@@ -9,6 +9,7 @@
 | `@tencent-connect/qqbot-nodejs` 1.0.5 | [腾讯 QQ Bot SDK](https://github.com/tencent-connect/qqbot-nodejs) | MIT；Copyright (c) 2026 Tencent |
 | `@modelcontextprotocol/sdk` 1.32.2 | [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | MIT；Copyright (c) 2024 Anthropic, PBC |
 | `zod` 4.6.7 | [Zod](https://github.com/colinhacks/zod) | MIT；Copyright (c) 2025 Colin McDonnell |
+| `astronomy-engine` 2.1.19 | [Astronomy Engine](https://github.com/cosinekitty/astronomy) | MIT · Copyright (c) 2019-2022 Don Cross · 月球位置、月相、月出月落与月食 |
 | `chart.js` 4.6.1 | [Chart.js](https://github.com/chartjs/Chart.js) | MIT；Copyright (c) 2014-2024 Chart.js Contributors |
 | `@napi-rs/canvas` 1.0.13 | [napi-rs/canvas](https://github.com/Brooooooklyn/canvas) | MIT；Copyright (c) 2020 lynweklm@gmail.com；包内另附 Chromium 图标许可，见下文 |
 

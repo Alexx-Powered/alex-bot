@@ -12,7 +12,7 @@ export const WEATHER_TOOLS = Object.freeze([
     detail: '城市或全球的最新降水回波。', question: '看看纽约的降水雷达', command: '全球雷达 纽约',
     usage: '发 雷达 xx（支持全球）'},
   {tool: 'stargazing_image', feature:'weather', title:'观星指数',
-    detail:'本地与方圆 100 公里逐时观星条件，支持今晚、明晚。光污染只展示，不计分。', question:'今晚北京延庆适合观星吗？',
+    detail:'综合月光与周边 100 公里天气，推荐今晚或明晚的时段。光污染只展示，不计分。', question:'今晚北京延庆适合观星吗？',
     command:'发 观星指数 北京延庆', usage:'发 观星指数 地点 [今晚或明晚]'},
   {tool: 'weather_image', feature: 'weather', title: '2 日天气简报',
     detail: '逐小时查看气温、降水概率、云量和 PM2.5。', question: '北京这两天会下雨吗？', command: '发 天气 北京',

@@ -17,6 +17,10 @@ class Night(NamedTuple):
     snow: bool = False
     fog: bool = False
     wind: bool = False
+    weather: str = ""
+    lunar_fraction: float = 0
+    waxing: bool = True
+    moonlight: float = 0
 
 
 # Text backing, zenith, horizon, soft cloud highlights, scattered stars, score ink.
@@ -60,8 +64,19 @@ def night_style(report):
             met["rain"] >= .1 or any(51 <= v <= 99 for v in met["codes"])
         )
 
+    moon = report.get("moon")
+    # A bright night can earn a low score despite almost cloudless weather.
+    # Keep the reviewed grade colours, but draw the weather-only landscape.
+    weather = grade(report.get("weatherScore", report["score"]))
+    strength = 0.0
+    if moon and not moon["eclipse"]:
+        strength = max(v or 0 for v in moon["halves"])
     return Night(
         label, cover, haze,
+        weather=weather,
+        lunar_fraction=moon["lit"] if strength > .001 else 0,
+        waxing=moon["waxing"] if moon else True,
+        moonlight=min(1, strength / .48),
         rain=sustained(rainy),
         snow=sustained(snowy),
         fog=sustained(lambda r: r["reason"] == "浓雾或低能见度" or r["met"]["vis"] < 1),
@@ -76,10 +91,10 @@ def _stars(draw, rng, dot, style, budget):
         radius = rng.uniform(.22, 1.06)
         color = rng.choice(("#7092c5", "#86a8d6", "#b7cde4", "#edf5fc"))
         draw.ellipse([dot(x-radius,y-radius), dot(x+radius,y+radius)], color)
-    if not bright:
+    if not bright or style.moonlight > .68:
         return
     # A faint diagonal star band and an ornamental constellation, not a star chart.
-    for _ in range(budget*3):
+    for _ in range(int(budget*3*(1-style.moonlight)**3)):
         y = rng.uniform(-8, 143)
         x = 574 - 1.23*y + rng.gauss(0, 21)
         draw.ellipse([dot(x-.46,y-.46),dot(x+.46,y+.46)], (215,228,255,rng.randrange(28,130)))
@@ -90,6 +105,52 @@ def _stars(draw, rng, dot, style, budget):
         draw.ellipse([dot(x-r*2,y-r*2),dot(x+r*2,y+r*2)],(164,205,253,18))
         draw.polygon([dot(x+cos(k*pi/4)*(1 if k%2 else r),
                           y+sin(k*pi/4)*(1 if k%2 else r)) for k in range(8)],"#fff6dc")
+
+
+def _moon(sky, dot, style):
+    """Stylized lunar disk. Lit area follows the phase, position is illustrative."""
+    if not style.lunar_fraction:
+        return
+    import numpy as np
+
+    x, y = dot(610, 46)
+    radius = max(5, x * 25 // 610)
+    # Atmospheric glow and a tighter aureole behind the limb.
+    for scale, alpha, color in (
+        (11, .46*style.moonlight, "#92b4e0"),
+        (4, .18+.30*style.moonlight, "#d0e5ff"),
+        (2, .20+.15*style.moonlight, "#fff6d6"),
+    ):
+        r = radius * scale
+        with Image.radial_gradient("L") as fade:
+            with fade.point(lambda v: round(alpha * 255 * (1-v/255)**2)) as mask:
+                with mask.resize((2*r, 2*r), Image.Resampling.BILINEAR) as aura:
+                    sky.paste(color, (x-r, y-r, x+r, y+r), aura)
+
+    # Draw a sphere with a curved terminator, subtle earthshine and lunar maria.
+    size = 4 * radius
+    v, u = (np.indices((size, size), dtype=np.float32) + .5) / (size/2) - 1
+    d2 = u*u + v*v
+    z = np.sqrt(np.maximum(0, 1 - d2))
+    cz = 2 * style.lunar_fraction - 1
+    cx = (1 if style.waxing else -1) * (1-cz*cz)**.5
+    incidence = cx*(.966*u - .259*v) + cz*z
+    earth = np.array([39, 58, 87]) + z[..., None]*np.array([15, 21, 25])
+    with _texture(942, ((7,8,255),(16,13,96),(35,41,60),(88,87,35))) as field:
+        with field.resize((size,size), Image.Resampling.BICUBIC) as grain:
+            relief = np.asarray(grain, dtype=np.float32) / 255 - .5
+    seas = np.zeros_like(z)
+    for a,b,w,h in ((-.38,-.38,.42,.32),(-.61,.02,.23,.42),(.25,-.3,.22,.22),
+                    (.48,-.05,.25,.22),(.67,-.38,.13,.12),(.2,.4,.19,.12)):
+        mask = ((u-a)/w)**2 + ((v-b)/h)**2
+        seas += np.clip(1.6 - mask + 2*relief, 0, 1)
+    albedo = 1 - .15*np.minimum(1, seas) + .15*relief
+    light = (.79 + .24*np.sqrt(np.maximum(incidence, 0))) * albedo
+    rgb = np.where((incidence > 0)[...,None], light[...,None]*[255,249,224], earth)
+    rgba = np.dstack((np.clip(rgb,0,255), (d2 <= 1)*255)).astype(np.uint8)
+    with Image.fromarray(rgba) as disk:
+        with disk.resize((radius*2,radius*2), Image.Resampling.LANCZOS) as moon:
+            sky.paste(moon, (x-radius,y-radius), moon)
 
 
 def _texture(seed, bands):
@@ -162,6 +223,7 @@ def _mountains(draw, dot, style):
     # Mountain, ridge and foreground are lit separately. The silhouette is
     # decorative and does not imply that the location is a mountain site.
     snow = style.snow or style.label in ("极佳","适宜")
+    silver = snow and style.moonlight > .5
     rng = Random(386)
     def ridge(points, color, trees=False):
         profile=[]
@@ -185,11 +247,11 @@ def _mountains(draw, dot, style):
     def facet(points,ink):
         draw.polygon([dot(x,y) for x,y in points],ink)
     facet([(440,144),(490,106),(514,98),(558,57),(540,98),(526,106),
-           (494,144),(500,117),(471,139)],"#6688b5" if snow else "#4b5771")
+           (494,144),(500,117),(471,139)],"#93aed2" if silver else "#6688b5" if snow else "#4b5771")
     facet([(557,57),(539,99),(530,97),(537,85),(510,103),(523,88)],
-          "#d2e5f7" if snow else "#7e8298")
+          "#f8f9ec" if silver else "#d2e5f7" if snow else "#7e8298")
     facet([(557,57),(573,73),(585,92),(605,99),(613,112),(583,100),
-           (575,88),(574,97),(566,80),(568,92)],"#a4bddf" if snow else "#697189")
+           (575,88),(574,97),(566,80),(568,92)],"#dce6fa" if silver else "#a4bddf" if snow else "#697189")
     facet([(558,59),(568,87),(566,102),(586,127),(554,111),(540,133)],"#20375a")
     ridge([(0,188),(340,161),(410,128),(466,157),(525,123),(576,152),
            (622,115),(669,102)],"#1b3253")
@@ -200,7 +262,9 @@ def _mountains(draw, dot, style):
 def draw_sky(image, box, style, radius):
     """Paint the same scalable header in the daily bulletin and interactive report."""
     x,y,w,h = box
-    base, dark, light, cloud_ink, budget, _ = PALETTES[style.label]
+    base = PALETTES[style.label][0]
+    style = style._replace(label=style.weather or style.label)
+    _, dark, light, cloud_ink, budget, _ = PALETTES[style.label]
     def dot(a,b):
         return round(a*w/668), round(b*h/224)
 
@@ -217,7 +281,9 @@ def draw_sky(image, box, style, radius):
             if style.label == "较差":
                 _broken_clouds(sky, dot, style)
             else:
-                _stars(draw, Random(214), dot, style, budget)
+                _stars(draw, Random(214), dot, style, round(budget*(1-.92*style.moonlight)))
+                if not (style.fog or style.rain or style.snow or style.cover > .55):
+                    _moon(sky, dot, style)
                 _clouds(sky, style, cloud_ink)
             _mountains(draw, dot, style)
         if style.rain:

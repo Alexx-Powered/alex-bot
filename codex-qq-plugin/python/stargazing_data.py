@@ -13,6 +13,7 @@ from pathlib import Path
 from statistics import mean
 
 import httpx
+from stargazing_moon import adjust, lunar_night
 from stargazing_score import (
     LAYERS,
     MODELS,
@@ -332,6 +333,7 @@ def forecast(place, now, day=None):
         half_conditions(rows, a, b) for a, b in itertools.pairwise(bounds)
     ]
     result.update(place=place, issued=now.astimezone(TZ))
+    adjust(result, lunar_night(lat, lon, bounds))
     try:
         result["light"] = sky_brightness(lat, lon)
     except (

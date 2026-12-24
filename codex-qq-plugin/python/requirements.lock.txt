@@ -7,6 +7,7 @@ h11==0.16.0
 httpcore==1.0.9
 httpcore2==2.16.0
 httpx==0.28.1
+astronomy-engine==2.1.19
 omfiles==1.2.0
 numpy==2.5.4; python_version >= '3.12'
 numpy==2.2.6; python_version < '3.12'

@@ -1,4 +1,4 @@
-"""Weather-only stargazing index, v1.0. No site brightness or sky map input.
+"""Hourly weather model and duration-weighted summaries for stargazing.
 
 Inputs use UTC instants, cloud fractions in percent and SI units. Each scored
 interval is [hour, hour + 1h). The constants here are product heuristics.
@@ -157,11 +157,16 @@ def overlap(t, start, end):
 
 
 def weighted_rows(rows, start, end):
-    return [
-        (r, dt)
-        for r in rows
-        if r.get("score") is not None and (dt := overlap(r["time"], start, end)) > 0
-    ]
+    """Intersect weather hours or shorter Moon intervals with [start, end)."""
+    pairs = []
+    for row in rows:
+        if row.get("score") is None or row["time"] >= end:
+            continue
+        right = min(end, row.get("end", row["time"] + H))
+        left = max(start, row["time"])
+        if right > left:
+            pairs.append((row, (right - left) / H))
+    return pairs
 
 
 def half_conditions(rows, start, end):
@@ -407,21 +412,21 @@ def summarize(rows, bounds=None, now=None):
     if not valid:
         raise ValueError("STAR_NO_DATA")
     start, end = (
-        (bounds[0], bounds[2]) if bounds else (rows[0]["time"], rows[-1]["time"] + H)
+        (bounds[0], bounds[2]) if bounds else (rows[0]["time"], rows[-1].get("end", rows[-1]["time"] + H))
     )
     result = {"rows": rows, "count": len(valid), "score": None, "best": None}
     all_hours = weighted_rows(rows, start, end)
     covered = sum(w for _, w in all_hours)
-    if covered < 0.75 * ((end - start) / H) or end - start < 2 * H:
+    if covered + 1e-9 < 0.75 * ((end - start) / H) or end - start < 2 * H:
         return result
 
-    # For piecewise hourly conditions the optimum can start or finish on
-    # an hourly edge, or touch a twilight boundary or the query time.
+    # A two-hour window can touch any weather or lunar boundary.
+    edges = {start, end}
+    for r in rows:
+        edges.update((r["time"], r.get("end", r["time"] + H)))
+
     def windows(after):
-        possible = {after, end - 2 * H}
-        for r in rows:
-            possible.update((r["time"] - 2 * H, r["time"], r["time"] + H))
-        for t in sorted(possible):
+        for t in sorted(edges | {u - 2 * H for u in edges} | {after}):
             if t < after or t + 2 * H > end:
                 continue
             pairs = weighted_rows(rows, t, t + 2 * H)
@@ -429,14 +434,15 @@ def summarize(rows, bounds=None, now=None):
                 continue
             minimum = min(r["score"] for r, _ in pairs)
             quality = 0.6 * minimum + 0.4 * sum(r["score"] * w for r, w in pairs) / 2
-            yield t, quality, minimum
+            up = sum(w for r, w in pairs if r.get('up'))
+            yield t, quality, minimum, up
 
-    peak = max((value for _, value, _ in windows(start)), default=None)
+    peak = max((value for _, value, _, _ in windows(start)), default=None)
     if peak is None:
         return result
     result["windowScore"] = peak
     result["score"] = floor(
-        0.6 * peak + 0.4 * sum(r["score"] * w for r, w in all_hours) / covered + 0.5
+        round(0.6 * peak + 0.4 * sum(r["score"] * w for r, w in all_hours) / covered, 9) + 0.5
     )
     # The headline covers the whole night. Never recommend a past window.
     after = start
@@ -445,8 +451,9 @@ def summarize(rows, bounds=None, now=None):
         if after < now:
             after += timedelta(minutes=1)
     choice = max(
-        ((t, value) for t, value, minimum in windows(after) if minimum >= 60),
-        key=lambda p: p[1],
+        ((t, value, up) for t, value, minimum, up in windows(after) if minimum >= 60),
+        # Prefer a moonless window when a grazing Moon causes no penalty.
+        key=lambda p: (round(p[1], 9), -round(p[2], 9)),
         default=None,
     )
     if choice:
