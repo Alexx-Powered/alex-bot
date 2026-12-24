@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chart } from 'chart.js';
-import { loadImage } from '@napi-rs/canvas';
+import { unavailableOutdoorIndex } from '../src/outdoor-summary.mjs';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { renderWeatherReportImage, WEATHER_REPORT_STYLE, weatherReportCondition } from '../src/weather-report-image.mjs';
 
 function sample() {
@@ -97,4 +98,22 @@ test('empty PM2.5 collapses to a single row while a single sample keeps the char
   assert.equal(partial.charts.length,3);assert.equal(empty.charts.length,2);
   assert.equal(partial.image.buffer.readUInt32BE(20)-empty.image.buffer.readUInt32BE(20),
     Math.round((311-48)*WEATHER_REPORT_STYLE.scale));
+});
+
+test('the main card always prints exactly one matching sky label after the dot',async t=>{
+  const input=sample(),ctx=Object.getPrototypeOf(createCanvas(1,1).getContext('2d'));
+  const draw=ctx.fillText,titles=new Set();
+  t.mock.method(ctx,'fillText',function(value,x,y){
+    if(y===164 && x===40)titles.add(value);
+    return draw.apply(this,arguments);
+  });
+  for(const [level,crystal,label] of [[0,true,'水晶天'],[0,false,'高通透'],[1,false,'轻度霾'],
+      [2,false,'中度霾'],[3,false,'重度霾'],[undefined,false,'霾况未知']]){
+    const weather=crystal?{code:0,icon:'sunny',label:'晴'}:{code:2,icon:'partly-cloudy',label:'晴间多云'};
+    input.weather[0].weatherSummary={date:input.date,...weather};
+    input.outdoorIndex={...unavailableOutdoorIndex(input.date,'guangzhou'),hazeLevel:level,crystalSky:crystal};
+    titles.clear();
+    await renderWeatherReportImage({inputs:input,morning:level===1});
+    assert.deepEqual([...titles],['11月3日    /    '+weather.label+' · '+label]);
+  }
 });

@@ -139,7 +139,11 @@ class WorkerStaticWeatherTests(unittest.TestCase):
             self.assertEqual(report["air"]["source"]["model"], "gefs_aerosols")
             self.assertEqual(report["outdoorIndex"]["hazeLevel"], 2)
             for sample in cams["hourly"]:
-                sample["dust"] = 55
+                sample.update(dust=55, pm10=180)
+            same = card.card_inputs(BEIJING, START, NOW, Timing())["outdoorIndex"]
+            self.assertEqual(same, report["outdoorIndex"])
+            for sample in cams["hourly"]:
+                sample["dust"] = 65
             dusty = card.card_inputs(BEIJING, START, NOW, Timing())
             self.assertNotIn("hazeLevel", dusty["outdoorIndex"])
             self.assertEqual(report["outdoorIndex"]["score"], dusty["outdoorIndex"]["score"])

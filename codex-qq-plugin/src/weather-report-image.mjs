@@ -58,6 +58,7 @@ const limits = values => { const v = valid(values); return v.length ? [Math.min(
 const total = values => values.length && values.every(v => typeof v === 'number' && Number.isFinite(v)) ? values.reduce((a, b) => a + b, 0) : null;
 const range = (values, unit = '') => { const [lo, hi] = limits(values); return lo === null ? '缺数据' : `${number(lo)}–${number(hi)}${unit}`; };
 const timeSpan = row => `${String(row.start).slice(11, 16)}–${String(row.end).slice(11, 16)}`;
+const HAZE_LABELS = ['高通透', '轻度霾', '中度霾', '重度霾'];
 const dayDate = date => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`;
 const levels = { suitable: ['较适宜', '#256c64', '#eff6f2'], caution: ['注意条件', '#8a6539', '#f6f1e8'], avoid: ['建议室内', '#9b4155', '#fbf3f0'], expired: ['已结束', '#7b8983', '#f3f5f3'], unknown: ['数据不足', '#66766f', '#f3f5f3'] };
 
@@ -325,13 +326,15 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   c.restore();
   c.save();
   c.beginPath(); c.roundRect(20,127,400,292,20); c.clip();
-  const hazeLevel=condition ? analysis.hazeLevel ?? 0 : 0;
-  weatherScene(c,20,127,400,161,condition?.icon,hazeLevel);
+  const hazeLevel = condition ? analysis.hazeLevel : undefined;
+  weatherScene(c,20,127,400,161,condition?.icon,hazeLevel ?? 0);
   const fade=c.createLinearGradient(0,228,0,286);
   fade.addColorStop(0,'#16394800');fade.addColorStop(.7,'#163948a1');fade.addColorStop(1,'#163948');
   c.fillStyle=fade;c.fillRect(20,211,400,78);
   c.restore();
-  const dayTitle = dayDate(model.date) + '    /    ' + (condition?.label ?? '天气类型缺数据') + (hazeLevel ? ' · 有霾风险' : '');
+  const clarity = analysis.crystalSky && hazeLevel === 0 && [0,1].includes(condition.code)
+    ? '水晶天' : HAZE_LABELS[hazeLevel] ?? '霾况未知';
+  const dayTitle = dayDate(model.date) + '    /    ' + (condition?.label ?? '天气类型缺数据') + ' · ' + clarity;
   text(c, dayTitle,40,164,13,'#e0efed',600,{maxWidth:218});
   const temperature = low === null ? '气温缺数据' : `${number(low)}°–${number(high)}°`;
   text(c,temperature,38,217,35,'#ffffff',700,{maxWidth:222});

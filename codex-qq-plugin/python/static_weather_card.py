@@ -135,9 +135,12 @@ def card_inputs(place, start, now, performance):
     for i in range(24):
         row = wx["hourly"][i] if wx else {}
         aerosol = cams_context["hourly"][i] if cams_context else {}
+        fine = aerosol.get("pm25")
         hours.append(dict(time=(start+i*HOUR).isoformat(), cloud=row.get("cloudCoverPct"),
                           humidityPct=row.get("humidityPct"), visibilityM=row.get("visibilityM"),
-                          pm10=aerosol.get("pm10"), dust=aerosol.get("dust"), aod=aerosol.get("aod"),
+                          camsPm25=fine, aod=aerosol.get("aod"),
+                          pm10=aerosol.get("pm10") if fine is not None else None,
+                          dust=aerosol.get("dust") if fine is not None else None,
                           pm25=air["hourly"][i]["pm25"] if air else None, wind=row.get("windSpeedMs"),
                           gust=row.get("windGustMs"), rain=row.get("rainMm"), code=row.get("weatherCode"),
                           snowfallCm=row.get("snowfallCm"), precipitationMm=row.get("precipitationMm"),

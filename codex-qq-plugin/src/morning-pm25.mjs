@@ -134,8 +134,9 @@ function withCamsAerosols(gefs,cams){
   return {...gefs,hourly:gefs.hourly.map((row,i)=>{
     const sample=cams.hourly[i];
     if(!sample||Date.parse(sample.time)!==Date.parse(row.time))return row;
-    const {pm10,dust,aod}=sample;
-    return {...row,pm10,dust,aod};
+    const {pm25:camsPm25,pm10,dust,aod}=sample;
+    if(!Number.isFinite(camsPm25))return {...row,aod};
+    return {...row,camsPm25,pm10,dust,aod};
   })};
 }
 

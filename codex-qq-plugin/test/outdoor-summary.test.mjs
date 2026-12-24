@@ -180,3 +180,20 @@ test('daytime haze follows matching hourly weather and air, independently of the
   input.air.city.id='different';
   assert.equal((await run()).hazeLevel,undefined);
 });
+
+test('the actual worker distinguishes crystal, high transparency and insufficient coverage',async()=>{
+  const input=sample();
+  const run=()=>summarizeOutdoor({...input,warning:{hazards:[]}});
+  input.weather.weatherSummary={date:input.date,code:0,icon:'sunny',label:'晴'};
+  for(const row of input.weather.hourly)Object.assign(row,{visibilityM:18000,humidityPct:43,precipitationMm:0});
+  const clean=await run();
+  assert.equal(clean.crystalSky,true);
+  assert.equal(clean.hazeLevel,0);
+  assert.equal(validOutdoorIndex({...clean,hazeLevel:2},input.date,input.city),false);
+  input.weather.hourly[9].cloudCoverPct=65;
+  const clouds=await run();
+  assert.equal(clouds.crystalSky,undefined);
+  assert.equal(clouds.hazeLevel,0);
+  for(const row of input.weather.hourly)row.visibilityM=null;
+  assert.equal((await run()).hazeLevel,undefined);
+});

@@ -16,6 +16,46 @@ def report(slots=range(6, 18), day=1, hazards=None, **fields):
 
 
 class HazeTests(unittest.TestCase):
+    def test_sustained_particulates_and_visibility_set_the_same_card_grade(self):
+        for vis, pm, aod, level in [
+            (16000, 9, .06, 0), (11000, 74, .25, 0), (11000, 85, .12, 0),
+            (12000, 75, .2, 1), (17000, 175, .4, 1), (12000, 150, .4, 2),
+            (9200, 70, .25, 1), (9200, 75, .25, 2), (9200, 150, .55, 3)
+        ]:
+            with self.subTest(vis=vis, pm=pm):
+                result = report(visibilityM=vis, pm25=pm, aod=aod, pm10=pm * 1.2)
+                self.assertEqual(result["hazeLevel"], level)
+        # A single spike cannot turn a clear day into a haze day.
+        rows = [sample(h, pm25=170 if h == 12 else 15, pm10=None, visibilityM=14000) for h in range(6, 18)]
+        out = outdoor_index.invoke(dict(date="2026-12-24", daily_weather_code=1, hours=rows))
+        self.assertEqual(out["hazeLevel"], 0)
+        self.assertNotIn("crystalSky", out)
+
+    def test_crystal_requires_full_day_of_clean_air_and_very_little_cloud(self):
+        sky = dict(visibilityM=15000, pm25=10, cloud=10, aod=.1, dust=1, pm10=13)
+        for code in [0, 1]:
+            out = report(day=code, code=code, **sky)
+            self.assertIs(out["crystalSky"], True)
+            self.assertEqual(out["hazeLevel"], 0)
+        for diff in (dict(pm25=10.1), dict(cloud=10.1), dict(cloud=None), dict(code=2),
+                     dict(day=2), dict(humidityPct=80), dict(precipitationMm=.1),
+                     dict(aod=.18), dict(dust=12), dict(visibilityM=14999)):
+            with self.subTest(diff=diff):
+                self.assertNotIn("crystalSky", report(**{**sky, **diff}))
+        self.assertNotIn("crystalSky", report(range(6, 17), **sky))
+        self.assertNotIn("hazeLevel", report(day=45, code=45, **sky))
+        self.assertNotIn("hazeLevel", report(**{**sky, "visibilityM": None}))
+        for change in (dict(cloud=21), dict(pm25=16), dict(humidityPct=None)):
+            rows = [sample(h, **{**sky, "pm25":4, "cloud":1}) for h in range(6, 18)]
+            rows[0] = rows[0] | change
+            out = outdoor_index.invoke(dict(date="2026-12-24", daily_weather_code=1, hours=rows))
+            self.assertNotIn("crystalSky", out)
+
+    def test_cams_particle_ratios_use_their_own_fine_fraction(self):
+        fields = dict(visibilityM=7480, pm25=85.8, camsPm25=169, pm10=176.5, aod=1.04, dust=2)
+        self.assertEqual(report(**fields)["hazeLevel"], 2)
+        self.assertNotIn("hazeLevel", report(**{**fields, "pm10":380}))
+
     def test_opacity_never_changes_scores(self):
         clear = report(visibilityM=None)
         self.assertNotIn("hazeLevel", clear)
@@ -25,7 +65,8 @@ class HazeTests(unittest.TestCase):
             self.assertEqual(out, clear)
 
     def test_no_layer_for_moisture_dust_precipitation_or_missing_inputs(self):
-        for values in (dict(humidityPct=80), dict(humidityPct=None), dict(visibilityM=10000),
+        self.assertEqual(report(visibilityM=10000)["hazeLevel"], 0)
+        for values in (dict(humidityPct=80), dict(humidityPct=None),
                        dict(visibilityM=0), dict(pm25=34), dict(pm25=None), dict(code=None),
                        dict(code=45), dict(code=61), dict(precipitationMm=.1), dict(precipitationMm=None),
                        dict(rain=.3), dict(snowfallCm=.1), dict(pm10=199), dict(aod=.05),
