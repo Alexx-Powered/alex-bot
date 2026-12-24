@@ -6,6 +6,7 @@ They are references, never permissions, current opening guarantees or navigation
 from __future__ import annotations
 from datetime import datetime, timezone
 from contextlib import nullcontext
+from functools import lru_cache
 import hashlib,json,math,re,time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -108,9 +109,20 @@ def validate_profile(p, *, candidates=None,photos=()):
             'notice':str(p.get('notice',''))[:250] if candidates is None else '',
             'season':str(p.get('season',''))[:180] if candidates is None else ''}
 
+@lru_cache(maxsize=1)
+def _seed_data():
+    return json.loads(CATALOG.read_text(encoding='utf-8'))
+
 def seed_profiles():
-    rows=json.loads(CATALOG.read_text(encoding='utf-8'))
-    return [validate_profile(p) for p in rows['profiles']]
+    return [validate_profile(p) for p in _seed_data()['profiles']]
+
+def route_topic(name):
+    """Resolve exact aliases from the bundled catalog only, after validating the user's wording."""
+    data=_seed_data()
+    canonical=data.get('aliases',{}).get(name)
+    if canonical and any(p['topic']==canonical and p.get('reviewed') is True for p in data['profiles']):
+        return canonical
+    return name
 
 class HikingStore:
     def __init__(self,queue):self.queue=queue

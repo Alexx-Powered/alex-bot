@@ -877,10 +877,10 @@ class Runner:
                 text = packet.get('text')
                 route = parse(text, _now(packet['now']).date())
                 matched = False
-                if route and route[0] in PUBLIC_MEDIA:
+                if route and (route[0] in PUBLIC_MEDIA or route[0]=='hiking_trip_card'):
                     # Only self-contained commands. Leave questions, follow-ups,
                     # mentions and multi-intent text on the normal model path.
-                    place = route[1].get('city') or route[1].get('target') or ''
+                    place = route[1].get('city') or route[1].get('target') or route[1].get('destination') or ''
                     matched = bool(re.fullmatch(r"[\w·.'’()-]{1,40}", place)
                                    and re.fullmatch(r"[\w\s·.'’()-]+", text)
                                    and re.search(r"\s", text)
@@ -1165,7 +1165,7 @@ class Runner:
                                    '用户明显补充前文未完成户外行程时可复用该行程的地点ID、日期和约束，再调用工具；不要继承旧天气数值。'
                                    '单独查询天气仍用weather_image。不得把代表点预报当整条山地路线天气，也不得用气候与预报之差声称异常。')
                     if any(item.name=='hiking_trip_card' for item in tools):
-                        system += (' 用户询问徒步路线的天气、季节、营地、睡袋或住店方案时，优先调用hiking_trip_card生成图片；destination逐字提取本条原文的公开路线短名。'
+                        system += (' 用户询问徒步或转山路线的天气、季节、营地、睡袋或住店方案时，优先调用hiking_trip_card生成图片；destination逐字提取本条原文的公开路线短名。'
                                    '按当前北京时间解析周末等为第一个徒步日；没有日期则省略，由工具采用今天。典型天数、沿途位置和营地由来源资料决定，不由模型编造。'
                                    '默认overnight=auto，同时展示主路线及有资料的住店替代。问有没有不露营方案、能否住店，仍用auto；只有明确只住店或不要露营才传inn，明确只露营才传tent。'
                                    'route_variant仅在用户指定已知走法时传入。结果直接发图，不再扩写。缺资料会在独立后台限次补查，不等待或重复调用。')

@@ -13,7 +13,7 @@ import json, math, re, time
 from typing import Literal
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener, HTTPRedirectHandler
-from hiking_catalog import HikingStore, clean_name, seed_profiles
+from hiking_catalog import HikingStore, clean_name, route_topic, seed_profiles
 
 TZ=timezone(timedelta(hours=8))
 FIELDS={'temperature_2m':('°C',-100,70),'cloud_cover':('%',0,100),
@@ -197,11 +197,12 @@ def room_variant(profile):
             'days':[{**d,'sleep':{**d['sleep'],'kind':'inn'} if d['sleep'] else None} for d in profile['days']]}
 
 def make_trip(destination,start_date=None,route_variant=None,overnight='auto',*,queue=None,source='',fetcher=public_json,locator=locate,now=None):
-    tick=time.monotonic();now=now or datetime.now(TZ);topic=clean_name(destination,24)
+    tick=time.monotonic();now=now or datetime.now(TZ);requested=clean_name(destination,24)
     from bounded_research import public_outdoor_topic,foreground_research
-    if public_outdoor_topic(topic,source) is None:raise ValueError('HIKING_PUBLIC_NAME_REQUIRED')
+    if public_outdoor_topic(requested,source) is None:raise ValueError('HIKING_PUBLIC_NAME_REQUIRED')
     start=date.fromisoformat(start_date) if start_date else now.date()
     if not -1<=(start-now.date()).days<=365:raise ValueError('HIKING_DATE_INVALID')
+    topic=route_topic(requested)
     profiles=[p for p in catalog() if p['topic']==topic]
     store=HikingStore(queue) if queue else None
     if store:
@@ -211,7 +212,7 @@ def make_trip(destination,start_date=None,route_variant=None,overnight='auto',*,
         except Exception:pass
     research={}
     if queue:
-        research=foreground_research(queue,topic=topic,source=source,allow_public_search=True)
+        research=foreground_research(queue,topic=requested,source=source,allow_public_search=True)
     base={'schema':'hiking.card.v1','topic':topic,'start':start.isoformat(),'retrieved':None,'days':[],
           'nights':[],'alternate':None,'sources':[],'missing':[],'notice':'','season':'',
           'research':research.get('status','disabled'),'timings':{}}
@@ -219,13 +220,17 @@ def make_trip(destination,start_date=None,route_variant=None,overnight='auto',*,
         return {**base,'status':'pending','message':'尚无可核对的逐日行程与住宿资料。'+('已安排后台补查，下次询问会复用结果。' if base['research'] in {'queued','running'} else '补充资料暂不足，未猜测天数或营地。')}
     profiles += [alternative for p in list(profiles) if (alternative:=room_variant(p)) is not None]
     if route_variant:
-        chosen=[p for p in profiles if route_variant==p['variant']]
-        if not chosen:return {**base,'status':'pending','message':'可用走法：'+'、'.join(p['variant'] for p in profiles[:4])+'。请指定其中一种。'}
-        primary=chosen[0]
-    elif overnight in {'inn','tent'}:
-        primary=next((p for p in profiles if (inn_plan(p) if overnight=='inn' else any(d['sleep'] and d['sleep']['kind']=='tent' for d in p['days']))),None)
+        candidates=[p for p in profiles if route_variant==p['variant']]
+        if not candidates and (duration:=re.fullmatch(r'([二两三23])[日天]线?',route_variant)):
+            days=3 if duration[1] in ('三','3') else 2
+            matches=[p for p in profiles if len(p['days'])==days and p['reviewed']]
+            if len(matches)==1:candidates=matches
+        if not candidates:return {**base,'status':'pending','message':'可用走法：'+'、'.join(p['variant'] for p in profiles[:4])+'。请指定其中一种。'}
+    else:candidates=profiles
+    if overnight in {'inn','tent'}:
+        primary=next((p for p in candidates if (inn_plan(p) if overnight=='inn' else any(d['sleep'] and d['sleep']['kind']=='tent' for d in p['days']))),None)
         if primary is None:return {**base,'status':'pending','message':'暂未找到有来源支持的'+('不露营' if overnight=='inn' else '露营')+'走法；后续查询会复用后台补查资料。'}
-    else:primary=profiles[0]
+    else:primary=candidates[0]
     alt=next((p for p in profiles if p['variant']!=primary['variant'] and inn_plan(p)),None)
     chosen=[primary,*([alt] if alt else [])]
     # Known coordinates are shared only inside one exact route family.
@@ -253,9 +258,9 @@ def build_hiking_tool(*,source,queue=None,outdoor_config=None):
     from pydantic import BaseModel,ConfigDict,Field
     class Args(BaseModel):
         model_config=ConfigDict(extra='forbid',strict=True)
-        destination:str=Field(min_length=2,max_length=24,description='本条消息明确提到的公开户外路线，如党岭、武功山、哈巴西坡。只传名称。')
+        destination:str=Field(min_length=2,max_length=24,description='本条消息明确提到的公开户外路线，如党岭、武功山、冈仁波齐转山。只传名称。')
         start_date:str|None=Field(default=None,pattern=r'^\d{4}-\d{2}-\d{2}$',description='第一个徒步日；省略为今天。根据当前日期解析周末等。')
-        route_variant:str|None=Field(default=None,max_length=40)
+        route_variant:str|None=Field(default=None,max_length=40,description='指定走法时才传入。例如冈仁波齐转山可选两日线或三日线，默认三日线。')
         overnight:Literal['auto','tent','inn']=Field(default='auto',description='默认auto：主路线与住店替代一起展示。询问有没有不露营方案仍选auto；明确只住店、不要露营才选inn，明确只露营才选tent。')
     def invoke(**args):
         try:

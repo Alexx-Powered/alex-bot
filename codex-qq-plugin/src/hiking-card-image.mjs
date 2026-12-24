@@ -31,8 +31,8 @@ export function validateHikingCard(v){
 
 export function parseHikingCommand(text){
   if(typeof text!=='string'||text.length>130)return null;
-  const m=/^(?:发\s+|\/)?徒步\s+([\p{Script=Han}A-Za-z·-]{2,24})(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(不露营|住店|露营))?\s*$/u.exec(text.trim());
-  return m?{destination:m[1],...(m[2]?{start_date:m[2]}:{}),overnight:['不露营','住店'].includes(m[3])?'inn':m[3]==='露营'?'tent':'auto'}:null;
+  const m=/^(?:发\s+|\/)?徒步\s+([\p{Script=Han}A-Za-z·-]{2,24})(?:\s+([二两三23][日天]线?))?(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(不露营|住店|露营))?\s*$/u.exec(text.trim());
+  return m?{destination:m[1],...(m[2]?{route_variant:m[2]}:{}),...(m[3]?{start_date:m[3]}:{}),overnight:['不露营','住店'].includes(m[4])?'inn':m[4]==='露营'?'tent':'auto'}:null;
 }
 
 export async function renderHikingCard(value){
@@ -57,7 +57,7 @@ async function draw(v){
   const routeH=Math.max(148,92+Math.max(0,...routeLines.map((a,i)=>a.length+referenceLines[i].length))*24);
   const start=292+routeH+16,split=(W-72)/2,rx=44+split;
   const altLines=v.alternate?.days.map(d=>wrapped(d.route.join(' → '),split-44,18))||[];
-  const altHeads=v.alternate?.days.map((d,i)=>wrapped(`D${i+1}  ${d.date.slice(5).replace('-','/')} · ${d.sleep?'住 '+d.sleep.name:'离山 / 返程'}`,split-44,20))||[];
+  const altHeads=v.alternate?.days.map((d,i)=>wrapped(`D${i+1}  ${d.date.slice(5).replace('-','/')} · ${d.distance?'约 '+number(d.distance)+' km · ':''}${d.sleep?'住 '+d.sleep.name:'离山 / 返程'}`,split-44,20))||[];
   const altHeight=altLines.reduce((sum,lines,i)=>sum+37+lines.length*23+altHeads[i].length*27,0);
   const nightNames=v.nights.map(n=>wrapped(`第 ${n.day} 晚  ${n.name}`,split-44,20));
   const bottomH=Math.max(330,190+nightNames.reduce((sum,l)=>sum+52+l.length*24,0),170+altHeight),bottomY=start+888;
@@ -124,8 +124,8 @@ async function draw(v){
   v.nights.forEach((n,i)=>{lines(nightNames[i],50,nightY,20,P.ink,24,split-44);nightY+=nightNames[i].length*24;text(n.kind==='tent'?`露营 · 夜间 ${unit(n.low,'°C')} · 舒适温标 ${n.comfort===null?'待补齐':'≤ '+number(n.comfort)+'°C'}`:`${n.kind==='inn'?'住店':'方式待核'} · 夜间 ${unit(n.low,'°C')}`,50,nightY+5,18,P.teal,550,split-44);nightY+=52;});
   const footer=bottomY+bottomH-102;
   if(tents.length){text('全程舒适温标：'+(tents.every(n=>n.comfort!==null)?'≤ '+number(Math.min(...tents.map(n=>n.comfort)))+'°C':'营地夜温待补齐'),50,footer,22,P.teal,650,split-44);lines(wrapped('按营地夜间最低温选择 Comfort 舒适温标。',split-44,17),50,footer+32,17,P.muted,25,split-44);}
-  else lines(wrapped(innOnly?'住店方案无需露营睡袋；床品、供暖及接驳需另确认。':'营地住宿方式未明确，暂不给睡袋温标；请补齐营地与住宿信息。',split-44,19),50,footer,19,P.muted,28,split-44);
-  text('不露营 · '+(v.alternate?'可选走法':innOnly?'当前走法':'资料待补'),rx+22,bottomY+45,25,P.ink,650,split-44);
+  else lines(wrapped(innOnly?'夜温为室外预报，请向住处确认床品、供暖和接驳安排。':'营地住宿方式未明确，暂不给睡袋温标；请补齐营地与住宿信息。',split-44,19),50,footer,19,P.muted,28,split-44);
+  text('不露营 · '+(v.alternate?`可选 ${v.alternate.days.length} 日线`:innOnly?'当前走法':'资料待补'),rx+22,bottomY+45,25,P.ink,650,split-44);
   if(v.alternate){let y=bottomY+85;v.alternate.days.forEach((d,i)=>{lines(altHeads[i],rx+22,y,20,P.ink,27,split-44);y+=altHeads[i].length*27;lines(altLines[i],rx+22,y,18,P.muted,23,split-44);y+=altLines[i].length*23+3;text(`${dayTemperature(d)} · 云 ${dayUnit(d,'cloud','%',0)} · 雨雪 ${dayUnit(d,'precip',' mm')}`,rx+22,y,17,P.teal,500,split-44);y+=34;});lines(wrapped('以上为来源记载的住店行程，房态与开放情况需另核。',split-44,17),rx+22,bottomY+bottomH-48,17,P.muted,24,split-44);}
   else lines(wrapped(innOnly?'逐日住处见左栏；客栈可能存在季节性停业，订房时一并确认。':'尚无可核对的住店替代行程。后台补查结果将在后续查询复用。',split-44,20),rx+22,bottomY+90,20,P.muted,30,split-44);
   lines(footerLines,50,bottomY+bottomH+38,17,P.muted,27,W-100);

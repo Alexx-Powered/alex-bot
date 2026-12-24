@@ -78,6 +78,18 @@ class RouteNoticeTests(unittest.TestCase):
         self.assertIsNone(catalog.lookup('motuo','墨脱',**options))
         self.assertEqual(catalog.lookup('osm-n-774523525','云南·虎跳峡',**options)['route_id'],'hutiaoxia')
 
+    def test_kailash_notice_is_dated_and_scoped_without_blocking_forecasts(self):
+        catalog=bundled_route_notices(clock=lambda:datetime(2026,12,24,tzinfo=timezone.utc).timestamp())
+        options={'start_date':'2026-12-24','end_date':'2026-12-26'}
+        self.assertEqual(sum(r['route_name']=='冈仁波齐转山' for r in catalog.rows),1)
+        row=catalog.lookup('','冈仁波齐转山',**options)
+        self.assertFalse(row['review_due'] or row['blocks_weather'] or row['current_access_verified'])
+        self.assertEqual(row['effective_from'],'2026-10-20')
+        self.assertIsNone(row['effective_until'])
+        self.assertIn('2026-10-11',notice_sentence(row))
+        self.assertIn('闭园',notice_sentence(row))
+        self.assertIsNone(catalog.lookup('','玛旁雍错',**options))
+
     def test_invalid_dates_links_and_untyped_claims_are_rejected(self):
         for changes in ({'source_url':'https://secret:password@example.com'}, {'primary_source':'true'},
                         {'effective_until':'2020-01-01'}, {'checked_at':'2020-01-01'},

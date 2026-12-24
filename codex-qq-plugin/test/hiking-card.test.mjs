@@ -23,6 +23,12 @@ test('fixed hiking grammar accepts date and inn without a model',()=>{
   assert.equal(parseHikingCommand('去党岭徒步天气如何？'),null);
   assert.equal(parseHikingCommand('发 徒步 https://evil.test'),null);
 });
+test('Kailash commands preserve the itinerary, optional date and stay request',()=>{
+  assert.deepEqual(parseHikingCommand('发 徒步 冈仁波齐转山'),{destination:'冈仁波齐转山',overnight:'auto'});
+  assert.deepEqual(parseHikingCommand('/徒步 冈仁波齐 两日 2027-06-01 住店'),
+    {destination:'冈仁波齐',route_variant:'两日',start_date:'2027-06-01',overnight:'inn'});
+  assert.equal(parseHikingCommand('发 徒步 冈仁波齐转山 两日 然后查天气'),null);
+});
 test('card bounds reject oversized or malformed worker payloads',()=>{
   const value=fixture();value.days[0].series[0][0]=Infinity;assert.throws(()=>validateHikingCard(value),/INVALID/);
   assert.throws(()=>validateHikingCard(fixture(15)),/INVALID/);

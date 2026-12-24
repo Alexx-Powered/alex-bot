@@ -1,5 +1,10 @@
 {
   "schema_version": "hiking.routes.v1",
+  "aliases": {
+    "冈仁波齐": "冈仁波齐转山",
+    "冈仁波齐峰": "冈仁波齐转山",
+    "冈仁波齐外转山": "冈仁波齐转山"
+  },
   "profiles": [
     {
       "topic": "党岭",
@@ -248,6 +253,119 @@
         }
       },
       "season": "三条往返支线，住宿措玉村；进出山交通另计，湖区预报须有各自坐标。"
+    },
+    {
+      "topic": "冈仁波齐转山",
+      "reviewed": true,
+      "checked_at": 1798074000,
+      "sources": [
+        {
+          "url": "https://www.pulan.gov.cn/info/2001/12271.htm",
+          "title": "普兰县政府 · 冈仁波齐徒步时间分配",
+          "date": "2024-04-21"
+        }
+      ],
+      "variant": "三日线",
+      "days": [
+        {
+          "route": [
+            "塔钦",
+            "曲古寺",
+            "止热寺"
+          ],
+          "sleep": {
+            "name": "止热寺",
+            "kind": "inn"
+          },
+          "distance_km": 22
+        },
+        {
+          "route": [
+            "止热寺",
+            "卓玛拉山口",
+            "尊珠寺"
+          ],
+          "sleep": {
+            "name": "尊珠寺",
+            "kind": "inn"
+          },
+          "distance_km": 22
+        },
+        {
+          "route": [
+            "尊珠寺",
+            "塔钦"
+          ],
+          "sleep": null,
+          "distance_km": 12
+        }
+      ],
+      "points": {
+        "塔钦": {
+          "lat": 30.97575,
+          "lon": 81.28564,
+          "source": "https://www.openstreetmap.org/node/12903788393"
+        },
+        "曲古寺": {
+          "lat": 31.03335,
+          "lon": 81.26648,
+          "source": "https://www.openstreetmap.org/node/13724726640"
+        },
+        "止热寺": {
+          "lat": 31.10757,
+          "lon": 81.321,
+          "source": "https://www.openstreetmap.org/node/1360226221"
+        },
+        "卓玛拉山口": {
+          "lat": 31.095,
+          "lon": 81.3704,
+          "source": "https://www.openstreetmap.org/node/1360166949"
+        },
+        "尊珠寺": {
+          "lat": 31.00218,
+          "lon": 81.3622,
+          "source": "https://www.openstreetmap.org/node/1360217888"
+        }
+      },
+      "season": "按普兰县全程步行路书约 56 公里，卓玛拉山口约 5630 米。夜温取寺旁住宿区的室外预报。"
+    },
+    {
+      "topic": "冈仁波齐转山",
+      "reviewed": true,
+      "checked_at": 1798074000,
+      "sources": [
+        {
+          "url": "https://www.pulan.gov.cn/info/2001/12271.htm",
+          "title": "普兰县政府 · 冈仁波齐徒步时间分配",
+          "date": "2024-04-21"
+        }
+      ],
+      "variant": "两日线",
+      "days": [
+        {
+          "route": [
+            "塔钦",
+            "曲古寺",
+            "止热寺"
+          ],
+          "sleep": {
+            "name": "止热寺",
+            "kind": "inn"
+          },
+          "distance_km": 22
+        },
+        {
+          "route": [
+            "止热寺",
+            "卓玛拉山口",
+            "尊珠寺",
+            "塔钦"
+          ],
+          "sleep": null,
+          "distance_km": 34
+        }
+      ],
+      "season": "按普兰县全程步行路书约 56 公里，卓玛拉山口约 5630 米。夜温取寺旁住宿区的室外预报。"
     }
   ]
 }

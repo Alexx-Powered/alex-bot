@@ -60,9 +60,10 @@ def parse(text, today, previous_city=None):
         return "deepseek_service_status",{}
     if m := re.fullmatch(r"(?:查空教室|三号楼简报)(?:\s+(\d{4}-\d{2}-\d{2}))?",text):
         return "buaa_classroom_query",{"date":m[1] or ""}
-    if m := re.fullmatch(r"(?:发\s+|/)?徒步\s+([\w·-]{2,24})(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(不露营|住店|露营))?",text):
-        return "hiking_trip_card",dict(destination=m[1],**({"start_date":m[2]} if m[2] else {}),
-                                       overnight={None:"auto","不露营":"inn","住店":"inn","露营":"tent"}[m[3]])
+    if m := re.fullmatch(r"(?:发\s+|/)?徒步\s+([\w·-]{2,24})(?:\s+([二两三23][日天]线?))?(?:\s+(\d{4}-\d{2}-\d{2}))?(?:\s+(不露营|住店|露营))?",text):
+        return "hiking_trip_card",dict(destination=m[1],**({"route_variant":m[2]} if m[2] else {}),
+                                       **({"start_date":m[3]} if m[3] else {}),
+                                       overnight={None:"auto","不露营":"inn","住店":"inn","露营":"tent"}[m[4]])
     # The gateway sends explicit slash commands here even when a model is enabled.
     text = text.removeprefix('/').lstrip()
     if '观星' in text:

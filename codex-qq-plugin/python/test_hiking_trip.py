@@ -83,6 +83,64 @@ class HikingTests(unittest.TestCase):
         self.assertEqual(card['days'][0]['stats']['min'],-2)
         self.assertEqual(card['alternate']['days'][0]['stats']['min'],10)
         self.assertEqual(card['alternate']['nights'][0]['comfort'],None)
+    def test_kailash_uses_five_reviewed_points_and_two_distinct_overnights(self):
+        def fetch(points,start,end,**kwargs):
+            self.assertEqual(list(points),['塔钦','曲古寺','止热寺','卓玛拉山口','尊珠寺'])
+            self.assertEqual(len({p['source'] for p in points.values()}),5)
+            self.assertTrue(all(30.9<p['lat']<31.2 and 81.2<p['lon']<81.45 for p in points.values()))
+            self.assertEqual(end,start+timedelta(days=3))
+            base=datetime.combine(start,datetime.min.time())
+            times=[(base+timedelta(hours=i)).isoformat(timespec='minutes') for i in range(96)]
+            data={name:{at:dict(temperature_2m=low,cloud_cover=30,precipitation=0,rain=0,showers=0,
+                                snowfall=0,wind_gusts_10m=3) for at in times}
+                  for name,low in zip(points,[2,0,-8,-16,-4])}
+            return data,'2026-12-24T08:00:00+08:00',None
+        with patch('hiking_trip.forecasts',side_effect=fetch):
+            card=make_trip('冈仁波齐转山',source='发 徒步 冈仁波齐转山',now=datetime(2026,12,24,tzinfo=TZ),
+                           locator=lambda *a:self.fail('bundled points must not need geocoding'))
+        self.assertEqual(card['status'],'ok')
+        self.assertEqual(card['missing'],[])
+        self.assertEqual([d['distance'] for d in card['days']],[22,22,12])
+        self.assertEqual(card['days'][1]['stats']['min'],-16)
+        self.assertEqual([(n['name'],n['kind'],n['low'],n['comfort']) for n in card['nights']],
+                         [('止热寺','inn',-8,None),('尊珠寺','inn',-4,None)])
+        self.assertEqual([d['distance'] for d in card['alternate']['days']],[22,34])
+        self.assertEqual(card['days'][0]['route'][0],card['days'][-1]['route'][-1])
+
+    def test_explicit_kailash_command_uses_the_fixed_tool_even_with_chat_available(self):
+        from agent_worker import Runner
+        runner=Runner(self.fail,self.fail,time.time)
+        def matched(text):
+            return runner.run(dict(type='match_media',id='hiking_test',text=text,
+                                   now='2026-12-24T08:00:00+08:00'))['matched']
+        self.assertTrue(matched('发 徒步 冈仁波齐转山'))
+        self.assertTrue(matched('发 徒步 冈仁波齐 两日 2027-02-02 不露营'))
+        self.assertFalse(matched('冈仁波齐转山三天需要带什么？'))
+        self.assertFalse(matched('发 徒步 冈仁波齐转山 然后查教室'))
+
+    def test_kailash_fixed_query_selects_documented_variant_and_date(self):
+        from fixed_commands import parse
+        now=datetime(2026,12,24,tzinfo=TZ)
+        for name,duration,n in [('冈仁波齐','两日',2),('冈仁波齐峰','3天',3),('冈仁波齐外转山','两日线',2)]:
+            text=f'发 徒步 {name} {duration} 2027-02-02 不露营'
+            tool,args=parse(text,now.date())
+            self.assertEqual(tool,'hiking_trip_card')
+            with patch('hiking_trip.forecasts',return_value=({},None,'FORECAST_OUTSIDE_HORIZON')):
+                card=build_hiking_tool(source=text).invoke(args)['hikingCard']
+            self.assertEqual(card['topic'],'冈仁波齐转山')
+            self.assertEqual(len(card['days']),n)
+            self.assertEqual(card['start'],'2027-02-02')
+            self.assertTrue(all(r['low'] is None and r['comfort'] is None for r in card['nights']))
+            self.assertEqual(card['error'],'FORECAST_OUTSIDE_HORIZON')
+
+    def test_kailash_never_invents_camping_or_accepts_unmentioned_destination(self):
+        card=make_trip('冈仁波齐',route_variant='两日线',overnight='tent',source='冈仁波齐 两日线 露营')
+        self.assertEqual(card['status'],'pending')
+        self.assertEqual(card['days'],[])
+        with self.assertRaisesRegex(ValueError,'HIKING_PUBLIC_NAME_REQUIRED'):
+            make_trip('冈仁波齐',source='发 徒步 其他路线')
+        self.assertEqual(route_topic('冈仁波齐内转山'),'冈仁波齐内转山')
+
     def test_catalogue_types_and_bounded_route_storage(self):
         profiles=seed_profiles();self.assertGreaterEqual(len({p['topic'] for p in profiles}),3)
         with self.tempdir() as temp:

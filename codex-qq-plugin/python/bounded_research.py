@@ -292,7 +292,7 @@ def public_outdoor_topic(topic, source):
     if topic is None or len(topic)>24:return None
     if not re.fullmatch(r'[A-Za-z\u4e00-\u9fff ·-]{2,24}',topic):return None
     # Exact known public name, not a blanket exception for personal pronouns.
-    if re.fullmatch(r'(?:他念他翁|库拉岗日|长穿毕|雨崩)(?:穿越|路线|徒步路线)?',topic):return topic
+    if re.fullmatch(r'(?:他念他翁|库拉岗日|长穿毕|雨崩|冈仁波齐)(?:穿越|路线|徒步路线)?',topic):return topic
     if re.search(r'我|你|他|她|的|私人|私密|家里|家门|我家|家前|家后|住处|住所|住址|地址|男友|女友|朋友|家人|家属|宿舍|小区|公司|账户|账号|电话|密码|密钥|令牌|周末|明天|后天|今天|下周|计划|行程|集合|酒店|宾馆|预订|预算|查询|搜索|资料|攻略|天气|气温|降雨|降水|预报|怎么样|适合|可以|是否|附近',topic):return None
     if topic in {'山峰','雪山','高山','大山','后山','山谷','山岭','湖泊','大海','森林','公园','草原','峡谷','云海','步道','古道','路线','徒步路线','登山路线','环湖步道','登山步道','国家登山健身步道'}:return None
     if not re.search(r'(?:山|峰|岭|坡|谷|湖|海|道|草原|峡|峡谷|森林|公园|线|径|步道|植物园|保护区|景区|穿越)$',topic):return None
