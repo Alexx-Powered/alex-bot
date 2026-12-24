@@ -146,6 +146,19 @@ class StargazingArtTests(unittest.TestCase):
                 self.assertGreater(b[:110, 480:].std(), 8)
         self.assertEqual(art.PALETTES["不宜"][-1], "#ff969a")
 
+    def test_poor_grade_limits_stars_before_cloud_occlusion(self):
+        # Count isolated points at both the report and gallery scales.
+        for scale in (1, 2):
+            with self.subTest(scale=scale), patch.object(art, "_clouds"), \
+                    Image.new("RGB", (668 * scale, 224 * scale)) as sky:
+                art.draw_sky(sky, (0, 0, *sky.size), art.Night("较差", .55), 18 * scale)
+                columns = (np.asarray(sky)[:, :, 2] > 230).any(axis=0)
+                starts = columns & ~np.roll(columns, 1)
+                self.assertEqual(int(starts.sum()), 3)
+        with patch.object(card.Canvas, "header_stars") as dots:
+            self.art(self.night(56))
+            dots.assert_not_called()
+
     def test_thin_clouds_attenuate_stars_without_erasing_all_of_them(self):
         report = self.night(56)
         self.assertEqual(card.night_style(report).label, "较差")
