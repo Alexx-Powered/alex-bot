@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 from render_fonts import font_path
 from stargazing_clouds import heatmap, night_clouds, square_mean
 from stargazing_data import forecast
+from stargazing_art import PALETTES, draw_sky, night_style
 from stargazing_score import (
     SEEING,
     SEEING_LABELS,
@@ -19,7 +20,6 @@ from stargazing_score import (
     H,
     astronomical_night,
     curve,
-    grade,
     night_hours,
     weighted_rows,
 )
@@ -154,196 +154,6 @@ class Canvas:
         self.tx(486, y + 29, detail, 11.8, MUTED, anchor="rm", limit=226)
 
 
-def sky_art(c, top):
-    # A decorative ridgeline, independent of location and of forecast data.
-    w, h = 492, 161
-    with Image.new("RGB", xy(w, h)) as sky, Image.new("L", xy(w, h)) as mask:
-        draw = ImageDraw.Draw(sky)
-        for x in range(w * S):
-            f = x / (w * S)
-            draw.line(
-                (x, 0, x, h * S),
-                fill=(22 + round(34 * f), 44 + round(37 * f), 79 + round(53 * f)),
-            )
-        rng = random.Random(26)
-        for _ in range(130):
-            x, y = rng.uniform(0, w), rng.uniform(0, h)
-            if (x < 372 and y < 96) or y > 138:
-                continue
-            r = rng.uniform(0.28, 0.84)
-            draw.ellipse(
-                xy(x - r, y - r, x + r, y + r),
-                fill=rng.choice(["#7993bf", "#a1b4dc", "#c7d9f2"]),
-            )
-        # One small, decorative constellation outside the reading area.
-        stars = [
-            (368, 38),
-            (389, 45),
-            (401, 33),
-            (420, 35),
-            (431, 31),
-            (451, 39),
-            (442, 51),
-            (420, 35),
-        ]
-        draw.line([xy(*pt) for pt in stars], fill="#778db7", width=1)
-        for x, y in stars:
-            draw.ellipse(xy(x - 1.35, y - 1.35, x + 1.35, y + 1.35), fill="#dce7fb")
-        for x, y, a in ((431, 31, 4), (389, 45, 3), (454, 60, 2.4), (341, 89, 2.6)):
-            draw.polygon(
-                [
-                    xy(
-                        x + math.cos(i * math.pi / 4) * (1 if i % 2 else a),
-                        y + math.sin(i * math.pi / 4) * (1 if i % 2 else a),
-                    )
-                    for i in range(8)
-                ],
-                fill="#ffeec8",
-            )
-
-        def poly(p, color):
-            draw.polygon([xy(x, y) for x, y in p], fill=color)
-
-        poly(
-            [
-                (0, 142),
-                (102, 119),
-                (149, 124),
-                (190, 106),
-                (238, 126),
-                (299, 97),
-                (340, 115),
-                (370, 92),
-                (431, 110),
-                (492, 64),
-                (492, h),
-                (0, h),
-            ],
-            "#445b82",
-        )
-        poly(
-            [
-                (230, 143),
-                (315, 115),
-                (345, 119),
-                (383, 90),
-                (394, 92),
-                (421, 67),
-                (435, 85),
-                (440, 84),
-                (468, 108),
-                (492, 95),
-                (492, h),
-                (230, h),
-            ],
-            "#7792af",
-        )
-        poly(
-            [
-                (310, 145),
-                (383, 90),
-                (394, 92),
-                (421, 67),
-                (451, 103),
-                (474, 115),
-                (492, 108),
-                (492, h),
-                (310, h),
-            ],
-            "#344868",
-        )
-        poly(
-            [
-                (359, 109),
-                (383, 90),
-                (394, 92),
-                (421, 67),
-                (405, 94),
-                (395, 98),
-                (399, 91),
-                (383, 103),
-                (385, 96),
-            ],
-            "#a2b9d3",
-        )
-        poly(
-            [
-                (383, 90),
-                (394, 92),
-                (421, 67),
-                (411, 81),
-                (414, 82),
-                (403, 87),
-                (406, 82),
-                (394, 95),
-            ],
-            "#e6e4cf",
-        )
-        poly(
-            [
-                (421, 67),
-                (435, 85),
-                (440, 84),
-                (453, 96),
-                (444, 93),
-                (439, 90),
-                (434, 91),
-                (432, 85),
-                (422, 79),
-                (426, 90),
-                (416, 81),
-            ],
-            "#bccae3",
-        )
-        poly(
-            [
-                (0, 137),
-                (60, 123),
-                (101, 135),
-                (132, 125),
-                (154, 128),
-                (213, 116),
-                (270, 138),
-                (317, 119),
-                (352, 122),
-                (400, 102),
-                (421, 110),
-                (460, 91),
-                (492, 107),
-                (492, h),
-                (0, h),
-            ],
-            "#1d3256",
-        )
-        poly(
-            [
-                (0, 131),
-                (90, 144),
-                (158, 132),
-                (243, 140),
-                (318, 133),
-                (356, 136),
-                (423, 119),
-                (465, 122),
-                (492, 114),
-                (492, h),
-                (0, h),
-            ],
-            "#142848",
-        )
-        # A gradient keeps white type sharp while the mountains remain visible.
-        with Image.new("L", (w * S, 1)) as strip:
-            strip.putdata(
-                [max(0, min(233, round((374 - x / S) * 2.6))) for x in range(w * S)]
-            )
-            with strip.resize(xy(w, h)) as fade:
-                sky.paste((25, 48, 85), (0, 0, w * S, h * S), fade)
-        ImageDraw.Draw(mask).rounded_rectangle(
-            (0, 0, w * S - 1, h * S - 1), radius=18 * S, fill=255
-        )
-        c.image.paste(sky, xy(14, top), mask)
-
-
 def minute(when):
     return (when + timedelta(seconds=30)).replace(second=0, microsecond=0)
 
@@ -411,7 +221,9 @@ def overview(c, report):
         224,
     )
     top = 114
-    sky_art(c, top)
+    style = night_style(report)
+    draw_sky(c.image, xy(14, top, 492, 161), style, radius=18 * S)
+    accent = PALETTES[style.label][-1]
     soft = "#c1d2ea"
     c.tx(35, top + 27, "综合评分", 13, soft, True)
     c.tx(
@@ -419,7 +231,7 @@ def overview(c, report):
         top + 70,
         score if score is not None else "—",
         54,
-        "#ffe0a2",
+        accent,
         True,
         limit=72,
         mono=score is not None,
@@ -457,14 +269,14 @@ def overview(c, report):
             12.5,
             soft,
         )
-    label = grade(score) if score is not None else "缺测"
+    label = style.label
     c.box(
         35,
         top + 110,
         90,
         top + 137,
         7,
-        "#f8d997" if score is not None and score >= 70 else "#f8ebe0",
+        accent,
     )
     c.tx(62, top + 123, label, 14, "#48361d", True, "mm")
     c.tx(102, top + 123, verdict(report), 13.5, WHITE, False, limit=268)

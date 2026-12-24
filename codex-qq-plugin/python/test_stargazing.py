@@ -68,6 +68,94 @@ def conditions_for(samples, start, end):
     return s.half_conditions(rows, T + start * H, T + end * H)
 
 
+class StargazingArtTests(unittest.TestCase):
+    @staticmethod
+    def night(cover=0, **changes):
+        bounds = (T, T + H * 3, T + H * 6)
+        cloud = calc(lambda *_: cover)
+        met = {**CLEAR, **changes}
+        rows = [
+            dict(time=T + i * H, cloud=cloud, met=met, **s.score_hour(cloud, met))
+            for i in range(6)
+        ]
+        return dict(
+            s.summarize(rows, bounds), night=bounds, issued=T, light=None, place=POINT,
+            halves=[s.half_conditions(rows, a, b) for a, b in zip(bounds, bounds[1:])],
+        )
+
+    def art(self, report):
+        # Compare only the illustration at the right, excluding score and words.
+        canvas = card.Canvas(281)
+        try:
+            card.overview(canvas, report)
+            return canvas.image.crop(card.xy(405, 120, 496, 264)).tobytes()
+        finally:
+            canvas.image.close()
+
+    def test_art_changes_at_all_grade_boundaries_even_with_identical_weather(self):
+        report = self.night()
+        previous = None
+        for low, high in ((0, 39), (40, 54), (55, 69), (70, 84), (85, 100)):
+            with self.subTest(score=low):
+                start = dict(report, score=low)
+                self.assertEqual(card.night_style(start).label, s.grade(low))
+                image = self.art(start)
+                self.assertTrue(image == self.art(dict(report, score=high)))
+                self.assertTrue(image != previous)
+                previous = image
+
+    def test_zero_score_and_missing_data_have_different_skies(self):
+        report = self.night(100)
+        missing = dict(report, score=None, rows=[dict(time=T, score=None)], halves=[None, None])
+        self.assertEqual(card.night_style(report).label, "不宜")
+        self.assertEqual(card.night_style(missing).label, "缺测")
+        self.assertTrue(self.art(report) != self.art(missing))
+
+    def test_equal_low_scores_reflect_actual_conditions(self):
+        overcast = self.night(100)
+        wet = self.night(100, rain=1.1, codes=[61, 61])
+        snow = self.night(100, rain=1.1, codes=[71, 71])
+        fog = self.night(100, vis=.4, codes=[45, 45])
+        same = [overcast, wet, snow, fog]
+        self.assertEqual([r["score"] for r in same], [0, 0, 0, 0])
+        self.assertEqual(len({self.art(r) for r in same}), 4)
+        windy = card.night_style(self.night(wind=11, gust=17))
+        self.assertEqual(windy.label, "不宜")
+        self.assertTrue(windy.wind)
+        self.assertFalse(windy.rain or windy.fog or windy.snow or windy.cover)
+
+    def test_sky_ignores_light_pollution_and_site_name_and_is_repeatable(self):
+        report = self.night(20)
+        a = self.art(dict(report, light=16.5))
+        b = self.art(dict(report, light=21.9, place=dict(POINT, name="另一个观测点")))
+        self.assertTrue(a == b == self.art(report))
+
+    def test_dusk_fragment_and_unscored_hours_do_not_exaggerate_rain(self):
+        report = self.night()
+        report["night"] = (T + .95 * H, T + 3 * H, T + 6 * H)
+        report["rows"][0] = self.night(100, rain=1)["rows"][0]
+        report["rows"][1] = dict(time=T + H, score=None)
+        style = card.night_style(report)
+        self.assertFalse(style.rain)
+        self.assertLess(style.cover, .02)
+
+    def test_interactive_and_scheduled_queries_render_the_same_real_image(self):
+        import base64
+        from stargazing_bulletin import tonight_card
+
+        report = self.night(75)
+        with (
+            patch.object(card, "forecast", return_value=report),
+            patch.object(card, "night_clouds", return_value=None),
+            patch("light_pollution.resolve", return_value=POINT),
+            patch.object(card, "publish", return_value={}) as publish,
+        ):
+            card.stargazing_card(POINT["name"], "today", "preview", T)
+            scheduled = tonight_card.invoke({**POINT, "at": int(T.timestamp() * 1000)})
+        self.assertEqual(scheduled["grade"], s.grade(report["score"]))
+        self.assertTrue(base64.b64decode(scheduled["image"]) == publish.call_args.args[2])
+
+
 class StargazingTests(unittest.TestCase):
     def test_air_colors_follow_each_observing_curve_and_keep_missing_neutral(self):
         good, fair, poor = card.CONDITION_COLORS
