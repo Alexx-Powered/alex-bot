@@ -4,7 +4,7 @@ from math import cos, pi, sin
 from random import Random
 from typing import NamedTuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 from outdoor_index import SNOW_CODES
 from stargazing_score import grade, weighted_rows
 
@@ -24,8 +24,8 @@ PALETTES = {
     "极佳": ("#112445", "#102149", "#7198da", "#8cabdc", 310, "#ffd48c"),
     "适宜": ("#102c42", "#0b2946", "#61a7aa", "#86b1c5", 202, "#96e9d4"),
     "一般": ("#1d2946", "#242c54", "#a78fae", "#a3a3c0", 118, "#ffda8d"),
-    "较差": ("#282638", "#112441", "#f7ad67", "#a398aa", 65, "#ffbc69"),
-    "不宜": ("#301f30", "#282639", "#875461", "#746d82", 0, "#ff969a"),
+    "较差": ("#22283f", "#192643", "#806d88", "#9694af", 65, "#ffbc69"),
+    "不宜": ("#152234", "#121d2f", "#576779", "#98a9be", 0, "#ff969a"),
     "缺测": ("#1a2c42", "#1b293e", "#566a7e", "#677e93", 0, "#bdccdc"),
 }
 
@@ -125,94 +125,38 @@ def _clouds(sky, style, tint):
                 sky.paste("#b4becd",(0,0,*sky.size),mask)
 
 
-def _bank(sky, dot, start, arcs, colors, *, above=False, opacity=255):
-    """Paint backlit cloud lobes between a curved edge and the frame."""
-    x, y = start
-    contour = [dot(x, y)]
-    for x1, y1, x2, y2, u, v in arcs:
-        for step in range(1, 25):
-            t = step / 24
-            s = 1 - t
-            a = s**3*x + 3*s*s*t*x1 + 3*s*t*t*x2 + t**3*u
-            b = s**3*y + 3*s*s*t*y1 + 3*s*t*t*y2 + t**3*v
-            contour.append(dot(a, b + .6*sin(a/5) + .35*sin(a/2)))
-        x, y = u, v
-    edge = 0 if above else sky.height
-    shape = contour if start == (x, y) else contour + [(contour[-1][0], edge), (contour[0][0], edge)]
-    body, rim = colors
-    with Image.new("L", sky.size) as mask:
-        ImageDraw.Draw(mask).polygon(shape, fill=opacity)
-        # Light diffuses inwards from the edge. A second, sharper pass keeps
-        # separate layers legible when the report is scaled down in chat.
-        with mask.filter(ImageFilter.GaussianBlur(sky.height * .028)) as soft:
-            with ImageOps.colorize(soft, rim, body, blackpoint=opacity//2,
-                                   whitepoint=opacity) as shade:
-                sky.paste(shade, (0, 0), mask)
-
-
-def _broken_clouds(sky, dot, cover):
-    # Leave a narrow window with a few visible stars between two cloud banks.
-    shift = round(22 * (cover - .55))
-    _bank(sky, dot, (300, 95), [
-        (340, 97, 375, 68, 412, 75), (430, 43, 475, 50, 481, 62),
-        (514, 54, 521, 78, 548 + shift, 75), (590, 78, 600, 65, 627, 70),
-        (648, 55, 673, 59, 680, 67),
-    ], ("#b27872", "#ffd59b"), opacity=206)
-    _bank(sky, dot, (310, 59), [
-        (349, 28, 395, 29, 414, 46), (439, 31, 468, 41, 472, 58),
-        (502, 53, 495, 80, 540 + shift, 76), (482, 109, 410, 84, 310, 99),
-    ], ("#49506c", "#eeab7c"))
-    _bank(sky, dot, (575 - shift, 41), [
-        (602, 41, 598, 14, 624, 22), (635, -1, 660, 3, 679, 8),
-        (696, 83, 624, 64, 575 - shift, 41),
-    ], ("#515570", "#ecaf8c"))
-    _bank(sky, dot, (293, 19), [
-        (323, 53, 393, 55, 422, 30), (462, 51, 501, 38, 525 + shift, 8),
-        (557, 16, 570, 5, 580, -4),
-    ], ("#2a334d", "#687794"), above=True)
+def _broken_clouds(sky, dot, style):
+    # Stars sit behind the same two layers of fine cloud used in the other cards.
     draw = ImageDraw.Draw(sky, "RGBA")
-    for x, y, r in ((523, 38, 3.3), (557, 21, 2.4), (586, 33, 1.2),
-                    (496, 49, 1.3), (550, 48, 1.6)):
-        draw.ellipse([dot(x-r*2, y-r*2), dot(x+r*2, y+r*2)], (255,226,181,25))
-        draw.polygon([dot(x + cos(k*pi/4)*(1 if k%2 else r),
-                          y + sin(k*pi/4)*(1 if k%2 else r)) for k in range(8)], "#fff4d6")
+    _stars(draw, Random(214), dot, style, PALETTES[style.label][4])
+    for x, y, r in ((478, 46, 1.1), (501, 32, 1.5), (531, 53, 1.3),
+                    (552, 26, 1.4), (582, 38, 1.6), (617, 20, 1.3),
+                    (607, 62, 1.2), (641, 44, 1.1)):
+        draw.ellipse([dot(x-2*r,y-2*r),dot(x+2*r,y+2*r)], (202,222,255,20))
+        draw.ellipse([dot(x-r,y-r),dot(x+r,y+r)], "#e1eeff")
+    _clouds(sky, style._replace(cover=.42+.24*style.cover), PALETTES[style.label][3])
 
 
-def _overcast(sky, dot, cover):
-    # Full cloud is a grade illustration. Do not overwrite the physical
-    # cloud fraction used for the maps, advice or weather-specific overlays.
-    drop = round(13 * cover)
-    _bank(sky, dot, (310, 60), [
-        (394, 86, 408, 119, 461, 93), (475, 132, 508, 125, 522, 118),
-        (531, 131, 556, 135, 569, 115 + drop), (591, 131, 616, 120, 621, 98),
-        (652, 121, 666, 95, 689, 109),
-    ], ("#5d536b", "#ba8890"), above=True)
-    _bank(sky, dot, (319, 30), [
-        (356, 115, 397, 70, 442, 73), (465, 110, 504, 119, 524, 84),
-        (531, 94, 548, 95, 554, 90), (573, 111, 603, 107, 615, 75 + drop),
-        (649, 107, 673, 87, 685, 63),
-    ], ("#414158", "#a78493"), above=True)
-    _bank(sky, dot, (310, 34), [
-        (346, 73, 417, 98, 431, 47), (453, 62, 474, 57, 485, 32),
-        (481, 51, 505, 64, 518, 53), (525, 84, 577, 96, 596, 54 + drop),
-        (613, 78, 634, 68, 639, 52), (652, 66, 680, 52, 686, 26),
-    ], ("#1f283f", "#736e87"), above=True)
-    _bank(sky, dot, (320, 92), [
-        (371, 131, 412, 105, 443, 133), (456, 114, 497, 122, 510, 147),
-        (532, 135, 561, 142, 575, 151), (599, 128, 617, 131, 634, 132),
-        (642, 112, 670, 102, 687, 99),
-    ], ("#413b53", "#88657e"))
-    _bank(sky, dot, (325, 145), [
-        (408, 123, 451, 150, 491, 145), (524, 138, 534, 153, 547, 156),
-        (561, 146, 589, 161, 612, 151), (632, 136, 647, 130, 685, 131),
-    ], ("#303549", "#715568"))
+def _overcast(sky, style):
+    # No exposed stars. A diffuse second deck fills the gaps in the nearer clouds.
+    with _texture(364, ((8,6,255), (16,12,100), (32,24,55), (64,48,32), (128,96,12))) as field:
+        with ImageOps.colorize(field, "#111a28", "#94a4b8", "#39475a") as distant:
+            with distant.resize(sky.size, Image.Resampling.BICUBIC) as cloud:
+                sky.paste(cloud)
+                _clouds(sky, style._replace(cover=.59+.15*style.cover), PALETTES[style.label][3])
+                # Keep soft variations even where the nearer bank is fully opaque.
+                with Image.blend(sky, cloud, .3) as layered:
+                    sky.paste(layered)
 
-    # A mottled surface keeps the dense sky from reading as more mountains.
-    with _texture(673, ((12,6,135), (26,13,84), (51,25,42), (111,55,21))) as texture:
-        for ink, sign in (("#c0c7e0", 1), ("#0b142a", -1)):
-            with texture.point(lambda p: max(0, round(sign*(p-128)*.77))) as tone:
-                with tone.resize(sky.size, Image.Resampling.BILINEAR) as mask:
-                    sky.paste(ink,(0,0,*sky.size),mask)
+
+def _veiled_ridges(sky, draw, dot, style):
+    # The same summit stays visible behind thin drifting cloud. The valley and
+    # the foreground trees are progressively clearer towards the bottom.
+    with sky.copy() as cloud, Image.new("L", (1, 224)) as strip:
+        _mountains(draw, dot, style)
+        strip.putdata([round(140 * min(1, max(0, (166-y)/61))) for y in range(224)])
+        with strip.resize(sky.size, Image.Resampling.BILINEAR) as veil:
+            sky.paste(cloud, (0, 0), veil)
 
 
 def _mountains(draw, dot, style):
@@ -234,12 +178,6 @@ def _mountains(draw, dot, style):
                         draw.polygon([dot(x+lean*(1-branch),t),dot(x-ht*.19,t+ht*.59),
                                       dot(x+ht*.19,t+ht*.59)],color)
         draw.polygon(profile+[dot(669,230),dot(0,230)],color)
-    if style.label == "不宜":
-        ridge([(0,185),(400,181),(468,154),(507,169),(553,153),(582,159),
-               (624,142),(669,146)], "#242842")
-        ridge([(0,209),(350,190),(429,176),(496,194),(557,173),(610,181),
-               (669,158)], "#121b30", trees=True)
-        return
     ridge([(0,153),(300,140),(354,110),(385,129),(442,82),(494,125),
            (526,106),(602,127),(669,76)],"#4c6388" if snow else "#404e69")
     ridge([(0,161),(306,154),(374,127),(438,145),(489,107),(512,100),
@@ -253,9 +191,6 @@ def _mountains(draw, dot, style):
           "#d2e5f7" if snow else "#7e8298")
     facet([(557,57),(573,73),(585,92),(605,99),(613,112),(583,100),
            (575,88),(574,97),(566,80),(568,92)],"#a4bddf" if snow else "#697189")
-    if style.label == "较差" and not style.snow:
-        facet([(557,57),(542,93),(526,105),(534,89),(506,106)], "#ffc289")
-        facet([(494,128),(501,111),(486,123),(512,100),(526,98)], "#d58a61")
     facet([(558,59),(568,87),(566,102),(586,127),(554,111),(540,133)],"#20375a")
     ridge([(0,188),(340,161),(410,128),(466,157),(525,123),(576,152),
            (622,115),(669,102)],"#1b3253")
@@ -277,13 +212,15 @@ def draw_sky(image, box, style, radius):
     with sky, Image.new("L",(w,h)) as mask:
         draw=ImageDraw.Draw(sky,"RGBA")
         if style.label == "不宜":
-            _overcast(sky, dot, style.cover)
-        elif style.label == "较差":
-            _broken_clouds(sky, dot, style.cover)
+            _overcast(sky, style)
+            _veiled_ridges(sky, draw, dot, style)
         else:
-            _stars(draw, Random(214), dot, style, budget)
-            _clouds(sky, style, cloud_ink)
-        _mountains(draw,dot,style)
+            if style.label == "较差":
+                _broken_clouds(sky, dot, style)
+            else:
+                _stars(draw, Random(214), dot, style, budget)
+                _clouds(sky, style, cloud_ink)
+            _mountains(draw, dot, style)
         if style.rain:
             rng=Random(93)
             for _ in range(105):
