@@ -4,14 +4,17 @@ import { HOUR_MS, localDate, localTime, forecastNow } from './weather.mjs';
 import { TEMPERATURE_STOPS, PM25_BANDS, temperatureColor, temperatureTextColor } from './chart-colors.mjs';
 import { CITIES, validatePlace } from './locations.mjs';
 import {CHINESE_FONT} from './render-fonts.mjs';
+import {sunrise} from './report-art.mjs';
+import {weatherScene} from './weather-scene.mjs';
 
 Chart.register(...registerables);
 
 const FONT = CHINESE_FONT;
-const WIDTH = 1200, HEIGHT = 2250;
+const WIDTH = 1200, PLOT_OFFSET = 500, HEIGHT = 2250 + PLOT_OFFSET;
 const FORECAST_HOURS = 48;
 const COLORS = { ink: '#142a32', muted: '#586e6b', faint: '#e3ebe6' };
 const SERIES_COLORS = ['#2563eb', '#db721e'];
+const COMPARISON_INKS = ['#007566', '#bd572f'];
 const finite = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
 const number = value => value === null ? '缺数据' : String(Math.round(value * 10) / 10);
 const fail = code => { throw new Error(code); };
@@ -88,7 +91,8 @@ function panel(ctx, top, height, title, right) {
   ctx.save(); ctx.font = `20px ${FONT}`;
   const rightWidth = right ? Math.min(460, ctx.measureText(right).width) : 0;
   ctx.restore();
-  fitText(ctx, title, 68, top + 48, 1064 - (right ? rightWidth + 28 : 0), 31, COLORS.ink, 'bold');
+  write(ctx,title.slice(0,2),74,top+50,27,'#007566','bold');
+  fitText(ctx, title.slice(2).trim(), 134, top + 51, 1000 - (right ? rightWidth + 28 : 0), 35, COLORS.ink, 'bold');
   if (right) fitText(ctx, right, 1132, top + 46, 460, 20, COLORS.muted, 'normal', 'right');
 }
 function rangeLabel(values, unit) {
@@ -135,11 +139,15 @@ function pm25Background() {
 }
 function temperatureLegend(ctx, series) {
   series.forEach((item, i) => {
-    const x = 68 + i * 185;
-    ctx.save(); ctx.strokeStyle = COLORS.muted; ctx.lineWidth = 3; ctx.setLineDash(item.lineDash);
+    const x = 74 + i * 185;
+    ctx.save(); ctx.strokeStyle = series.length>1?item.color:COLORS.muted; ctx.lineWidth = 5; ctx.setLineDash(item.lineDash);
     ctx.beginPath(); ctx.moveTo(x, 270); ctx.lineTo(x + 40, 270); ctx.stroke(); ctx.restore();
     write(ctx, shortLabel(ctx, item.name, 125, 22), x + 50, 278, 22, COLORS.muted);
   });
+  if(series.length>1){
+    write(ctx,'°C',1127,278,23,COLORS.muted,'normal','right');
+    return;
+  }
   write(ctx, '固定温标 °C', 453, 272, 20, COLORS.muted);
   const left = 620, width = 500, top = 254;
   const bar = ctx.createLinearGradient(left, 0, left + width, 0);
@@ -220,9 +228,9 @@ function extremaPlugin() {
       const labels = low.value === high.value ? [{ point: high, prefix: '恒', direction: -1 }] : [
         { point: high, prefix: '高', direction: -1 }, { point: low, prefix: '低', direction: 1 },
       ];
-      const step = chart.data.datasets.length > 2 ? 12 : 6;
+      const step = 6;
       const used = new Set(labels.map(item => item.point.index));
-      for (const point of valid) {
+      if(chart.data.datasets.length===2)for (const point of valid) {
         if ((point.index % step === 0 || point.index === dataset.data.length - 1) && !used.has(point.index))
           labels.push({ point, prefix: '', direction: dataset.apparent ? 1 : -1 });
       }
@@ -252,8 +260,8 @@ function extremaPlugin() {
         }
         c.strokeStyle = 'rgba(255,255,255,0.96)'; c.lineWidth = 4; c.lineJoin = 'round';
         c.strokeText(label, boxX + 5, boxY + 17);
-        c.fillStyle = dataset.apparent ? '#7c91ad' : temperatureTextColor(point.value); c.fillText(label, boxX + 5, boxY + 17);
-        c.fillStyle = dataset.apparent ? '#9eb0c8' : temperatureColor(point.value);
+        c.fillStyle = dataset.apparent ? '#7c91ad' : city ? dataset.borderColor : temperatureTextColor(point.value); c.fillText(label, boxX + 5, boxY + 17);
+        c.fillStyle = dataset.apparent ? '#9eb0c8' : city ? dataset.borderColor : temperatureColor(point.value);
         c.beginPath();
         if (dataset.borderDash?.length) c.rect(element.x - 4.5, element.y - 4.5, 9, 9);
         else c.arc(element.x, element.y, 4.5, 0, Math.PI * 2);
@@ -280,9 +288,11 @@ function missingProbabilityPlugin() {
 }
 
 /** Fixed, local rendering only; this module performs no fetching or sending. */
-export function renderWeatherChart(input, {morning=false}={}) {
+export function renderWeatherChart(input, {morning=false, summary}={}) {
   const model = prepareWeatherChart(input);
-  const { weatherSeries, airSeries } = model;
+  const { airSeries } = model;
+  // Keep the public series styles intact and apply the illustrated palette only in this view.
+  const weatherSeries = model.weatherSeries.map((series,i)=>({...series,color:COMPARISON_INKS[i]}));
   const gefs = input.air?.source?.model === 'gefs_aerosols';
   const airSource = gefs ? 'NOAA GEFS-Aerosols' : input.air?.source?.model==='daily_selection'?input.air.source.name:input.airSources??'CAMS / ECMWF';
   const temperatures = weatherSeries.flatMap(series => [...series.temperatureC, ...series.apparentTemperatureC]).filter(value => value !== null);
@@ -302,24 +312,45 @@ export function renderWeatherChart(input, {morning=false}={}) {
       ctx.translate(0,compact-height);
     }
   }
-  ctx.fillStyle='#f4f6f3';ctx.fillRect(0,0,WIDTH,HEIGHT);
+  ctx.fillStyle='#f1f4f1';ctx.fillRect(0,0,WIDTH,HEIGHT);
   const simulated=input.weather.some(item=>item?.simulated);
-  const label=morning?'早安日报':model.cities.length>1?'双城天气':'天气日报';
-  write(ctx,'亚历克斯  ·  '+label+(simulated?'   /   模拟预览':''),48,44,24,'#526c68','bold');
-  write(ctx,`${model.date.slice(5).replace('-','.')} — ${model.nextDate.slice(5).replace('-','.')}   ·   北京时间  /  UTC+8`,1152,44,23,COLORS.muted,'normal','right');
-  const sky=ctx.createLinearGradient(40,65,1160,176);
-  sky.addColorStop(0,'#0d2130');sky.addColorStop(1,'#145257');
-  ctx.fillStyle=sky;ctx.beginPath();ctx.roundRect(40,65,1120,108,26);ctx.fill();
-  fitText(ctx,model.places.map(p=>shortLabel(ctx,p.name,175,35)).join('  /  '),69,117,423,39,'#ffffff','bold');
-  fitText(ctx,`${model.dayLabels[0]} 00:00 → ${model.dayLabels[1]} 24:00  ·  48 小时`,70,150,408,21,'#c0d8d7');
-  for(let day=0;day<2;day++){
-    const wind=model.places.map((p,i)=>(model.cities.length>1?shortLabel(ctx,p.name,105,21)+' ':'')+(input.weather[i]?.windBrief?.[day]??'风速缺数据')).join('  /  ');
-    fitText(ctx,model.dayLabels[day]+'   '+wind,1129,108+day*38,590,22,'#e0f6f0','normal','right');
+  const dual=model.cities.length===2;
+  const label=morning?'早间天气':dual?'双城对比':'两日天气';
+  sunrise(ctx,57,46,54);
+  write(ctx,'亚历克斯',130,92,34,COLORS.ink,'bold');
+  write(ctx,'│  '+label,292,91,32,COLORS.muted);
+  write(ctx,model.date.replaceAll('-','.')+'  —  '+model.nextDate.slice(5).replace('-','.'),
+        1140,91,32,COLORS.muted,'normal','right');
+  const places=model.places.map(p=>shortLabel(ctx,p.name,355,68,'bold'));
+  fitText(ctx,places.join('与')+(dual?'':morning?'早报':'天气'),56,200,829,72,COLORS.ink,'bold');
+  write(ctx,simulated?'模拟数据':'北京时间',1140,196,33,COLORS.muted,'normal','right');
+  weatherScene(ctx,44,252,1112,366,'morning');
+  const [,mo,day]=model.date.split('-');
+  write(ctx,Number(mo)+' 月 '+Number(day)+' 日    /    气温范围',94,350,36,'#e0f0ed','bold');
+  for(const [i,series] of weatherSeries.entries()){
+    const values=series.temperatureC.slice(0,24).filter(Number.isFinite);
+    const range=values.length?number(Math.min(...values))+'°–'+number(Math.max(...values))+'°'+
+      (values.length<24?'（部分）':''):'缺数据';
+    const name=shortLabel(ctx,series.name,305,i?46:70,'bold');
+    fitText(ctx,name+'   '+range,92,i?559:470,650,i?49:76,'#fff','bold');
   }
+  if(!dual){
+    const secondary=summary || model.dayLabels[1]+'  '+rangeLabel(weatherSeries[0].temperatureC.slice(24),'°C');
+    fitText(ctx,secondary,94,559,670,42,'#f0f9f6','bold');
+  }
+  const winds=model.places.map((place,i)=>{
+    const name=dual?shortLabel(ctx,place.name,128,21)+' ':'';
+    const days=input.weather[i]?.windBrief;
+    return days?.some(Boolean)?name+model.dayLabels.map((day,j)=>day+' '+(days[j]||'风速缺数据')).join('   /   '):name+'风速缺数据';
+  });
+  fitText(ctx,model.dayLabels[0]+' 00:00 — '+model.dayLabels[1]+' 24:00   ·   北京时间',50,660,412,22);
+  fitText(ctx,winds.join('    ·    '),1150,660,671,23,COLORS.muted,'normal','right');
 
-  section(190, 460, '01  温度', 'ECMWF IFS / Open-Meteo',temperatures,input.weatherUnavailable,()=>{
+  ctx.translate(0,PLOT_OFFSET);
+  section(190, 460, dual?'01  气温对比':'01  气温走势', 'ECMWF IFS / Open-Meteo',temperatures,input.weatherUnavailable,()=>{
     temperatureLegend(ctx, weatherSeries);
-    write(ctx, '淡虚线：体感温度', 68, 300, 18, '#8293a6');
+    if(weatherSeries.some(s=>s.apparentTemperatureC.some(Number.isFinite)))
+      write(ctx, '淡虚线为体感温度', dual?498:68, dual?278:300, 19, '#677e84');
     const minimum = Math.min(...temperatures), maximum = Math.max(...temperatures);
     const margin = Math.max(3, (maximum - minimum) * 0.28);
     const options = standardOptions({ yMin: Math.floor((minimum - margin) / 5) * 5, yMax: Math.ceil((maximum + margin) / 5) * 5 });
@@ -327,9 +358,9 @@ export function renderWeatherChart(input, {morning=false}={}) {
       datasets: [...weatherSeries.map(series => ({ label: `${series.name} 体感`, apparent: true,
         data: hourlyPoints(series.apparentTemperatureC), borderColor: `${series.color}66`,
         borderDash: [5, 5], borderWidth: 2.5, pointRadius: 0, spanGaps: false, order: 1 })),
-      ...weatherSeries.map(series => ({ label: series.name, data: hourlyPoints(series.temperatureC), borderColor: temperatureGradient,
+      ...weatherSeries.map(series => ({ label: series.name, data: hourlyPoints(series.temperatureC), borderColor: dual?series.color:temperatureGradient,
         borderDash: series.lineDash,
-        borderWidth: 4.5, pointRadius: 0, tension: 0.2, spanGaps: false, order: 0 }))] }, options, plugins: [extremaPlugin(), calendarBoundary(model)] });
+        borderWidth: dual?5.5:4.5, pointRadius: 0, tension: 0.2, spanGaps: false, order: 0 }))] }, options, plugins: [extremaPlugin(), calendarBoundary(model)] });
     weatherSeries.forEach((series, i) => {
       const dayTotal = day => {
         const values = series.precipitationMm.slice(day * 24, (day + 1) * 24);

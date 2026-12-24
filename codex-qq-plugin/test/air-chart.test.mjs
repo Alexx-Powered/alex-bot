@@ -40,11 +40,11 @@ test('invalid location, timezone, time order and entirely missing data fail expl
   assert.throws(() => prepareAirChart({ ...data, hourly: data.hourly.map(point => ({ ...point, pm25: null })) }), /CHART_DATA_MISSING/);
 });
 
-test('dynamic and long administrative names render real 1200x640 PNGs with partial gaps', async () => {
+test('dynamic and long administrative names render real 1260x1610 PNGs with partial gaps', async () => {
   for (const place of [SHANGHAI, SHENZHEN, CHAOYANG, LONG_PLACE]) {
     const data = forecast(place); data.hourly[10].pm25 = null;
     const rendered = renderAirChart(data), image = await loadImage(rendered.buffer);
     assert.equal(rendered.mimeType, 'image/png'); assert.ok(rendered.buffer.length < 5 * 1024 * 1024);
-    assert.equal(image.width, 1200); assert.equal(image.height, 640);
+    assert.equal(image.width, 1260); assert.equal(image.height, 1610);
   }
 });

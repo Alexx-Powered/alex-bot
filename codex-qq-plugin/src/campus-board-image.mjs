@@ -1,6 +1,5 @@
-import {createCanvas,loadImage} from '@napi-rs/canvas';
-import {fileURLToPath} from 'node:url';
-const mascot=await loadImage(fileURLToPath(new URL('../public/logo.png',import.meta.url)));
+import {createCanvas} from '@napi-rs/canvas';
+import {sunrise} from './report-art.mjs';
 import {encodePngTiles} from './png-strips.mjs';
 import {text,rect,FONT,WEATHER_REPORT_STYLE as S} from './report-card-canvas.mjs';
 
@@ -85,7 +84,7 @@ function draw(c,data,layout,from,to){
   };
   // Weather masthead, full-width summary, same left/right bounds as the production board.
   if(from<top){
-  c.save(); c.beginPath();c.roundRect(41,36,126,126,30);c.clip();c.drawImage(mascot,41,36,126,126);c.restore();
+  sunrise(c,49,45,110);
   t(data.demo?'亚历克斯  ·  自习日报  /  示例数据':'亚历克斯  ·  自习日报',194,62,28,S.muted,520);
   t('三号楼自习指南',190,154,74,S.ink,750);
   t('北航学院路校区',1752,63,28,S.muted,470,{align:'right'});

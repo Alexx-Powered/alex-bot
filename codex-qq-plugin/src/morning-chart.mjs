@@ -17,7 +17,9 @@ const range=(value,unit)=>value&&typeof value==='object'?`${shown(value.min)}–
 export async function renderMorningChart({inputs,analysis,plan}){
   if(!Array.isArray(analysis.windows)||analysis.windows.length>3)throw new Error('MORNING_CHART_INVALID');
   if(inputs.cities.length===1&&!inputs.weather.some(item=>item?.simulated===true))return renderWeatherReportImage({inputs,analysis,morning:true});
-  const base=await loadImage(renderWeatherChart(inputs,{morning:true}).buffer),rows=analysis.windows;
+  const base=await loadImage(renderWeatherChart(inputs,{
+    morning:true, summary:!analysis.windows.length&&!analysis.recommendation?analysis.summary:undefined
+  }).buffer),rows=analysis.windows;
   const height=base.height+450+rows.length*170;
   const canvas=createCanvas(base.width,height),ctx=canvas.getContext('2d');
   ctx.fillStyle='#f4f6f3';ctx.fillRect(0,0,base.width,height);ctx.drawImage(base,0,0);

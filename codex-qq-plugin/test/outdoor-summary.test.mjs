@@ -17,7 +17,7 @@ function sample(date='2026-11-03') {
   return {date,city,weather,air};
 }
 
-test('tomorrow advice uses 全天宜 and keeps the reason between the verdict and score on one line',async t=>{
+test('tomorrow advice highlights 全天 even on unsuitable days and keeps reasons before the score',async t=>{
   const context=Object.getPrototypeOf(createCanvas(1,1).getContext('2d'));
   const draw=context.fillText, labels=new Map();
   t.mock.method(context,'fillText',function(value,x,y,maxWidth){
@@ -39,7 +39,7 @@ test('tomorrow advice uses 全天宜 and keeps the reason between the verdict an
     if(pm25===80||pm25===100){
       assert.equal(reason,tied?'雾霾（PM2.5 偏高）、云量较多':'雾霾（PM2.5 偏高）');
       words=['明天','全天','户外条件尚可',reason];
-    }else if(reason)words=['明天全天不宜户外活动',reason];
+    }else if(reason)words=['明天','全天','不宜户外活动',reason];
     const boxes=[...words,index.displayScore+' 分'].map(word=>{
       assert.ok(labels.has(word),word);
       return labels.get(word);

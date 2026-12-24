@@ -10,6 +10,7 @@ from pydantic import BaseModel,ConfigDict,Field,model_validator
 from langchain_core.tools import tool
 from PIL import Image,ImageDraw,ImageFont
 from render_fonts import font_path
+from sky_mark import sunrise
 from video_text import draw_video_text, video_text_width
 from weather_map import overlay as map_overlay
 from weather_regions import REGIONS,regional_area
@@ -286,21 +287,22 @@ def static_overlay(layer, name, area, times):
     image = map_overlay(area,size,layer,focus)
     # Leave the georeferenced field at its original 1:1 extent. Only alpha
     # changes under the labels, with a transparent centre and soft shoulders.
-    lower = 559 if layer != 'cloud' else 610
+    lower = 548 if layer != 'cloud' else 592
     def opacity(y):
         top=max(0.,1-y/142)
-        bottom=min(1.,max(0.,(y-lower+46)/112))
-        return round(188*top*top + 184*bottom*bottom*(3-2*bottom))
+        bottom=min(1.,max(0.,(y-lower+14)/120))
+        return round(202*top*top + 64*bottom*bottom)
     with Image.new('RGBA',(1,size)) as strip:
         strip.putdata([(5,23,34,opacity(y/ratio)) for y in range(size)])
         with strip.resize((size,size)) as shade:image.alpha_composite(shade)
-    # The colour key floats above the data, inset on all four sides.
-    if layer!='cloud':
-        with Image.new('RGBA',(size,size)) as panel:
-            ImageDraw.Draw(panel).rounded_rectangle(tuple(round(v*ratio) for v in (16,556,704,610)),
-                                                    radius=round(15*ratio),fill=(6,25,37,133),
-                                                    outline=(255,255,255,58),width=max(1,round(ratio)))
-            image.alpha_composite(panel)
+    # A single floating panel ties the ruler, playback and credits together.
+    # Its alpha is independent of the underlying forecast colour.
+    with Image.new('RGBA',(size,size)) as panel:
+        ImageDraw.Draw(panel).rounded_rectangle(tuple(round(v*ratio) for v in (16,lower,704,704)),
+                                                radius=round(21*ratio),fill=(6,25,37,198),
+                                                outline=(225,255,253,82),width=max(1,round(ratio)))
+        image.alpha_composite(panel)
+    sunrise(image,21,14,64,ratio)
     draw=ImageDraw.Draw(image)
     def caption(x, baseline, value, px, *, bold=False, ink='white', align='left'):
         point_size = round(px*ratio)
@@ -309,7 +311,7 @@ def static_overlay(layer, name, area, times):
             width = video_text_width(draw, value, point_size, bold)
             left -= round(width if align=='right' else width/2)
         draw_video_text(draw, (left, round(baseline*ratio)), value, point_size, bold,
-                        anchor='ls', fill=ink, stroke_width=round(ratio), stroke_fill='#23363c')
+                        anchor='ls', fill=ink, stroke_width=round(ratio) if baseline<lower else 0, stroke_fill='#23363c')
     title=name.rsplit('·',1)[-1] or name
     title_size=33
     while title_size>13 and video_text_width(draw,title,round(title_size*ratio),True)>size*.46:title_size-=1
@@ -318,17 +320,17 @@ def static_overlay(layer, name, area, times):
         title+='…'
     subtitle='历史卫星云图  /  近 6 小时' if layer=='cloud' else {'wind':'10 米风场','temperature':'温度预报','precipitation':'降水预报','pm25':'PM2.5 预报','cloud_cover':'云量预报'}[layer]+f'  /  {len(times)} 小时'
     if area.get('forecast_detail')=='sampled':subtitle+='  ·  简略版'
-    caption(25,34,subtitle,16,bold=True,ink='#bcffed')
-    caption(24,78,title,title_size,bold=True)
+    caption(96,34,subtitle,16,bold=True,ink='#bcffed')
+    caption(94,78,title,title_size,bold=True)
     if '·' in name:
         context=name.rsplit('·',1)[0]
-        if video_text_width(draw,context,round(14*ratio))<size*.46:caption(25,103,context,14,ink='#e0f3f1')
+        if video_text_width(draw,context,round(14*ratio))<size*.46:caption(96,103,context,14,ink='#e0f3f1')
     tibet='54' in area.get('members',())
     if area.get('members')==['71']:
-        caption(24,104,'◎ 省级行政中心   • 地级行政中心   + 岛屿位置',14,ink='#edf4f4')
+        caption(96,104,'◎ 省级行政中心   • 地级行政中心   + 岛屿位置',14,ink='#edf4f4')
     detail={'wind':'流迹示风向 · 颜色示风速','cloud':'缺测时段跳过' if len(times)<37 else '红外观测',
             'precipitation':'雪花表示含雪区' if area.get('snow_available') else '降水相态暂无数据'}.get(layer)
-    if detail:caption(696,676,detail,14,align='right',ink='#beffec')
+    if detail:caption(684,663,detail,13,align='right',ink='#beffec')
     if focus:
         center=size//2; radius=round(6*ratio)
         draw.ellipse((center-radius,center-radius,center+radius,center+radius),fill='white',outline='#173842',width=round(2*ratio))
@@ -347,12 +349,12 @@ def static_overlay(layer, name, area, times):
             value=ticks[k]*(1-f)+ticks[k+1]*f
             draw.line((round(36*ratio)+pixel,round(565*ratio),round(36*ratio)+pixel,round(574*ratio)),fill=legend_color(value))
         for i,value in enumerate(ticks):
-            caption(36+i*step/ratio,597,str(value),14,align='center' if i else 'left')
+            caption(36+i*step/ratio,595,str(value),14,align='center' if i else 'left')
         caption(684,587,UNITS[layer],16,bold=True,align='right')
-    caption(24,649,stamp(times[0]),14,ink='#edf3f3')
-    caption(696,649,stamp(times[-1]),14,ink='#edf3f3',align='right')
+    caption(36,636,stamp(times[0]),14,ink='#edf3f3')
+    caption(684,636,stamp(times[-1]),14,ink='#edf3f3',align='right')
     source=area.get('weather_source') or weather_source_label(area.get('forecast_source'),area.get('forecast_detail'))
-    caption(24,676,'气象源  '+source,15,bold=True)
+    caption(36,663,'气象源  '+source,15,bold=True)
     credit='Natural Earth · geoBoundaries · CTAmap'
     if image.info.get('registered_boundary_ink'):
         credit+=' · 界线参考自然资源部监制《中国地图》'
@@ -360,7 +362,8 @@ def static_overlay(layer, name, area, times):
         credit+=' · 西藏自治区自然资源厅'
     credit='底图  '+credit
     credit_size=13 if video_text_width(draw,credit,round(13*ratio)) <= size-round(48*ratio) else 12
-    caption(24,703,credit,credit_size,ink='#d5e0e1')
+    full_credit=video_text_width(draw,credit,round(credit_size*ratio))>size-round(72*ratio)
+    caption(360 if full_credit else 36,688,credit,credit_size,align='center' if full_credit else 'left',ink='#c4d6dd')
     freshness=''
     if layer=='cloud':
         freshness='最新观测 '+stamp(times[-1])
@@ -368,7 +371,7 @@ def static_overlay(layer, name, area, times):
         label='最近可用' if area.get('forecast_detail')=='sampled' else '更新于'
         freshness=f'{label} {stamp(updated_at)}'
     if freshness:
-        caption(360,649,freshness,13,ink='#edf3f3',align='center')
+        caption(360,636,freshness,13,ink='#bde9dd',align='center')
     return image
 
 
@@ -415,9 +418,9 @@ def render_sequence(spool, layer, name, area, times, sources, deadline, snow=Non
             moment(date+'   北京时间',34,16,'#d9f8f4')
             moment(primary if layer=='precipitation' else interval,78,29,'white')
             if layer=='precipitation' and sep:moment('过渡至 '+next_time,103,15,'#e3f4fa')
-            y=round(624*ratio);left=round(26*ratio);right=size-left;r=round(5*ratio)
+            y=round(612*ratio);left=round(36*ratio);right=size-left;r=round(5*ratio)
             x=left+round((right-left)*(timestamp-times[0])/max(1,times[-1]-times[0]))
-            draw.line((left,y,right,y),fill='#9db4ba',width=round(2*ratio))
+            draw.line((left,y,right,y),fill='#627e87',width=round(2*ratio))
             draw.line((left,y,x,y),fill='#85edd4',width=round(3*ratio))
             draw.ellipse((x-r,y-r,x+r,y+r),fill='#97ffe5',outline='#123345',width=max(1,round(ratio)))
             spool.append(frame)

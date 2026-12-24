@@ -2,6 +2,7 @@ import { createCanvas, loadImage, GlobalFonts } from '@napi-rs/canvas';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { encodePngTiles } from './png-strips.mjs';
+import { sunrise } from './report-art.mjs';
 const dir = (s) => fileURLToPath(new URL('../data/glow/' + s, import.meta.url));
 const read = (s) => JSON.parse(readFileSync(dir(s), 'utf8'));
 const fonts =
@@ -531,8 +532,9 @@ async function closeup(d) {
         throw Error('overlap ' + key + ' ' + mode + ' ' + boxes[i][0] + ' ' + boxes[j][0]);
     }
   const name = obs.names.length > 2 ? obs.names.length + ' 区并列' : obs.names.join('、');
-  text(c, d.city + ' · ' + d.kind + (d.past ? '回看' : '预报'), 22, 40, 30, 700, 'white', 'left', 0.95);
-  text(c, d.day.replaceAll('-', '.') + '   ·   北京时间', 23, 66, 15, 400, '#d7e7ee');
+  if (heat) sunrise(c, 23, 17, 52, '#92f4db', '#ffb456');
+  text(c, d.city + ' · ' + d.kind + (d.past ? '回看' : '预报'), heat ? 88 : 22, 40, 30, 700, 'white', 'left', 0.95);
+  text(c, d.day.replaceAll('-', '.') + '   ·   北京时间', heat ? 89 : 23, 66, 15, 400, '#d7e7ee');
   const top = d.rows.find((r) => r.name === obs.names[0]);
   const title = obs.grade ? name + '  ' + obs.grade : '暂无明确高值区';
   text(c, title, 697, 37, title.length > 11 ? 22 : 23.5, 700, '#fff2cd', 'right', 0.95);

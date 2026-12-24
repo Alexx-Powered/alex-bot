@@ -19,6 +19,16 @@ class ArtworkReview(unittest.TestCase):
                     if layer!='cloud':
                         self.assertGreater(overlay.getpixel((340,558))[3],overlay.getpixel((1,558))[3])
 
+    def test_all_weather_layers_keep_the_mark_and_inset_footer(self):
+        for layer in weather_video.LABELS:
+            with self.subTest(layer=layer), patch.object(weather_video,'OUTPUT_SIZE',720), \
+                 patch.object(weather_video,'map_overlay',return_value=Image.new('RGBA',(720,720))):
+                with weather_video.static_overlay(layer,'华北',{'members':['11']},[0,3600]) as im:
+                    self.assertEqual(im.getpixel((53,35))[:3],(255,180,86))
+                    self.assertGreater(im.getpixel((340,680))[3],im.getpixel((1,680))[3])
+                    self.assertGreater(im.getpixel((340,681))[3],im.getpixel((719,681))[3])
+                    self.assertLess(im.getpixel((340,714))[3],100)
+
     def test_light_is_separate_and_before_observing_conditions(self):
         order=[]
         def block(label):

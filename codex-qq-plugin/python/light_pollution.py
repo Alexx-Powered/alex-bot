@@ -15,6 +15,7 @@ from light_atlas import YEAR, AtlasError, raster, numpy_module
 from render_fonts import font_path
 from static_forecast import catalogue, key, resolve_place
 from weather_video import area
+from sky_mark import sunrise
 from weather_map import overlay, viewport_data
 
 N = 1920
@@ -150,11 +151,12 @@ def cartouche(image, p, focus, point, view, compact=False):
     muted = "#c9d8eb"
     title = p["name"] + " · 光污染地图"
     y1, y2 = (25, 52) if compact else (31, 61)
-    text(draw, 23, y1, title, 28, True, limit=354)
+    sunrise(image, 22, y1-11, 49, R)
+    text(draw, 82, y1, title, 28, True, limit=324)
     lon, lat = p["longitude"], p["latitude"]
     text(
         draw,
-        24,
+        83,
         y2,
         coord(lat, "N", "S") + "    " + coord(lon, "E", "W"),
         13.3,

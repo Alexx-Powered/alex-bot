@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCanvas} from '@napi-rs/canvas';
 import {drawCondition,conditionKeys} from '../src/weather-symbols.mjs';
+import {weatherScene} from '../src/weather-scene.mjs';
 import {prepareHelpContent} from '../src/help-image.mjs';
 
 test('condition symbols are distinct, bounded, transparent and independent of scale',()=>{
@@ -22,6 +23,26 @@ test('condition symbols are distinct, bounded, transparent and independent of sc
   }
   assert.equal(rendered.size,8);
 });
+test('landscapes vary by condition, tile consistently and stay within the main card',()=>{
+  const results=new Set();
+  for(const kind of [...conditionKeys,'morning','unknown']){
+    const canvas=createCanvas(702,308),c=canvas.getContext('2d');
+    const paint=()=>weatherScene(c,16,18,668,270,kind);
+    paint();
+    const expected=canvas.toBuffer('image/png');
+    results.add(expected.toString('base64'));
+    assert.equal(c.getImageData(16,18,1,1).data[3],0);
+    assert.equal(c.getImageData(684,140,1,1).data[3],0);
+    for(const [x,y] of [[50,50],[410,160],[603,41],[622,250]]){
+      assert.equal(c.getImageData(x,y,1,1).data[3],255,kind);
+    }
+    c.clearRect(0,0,702,308);paint();
+    assert.deepEqual(canvas.toBuffer('image/png'),expected);
+    assert.equal(c.getTransform().a,1);
+  }
+  assert.equal(results.size,conditionKeys.length+2);
+});
+
 test('the help restyle keeps actual command text, scope and subscribed times',()=>{
   const input={words:['大肥鱼'],features:{chat:false,weather:true,morningWeather:true},
     morningSchedule:{time:'08:10',place:{name:'天津'}},subscriptions:{stars:{name:'延庆',time:'08:10'}},

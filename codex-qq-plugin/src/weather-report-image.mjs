@@ -43,7 +43,9 @@ async function loadOutdoorGlyph(index) {
   await releaseOutdoorGlyph(glyph);
   return gold;
 }
-import {conditionKeys,drawCondition} from './weather-symbols.mjs';
+import {conditionKeys} from './weather-symbols.mjs';
+import {weatherScene} from './weather-scene.mjs';
+import {sunrise} from './report-art.mjs';
 /** Rendering accepts only the already-classified summary for this report's first calendar day. */
 export function weatherReportCondition(weather,date) {
   const value=weather?.weatherSummary;
@@ -211,21 +213,16 @@ function dailyAdvice(c, analysis, firstDay) {
   const separateSnowLine = reasons.length > 0 && Boolean(analysis.snowNotice);
   c.save();
   if (separateSnowLine) c.translate(0, -6);
-  let adviceX = 52, advice;
-  if (danger || suffix === '不宜户外活动') {
-    advice = firstDay + word + '不宜户外活动';
-  } else {
-    const suitableHalfDay = suffix === '宜户外活动' && word !== '全天';
-    const prefix = firstDay + (suitableHalfDay ? '宜' : '');
-    c.save(); c.font = '650 14px ' + FONT;
-    const badgeX = 52 + c.measureText(prefix).width + 3;
-    c.restore();
-    text(c, prefix, 52, 383, 14, ink, 650);
-    rect(c, badgeX, 365, 39, 26, '#19434a', 7);
-    text(c, word, badgeX + 19.5, 383, 14, '#ffffff', 650, { align: 'center' });
-    adviceX = badgeX + 42;
-    advice = suitableHalfDay ? '户外活动' : suffix;
-  }
+  const suitableHalfDay = !danger && suffix === '宜户外活动' && word !== '全天';
+  const prefix = firstDay + (suitableHalfDay ? '宜' : '');
+  c.save(); c.font = '650 14px ' + FONT;
+  const badgeX = 52 + c.measureText(prefix).width + 3;
+  c.restore();
+  text(c, prefix, 52, 383, 14, ink, 650);
+  rect(c, badgeX, 365, 39, 26, danger ? '#922036' : '#19434a', 7);
+  text(c, word, badgeX + 19.5, 383, 14, '#ffffff', 650, { align: 'center' });
+  const adviceX = badgeX + 42;
+  const advice = danger ? '不宜户外活动' : suitableHalfDay ? '户外活动' : suffix;
   text(c, advice, adviceX, 383, 14, ink, 650);
   if (reasons.length || analysis.snowNotice) {
     c.save();
@@ -310,8 +307,9 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   function drawReport(c) {
   c.fillStyle = S.background; c.fillRect(0, 0, S.width, height);
   // Oversized brush lettering is below every report element and clips at the canvas edge.
-  if (outdoorGlyph) c.drawImage(outdoorGlyph, 245, -14, 204, 204);
-  text(c, morning || legacyAnalysis ? '亚历克斯 · 早安日报' : '亚历克斯 · 天气日报', 20, 31, 10.5, S.muted);
+  if (outdoorGlyph) c.drawImage(outdoorGlyph, 224, -29, 280, 280);
+  sunrise(c,20,17,17);
+  text(c, morning || legacyAnalysis ? '亚历克斯 · 早安日报' : '亚历克斯 · 天气日报', 42, 30, 10.5, S.muted, 550);
 
   text(c, `${s.name}天气`, 20, 76, 30, S.ink, 750, { maxWidth: 210 });
   text(c, `${model.date.slice(5).replace('-', '.')} — ${model.nextDate.slice(5).replace('-', '.')}`, 20, 102, 10.5, S.muted, 500, { mono: true });
@@ -321,31 +319,30 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
 
   c.translate(0, 31);
 
-  const hero = c.createLinearGradient(20, 127, 420, 419); hero.addColorStop(0, '#0d2130'); hero.addColorStop(1, '#145257');
-  c.save(); c.shadowColor = '#0d2e3320'; c.shadowBlur = 24; c.shadowOffsetY = 9; rect(c, 20, 127, 400, 292, hero, 24); c.restore();
-  // Let the calligraphy fade into the sky behind the condition illustration.
   c.save();
-  c.beginPath(); c.roundRect(20, 127, 400, 292, 24); c.clip();
-  c.globalAlpha = 0.18;
-  if (outdoorGlyph) c.drawImage(outdoorGlyph, 245, -14 - 31, 204, 204);
+  c.shadowColor='#0d2e3320'; c.shadowBlur=24; c.shadowOffsetY=9;
+  rect(c,20,127,400,292,'#163948',20);
   c.restore();
-  const glow=c.createRadialGradient(363,170,0,363,170,113);
-  glow.addColorStop(0,'#67b7c42b');glow.addColorStop(1,'#67b7c400');
-  rect(c,20,127,400,292,glow,24);
-  text(c, `${firstDay}温度区间`, 40, 171, 12, '#b7ccc8');
-  text(c, `${number(low)}° — ${number(high)}°`, 40, 211, 30, '#f7fbf9', 650, { mono: true, maxWidth: 278 });
-  if(condition){
-    drawCondition(c,condition.icon,311,142,92);
-    text(c,condition.label,357,244,11.5,'#e3f6f5',600,{align:'center',maxWidth:88});
-  }
-  if(!condition)text(c,'天气类型缺数据',362,220,10,'#dcebe6',500,{align:'center',maxWidth:84});
+  c.save();
+  c.beginPath(); c.roundRect(20,127,400,292,20); c.clip();
+  weatherScene(c,20,127,400,161,condition?.icon);
+  const haze=c.createLinearGradient(0,228,0,286);
+  haze.addColorStop(0,'#16394800');haze.addColorStop(.7,'#163948a1');haze.addColorStop(1,'#163948');
+  c.fillStyle=haze;c.fillRect(20,211,400,78);
+  c.restore();
+  const dayTitle = dayDate(model.date) + '    /    ' + (condition?.label ?? '天气类型缺数据');
+  text(c, dayTitle,40,164,13,'#e0efed',600,{maxWidth:218});
+  const temperature = low === null ? '气温缺数据' : `${number(low)}°–${number(high)}°`;
+  text(c,temperature,38,217,35,'#ffffff',700,{maxWidth:222});
   const rainNote = todayRain === null ? `${firstDay}降水数据不完整` : todayRain > 0 ? `${firstDay}有降水，出门记得带伞` : `${firstDay}暂无明显降水`;
   const airNote = todayPeak === null ? 'PM2.5 数据暂缺' : `PM2.5 峰值 ${number(todayPeak)} μg/m³`;
   wrap(c, analysis.snowNotice ? airNote + '。' : `${rainNote}；${airNote}。`, 40, 263, 360, 12.5, '#e7f1ee', 18, 2);
-  const wind = inputs.weather[0]?.windBrief?.[0]?.split('·')[0]?.trim() || '缺数据';
+  const [breeze,gust] = (weather?.windBrief?.[0] || '').split('·');
+  const wind = breeze.trim() || '缺数据';
   [['降水', `${number(todayRain)} mm`], ['风', wind], ['湿度', range(s.humidityPct.slice(0, 24), '%')]].forEach(([label, value], i) => {
     const x = 40 + i * 122;
-    rect(c, x, 284, 114, 57, '#1c4651', 13); text(c, label, x + 10, 305, 10, '#a9c3c0');
+    rect(c, x, 284, 114, 57, '#244b59', 13); text(c, label, x + 10, 305, 10, '#a9c3c0');
+    if (label === '风' && gust?.trim()) text(c,gust.trim(),x+104,305,9.5,'#c8dcd9',450,{align:'right',maxWidth:73});
     text(c, value, x + 10, 326, label === '风' ? 10.5 : 13, '#f7fbf9', 500, { mono: label !== '风', maxWidth: 96 });
   });
   dailyAdvice(c, analysis, firstDay);

@@ -69,7 +69,7 @@ test('real chart draws a dashed midnight separator aligned inside all four plots
   const canvas = createCanvas(image.width, image.height), ctx = canvas.getContext('2d');
   ctx.drawImage(image, 0, 0);
   const isSeparator = ([r, g, b]) => r >= 170 && r <= 220 && g - r >= 6 && g - r <= 28 && b - g >= 6 && b - g <= 28;
-  const separators = [299, 803, 1250, 1720].map(top => {
+  const separators = [799, 1303, 1750, 2220].map(top => {
     const { data: pixels } = ctx.getImageData(550, top + 45, 160, 55);
     const columns = Array.from({ length: 160 }, (_, x) => Array.from({ length: 55 }, (_, y) => {
       const offset = (y * 160 + x) * 4;
@@ -210,7 +210,7 @@ test('date/city mismatches and duplicate hours fail instead of producing mislead
   assert.throws(() => prepareWeatherChart({ date: '2026-10-28', weather: [duplicate], now: NOW }), /WEATHER_CHART_TIME_INVALID/);
 });
 
-test('real renderer produces a bounded 1200x2250 PNG for single and dual-city reports', async () => {
+test('real renderer produces a bounded 1200x2750 PNG for single and dual-city reports', async () => {
   for (const cities of [['beijing'], ['tianjin'], ['guangzhou'], ['beijing', 'tianjin'], ['beijing', 'guangzhou'], ['guangzhou', 'tianjin']]) {
     const airCity = cities.includes('beijing') ? 'beijing' : cities[0];
     const image = renderWeatherChart({ date: '2026-10-28', cities, weather: cities.map(city => forecast(city)), air: airForecast(airCity), now: NOW });
@@ -219,7 +219,7 @@ test('real renderer produces a bounded 1200x2250 PNG for single and dual-city re
     assert.deepEqual([...image.buffer.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.ok(image.buffer.length < 5 * 1024 * 1024);
     const decoded = await loadImage(image.buffer);
-    assert.equal(decoded.width, 1200); assert.equal(decoded.height, 2250);
+    assert.equal(decoded.width, 1200); assert.equal(decoded.height, 2750);
   }
 });
 
@@ -230,7 +230,7 @@ test('dynamic and long administrative names render bounded single and dual-city 
     const input = { date: '2026-10-28', cities, places, weather, air: places.length === 2 ? null : airForecast(cities[0]), now: NOW };
     const rendered = renderWeatherChart(input), image = await loadImage(rendered.buffer);
     assert.equal(rendered.mimeType, 'image/png'); assert.ok(rendered.buffer.length < 5 * 1024 * 1024);
-    assert.equal(image.width, 1200); assert.equal(image.height, places.length===2?1874:2250);
+    assert.equal(image.width, 1200); assert.equal(image.height, places.length===2?2374:2750);
   }
 });
 
@@ -241,7 +241,7 @@ test('renderer supports unavailable and partly missing panels without fabricatin
   assert.ok(model.weatherSeries[1].temperatureC.every(value => value === null));
   assert.ok(model.weatherSeries[1].precipitationProbabilityPct.every(value => value === null));
   const image = await loadImage(renderWeatherChart(input).buffer);
-  assert.equal(image.height, 1874);
+  assert.equal(image.height, 2374);
   const tianjinImage = await loadImage(renderWeatherChart({ date: '2026-10-28', cities: ['tianjin'], weather: [forecast('tianjin')], air: null, now: NOW }).buffer);
   assert.equal(tianjinImage.width, 1200);
   const guangzhou = forecast('guangzhou');
@@ -254,5 +254,5 @@ test('renderer supports unavailable and partly missing panels without fabricatin
   assert.deepEqual(missingAir.weatherSeries[0].temperatureC.slice(0, 2), [null, 0]);
   assert.deepEqual(missingAir.weatherSeries[0].precipitationProbabilityPct.slice(0, 2), [null, 0]);
   const guangzhouImage = await loadImage(renderWeatherChart({ date: '2026-10-28', cities: ['guangzhou'], weather: [guangzhou], air: null, now: NOW }).buffer);
-  assert.equal(guangzhouImage.width, 1200); assert.equal(guangzhouImage.height, 1874);
+  assert.equal(guangzhouImage.width, 1200); assert.equal(guangzhouImage.height, 2374);
 });
