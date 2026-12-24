@@ -10,11 +10,11 @@ from campus_planner import grade_label, window_label, SIZE_POLICY
 def render_compact(report, private_root, explanation='', *,demo=False):
     if not report.get('ok') or not 1<=len(report.get('candidates',[]))<=12:
         raise ValueError('CAMPUS_RENDER_FAILED')
-    image=Image.new('RGB',(1080,8000),'#f6f3ed');draw=ImageDraw.Draw(image)
+    image=Image.new('RGB',(1080,8400),'#f1f4f1');draw=ImageDraw.Draw(image)
     fonts={s:ImageFont.truetype(font_path(),s) for s in (22,26,30,36,44)}
     palette = {'S':('#155644','#d9eee4'), 'A':('#24546b','#e0eef5'),
                'B':('#55457e','#eae5f5'), 'C':('#8f5015','#fbe7c9'), 'D':('#655c54','#eeebe6')}
-    def text(value,x,y,width=960,size=26,fill='#40352b'):
+    def text(value,x,y,width=960,size=26,fill='#193739'):
         for paragraph in str(value).split('\n'):
             line=''
             for char in paragraph:
@@ -23,11 +23,15 @@ def render_compact(report, private_root, explanation='', *,demo=False):
                 line+=char
             draw.text((x,y),line,font=fonts[size],fill=fill);y+=size+10
         return y
-    draw.rectangle((0,0,1080,155),fill='#bd704c')
-    text(report.get('building','三号楼')+' · 教室推荐',45,25,size=44,fill='white')
-    text(report['date']+' / '+report['session']+(' / 按目标时段评级' if report.get('planned') else ' / 按当前时间评级')+(' / 示例数据' if demo else ''),45,97,size=26,fill='white')
+    from campus_art import campus_header
+    best=report['candidates'][0]
+    room=best['room']
+    region=best.get('region') or best.get('building','三号楼')
+    caption=report['date']+'  /  '+report['session']+('  /  按目标时段评级' if report.get('planned') else '  /  按当前时间评级')+('  /  示例数据' if demo else '')
+    top=campus_header(image,report.get('building','三号楼')+' · 教室推荐',caption,
+                      headline=room if room.startswith(region) else region+' '+room,window=window_label(best))
     current=timestamp(report['now']);fetched=timestamp(report['fetched_at'])
-    y=text(f'推荐时间 {current:%m-%d %H:%M}    数据采集 {fetched:%m-%d %H:%M}',45,180,size=22)
+    y=text(f'推荐时间 {current:%m-%d %H:%M}    数据采集 {fetched:%m-%d %H:%M}',45,top,size=22)
     if report.get('regions'):y=text('区域：'+'、'.join(report['regions']),45,y,size=22)+8
     if report.get('missing_regions'):y=text('接口暂无教室数据：'+'、'.join(report['missing_regions']),45,y,size=22,fill='#a85b26')+12
     if any(item.get('small') for item in report['candidates']):

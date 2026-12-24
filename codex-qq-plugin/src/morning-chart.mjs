@@ -17,14 +17,10 @@ const range=(value,unit)=>value&&typeof value==='object'?`${shown(value.min)}–
 export async function renderMorningChart({inputs,analysis,plan}){
   if(!Array.isArray(analysis.windows)||analysis.windows.length>3)throw new Error('MORNING_CHART_INVALID');
   if(inputs.cities.length===1&&!inputs.weather.some(item=>item?.simulated===true))return renderWeatherReportImage({inputs,analysis,morning:true});
-  const base=await loadImage(renderWeatherChart(inputs).buffer),rows=analysis.windows;
+  const base=await loadImage(renderWeatherChart(inputs,{morning:true}).buffer),rows=analysis.windows;
   const height=base.height+450+rows.length*170;
   const canvas=createCanvas(base.width,height),ctx=canvas.getContext('2d');
-  ctx.fillStyle='#f1f5fa';ctx.fillRect(0,0,base.width,height);ctx.drawImage(base,0,0);
-  ctx.fillStyle='#f1f5fa';ctx.fillRect(35,18,650,48);line(ctx,'亚历克斯 · 早安日报',48,49,24,'#38627a');
-  if(inputs.weather.some(item=>item?.simulated===true)){
-    ctx.fillStyle='#fff0dd';ctx.fillRect(40,125,620,44);line(ctx,'模拟预览',48,154,24,'#a65b00');
-  }
+  ctx.fillStyle='#f4f6f3';ctx.fillRect(0,0,base.width,height);ctx.drawImage(base,0,0);
   let y=base.height+10;
   line(ctx,'05  今日运动建议',48,y+35,32);
   line(ctx,`${plan.calendar.holiday?plan.calendar.holidayName+'假期 · 天津':'日常 · 北京'}  |  运动天气评分`,48,y+76,23,'#596b82');

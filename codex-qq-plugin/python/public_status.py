@@ -279,25 +279,56 @@ def liang_frame(index):
 def render_liang(facts, checked_at):
     from PIL import Image,ImageDraw
     portrait=liang_frame(facts['frame'])
-    image=Image.new('RGB',(1080,1410),'#f5f1eb');draw=ImageDraw.Draw(image)
-    draw.rounded_rectangle((28,25,1052,185),radius=24,fill='#a9613e')
-    draw.text((57,43),'滑动变祖器',font=_font(45,True),fill='white')
-    draw.text((57,113),facts['stage']+' · '+facts['level']+' 级',font=_font(36,True),fill='white')
-    image.paste(portrait.resize((800,800),Image.Resampling.LANCZOS),(140,210))
-    y=1055
-    draw.rounded_rectangle((64,y,1016,y+16),radius=8,fill='#dfcaba')
-    x=64+952*min(30,max(0,float(facts['level'])))/30
-    draw.rounded_rectangle((64,y,max(80,x),y+16),radius=8,fill='#b66b40')
-    draw.ellipse((x-13,y-5,x+13,y+21),fill='#834424')
+    from PIL import ImageFont
+    image=Image.new('RGB',(1080,1410),'#f5f2ed')
+    draw=ImageDraw.Draw(image)
+    ink,dim,red,blue='#242123','#69605e','#bc4036','#37739f'
+    serif=next((p for p in ('C:/Windows/Fonts/simsun.ttc','/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc') if Path(p).is_file()),None)
+    mono=Path(__file__).resolve().parents[1]/'public/weather-report/GeistMono.ttf'
+    def label(x,y,t,px,col=ink,align='lm',style='body'):
+        face=(ImageFont.truetype(serif,px) if style=='serif' and serif else
+              ImageFont.truetype(str(mono),px) if style=='number' else _font(px,style=='bold'))
+        draw.text((x,y),str(t),font=face,anchor=align,fill=col)
+    label(50,47,'L I A N G    I N T E N S I T Y    C A L I B R A T O R',17,dim,style='number')
+    label(42,117,'滑动变祖器',79,style='serif')
+    draw.line((754,37,1030,37),fill=ink,width=2)
+    label(1030,68,'梁系强度',23,dim,'rm')
+    label(1030,125,facts['level']+' / 30',34,ink,'rm','number')
+    # Retain the source frame undistorted, flanked by quiet registration marks.
+    for y in range(191,873,14):
+        length=30 if (y-191)%70==0 else 13
+        for x,sign in [(118,-1),(962,1)]:
+            draw.line((x,y,x+sign*length,y),fill='#cfc7be',width=2)
+    for x,sx in [(184,1),(896,-1)]:
+        for y,sy in [(177,1),(889,-1)]:
+            draw.line(((x+sx*30,y),(x,y),(x,y+sy*30)),fill='#4c4642',width=3)
+    with portrait,portrait.resize((684,684),Image.Resampling.LANCZOS) as tile:
+        image.paste(tile,(198,191))
+    active=STAGES.index(facts['stage'])
+    label(54,956,'当前状态',23,dim)
+    label(540,944,facts['stage'],69,ink,'mm','serif')
+    label(1028,956,f'阶段  {active+1:02d} / 06',23,dim,'rm')
+    value=min(30,max(0,float(facts['level'])))
+    pos=73+934*value/30
+    draw.line((73,1031,1007,1031),fill='#cbc3b9',width=3)
+    draw.line((73,1031,pos,1031),fill=red,width=4)
+    for i in range(31):
+        x=round(73+934*i/30)
+        draw.line((x,1011,x,1051 if i%6==0 else 1024),fill=red if i<=value else '#aaa59d',width=3 if i%6==0 else 2)
+    draw.ellipse((pos-19,1012,pos+19,1050),fill='#fffefc',outline='#dfd8cf',width=2)
+    draw.ellipse((pos-7,1024,pos+7,1038),fill=red)
     for i,name in enumerate(STAGES):
-        left=64+i*952/5;offset=draw.textlength(name,font=_font(25))/2
-        draw.text((min(990-offset,max(20,left-offset)),y+34),name,font=_font(25),fill='#473c35')
-    draw.text((70,1149),f"社区投票  ▲ {facts['up']}    ▼ {facts['down']}",font=_font(31,True),fill='#4c3a2e')
-    draw.text((70,1200),'默认18小时半衰期',font=_font(25),fill='#705d4e')
-    draw.line((55,1255,1025,1255),fill='#dacdc1',width=2)
-    draw.text((55,1280),checked_at.replace('T',' ')[:19]+'  北京时间',font=_font(24),fill='#65564a')
-    draw.text((55,1320),'来源 '+SOURCES['liang'],font=_font(24),fill='#65564a')
-    draw.text((55,1360),'素材 github.com/Abyss-Seeker/liang-intensity-calibrator',font=_font(21),fill='#786b61')
+        label(73+i*934/5,1083,name,28 if i==active else 24,red if i==active else ink if i<active else dim,'mm','bold' if i==active else 'body')
+    draw.rounded_rectangle((43,1134,1037,1286),22,fill='#eeebe6',outline='#d3cec4',width=2)
+    label(72,1170,'社区梁系裁决',24,ink,style='bold')
+    label(1006,1170,'18 小时半衰期',21,dim,'rm')
+    for x,tag,col,n in [(64,'▼   往下',blue,facts['down']),(549,'▲   往上',red,facts['up'])]:
+        draw.rounded_rectangle((x,1202,x+467,1266),14,fill='#faf9f5',outline='#dad4ca')
+        label(x+26,1232,tag,26,col,style='bold')
+        label(x+438,1233,n,29,ink,'rm','number')
+    label(49,1330,'来源  liang.itsuyo.top',22,dim)
+    label(1031,1330,checked_at.replace('T',' ')[:19]+'   北京时间',22,dim,'rm')
+    label(49,1371,'素材  github.com/Abyss-Seeker/liang-intensity-calibrator',19,dim)
     buffer=io.BytesIO();image.save(buffer,format='PNG',optimize=True)
     return buffer.getvalue()
 

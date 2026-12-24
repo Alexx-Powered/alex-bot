@@ -111,10 +111,10 @@ function groupWakeWords(words) {
 // Match the weather report's export width and page background without loading its chart renderer.
 const width = 440, scale = 3 * Math.SQRT2, gutter = 20, contentX = 36, contentWidth = 368;
 const color = {
-  background:'#f4f6f3', ink:'#173638', secondary:'#61716b', accent:'#96622f',
-  border:'#dfe4dd', card:'#fdfdf9', row:'#f2f5f1', daily:'#eaf2ed',
-  heroTop:'#103338', heroBottom:'#174c4b', heroInk:'#f8f6ef', heroMuted:'#c8d5d0',
-  wake:'#285858', wakeBorder:'#47706c', gold:'#efe4cd', example:'#f3efe6',
+  background:'#f1f4f1', ink:'#132f35', secondary:'#536b70', accent:'#007566',
+  border:'#dce6e2', card:'#ffffff', row:'#f3f7f6', daily:'#e1f3ed',
+  heroTop:'#102b3b', heroBottom:'#136461', heroInk:'#f8faf7', heroMuted:'#c9e3df',
+  wake:'#ffffff12', wakeBorder:'#ffffff30', gold:'#d9f6e9', example:'#f5f1e9',
   warning:'#a64036', warningFill:'#f9eae4', warningBorder:'#e9b8a7',
 };
 const font = (size, bold = false) => `${bold ? 'bold ' : ''}${size}px ${bold ? boldFamily : CHINESE_FONT}`;
@@ -159,7 +159,7 @@ export function renderHelpImage(input, random) {
   label('支持固定指令查询，也支持自然语言理解',gutter,95,400,13,21,color.secondary);
 
   const heroTop=128;
-  label('快速开始 · QUICK START',40,heroTop+20,258,10.5,16,'#d9b476');
+  label('快速开始 · QUICK START',40,heroTop+20,258,10.5,16,'#94e6cd');
   label(model.privateChat?'直接发送，随时提问':'先唤醒，再提问',40,heroTop+44,280,24,34,color.heroInk,true);
   label(model.privateChat?'主人私聊无需 @ 或唤醒词':'支持 @，或唤醒词 + 空格',40,heroTop+84,350,14,22,color.heroMuted);
   y=heroTop+122;
@@ -230,8 +230,9 @@ export function renderHelpImage(input, random) {
       const detailTop=primaryHeight-6;
       h=detailTop+label(item.detail,bodyX,start+detailTop,bodyWidth,11.5,18,color.secondary)+10;
     }
-    box(36,start,368,h,fill,12);
-    y+=h+10;
+    box(36,start,368,h,fill,10);
+    if(item.tag)box(391-tagWidth-6,start+(primaryHeight-21)/2,tagWidth+14,21,fill===color.daily?'#cbebdf':'#e2eee9',7);
+    y+=h+8;
   }
   if(model.weather.length) {
     const top=sectionStart('天气预报','固定指令示例');
@@ -293,6 +294,14 @@ export function renderHelpImage(input, random) {
     let fill=shape.fill;
     if(fill==='hero'){fill=ctx.createLinearGradient(shape.x,shape.y,shape.x+shape.w,shape.y+shape.h);fill.addColorStop(0,color.heroTop);fill.addColorStop(1,color.heroBottom);}
     ctx.fillStyle=fill;ctx.beginPath();ctx.roundRect(shape.x,shape.y,shape.w,shape.h,shape.radius);ctx.fill();
+    if(shape.fill==='hero'){
+      ctx.clip();
+      const haze=ctx.createRadialGradient(365,heroTop+36,12,365,heroTop+36,173);
+      haze.addColorStop(0,'#9df1e047');haze.addColorStop(1,'#9df1e000');
+      ctx.fillStyle=haze;ctx.fillRect(20,heroTop,400,204);
+      ctx.strokeStyle='#ccfff427';ctx.lineWidth=.85;
+      for(let j=0;j<6;j++){ctx.beginPath();ctx.arc(362,heroTop+59,54+j*11,0,Math.PI*2);ctx.stroke();}
+    }
     if(shape.stroke){ctx.strokeStyle=shape.stroke;ctx.lineWidth=.8;ctx.stroke();}ctx.restore();
   }
   for(const line of rules){ctx.fillStyle=color.border;ctx.fillRect(line.x,line.y,line.w,.7);}

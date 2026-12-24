@@ -1,5 +1,6 @@
 import {createCanvas} from '@napi-rs/canvas';
-import {WEATHER_REPORT_STYLE as W} from './weather-report-image.mjs';
+import {WEATHER_REPORT_STYLE as W} from './report-card-canvas.mjs';
+import {sunrise} from './report-art.mjs';
 import {encodePngTiles} from './png-strips.mjs';
 
 const FONT='Weather Noto, Alex CJK, sans-serif';
@@ -68,14 +69,43 @@ export function weatherAlertRegion(alert){
   }))].join(' / ');
 }
 
-// A city card names each issuing office and its own level. The highlighted
-// change belongs to the lead issuer; it is not necessarily a citywide level.
+function band(c,top,height,alert,cleared,space){
+  const shades=cleared?['#13524e','#1d7363']:{
+    黄色:['#ffe0a0','#f6c054'],橙色:['#993b16','#bd4f1b'],蓝色:['#174971','#21699c'],红色:['#8b2d34','#b0383e']
+  }[alert.color] || palette[alert.color] || palette.未分色;
+  const ink=!cleared&&alert.color==='黄色'?'#392a11':'#ffffff';
+  const fill=c.createLinearGradient(24,top,W.width-24,top+height);
+  fill.addColorStop(0,shades[0]);fill.addColorStop(1,shades[1]);
+  box(c,24,top,W.width-48,height,fill,21);
+  c.save();c.clip();c.translate(W.width-85,top+height/2);
+  c.lineCap='round';c.lineJoin='round';
+  for(let i=0;i<7;i++){
+    c.beginPath();c.arc(0,0,46+i*12,0,Math.PI*2);
+    c.strokeStyle=ink+'20';c.lineWidth=.8;c.stroke();
+  }
+  if(space){
+    c.strokeStyle=ink;c.lineWidth=3;
+    const line=(...points)=>{c.beginPath();c.moveTo(points[0],points[1]);for(let i=2;i<points.length;i+=2)c.lineTo(points[i],points[i+1]);c.stroke();};
+    if(cleared){c.beginPath();c.arc(0,0,29,0,Math.PI*2);c.stroke();line(-14,1,-4,12,16,-12);}
+    else if(alert.hazard.includes('雪')){
+      for(let i=0;i<6;i++){c.rotate(Math.PI/3);line(0,0,0,-34);line(-9,-27,0,-19,9,-27);}
+    }else if(alert.hazard.includes('雨')){
+      c.beginPath();c.moveTo(-24,5);c.bezierCurveTo(-44,5,-40,-21,-23,-19);
+      c.bezierCurveTo(-18,-43,10,-42,14,-22);c.bezierCurveTo(37,-28,43,4,24,5);
+      c.closePath();c.stroke();for(const x of [-18,0,18])line(x+3,15,x-3,29);
+    }else{
+      line(0,-31,34,26,-34,26,0,-31);line(0,-11,0,7);line(0,16,0,17);
+    }
+  }
+  c.restore();
+  return ink;
+}
+
 async function renderDistricts(alert){
   const list=alert.bulletins;
   const scratch=createCanvas(1,1),m=scratch.getContext('2d');
   const width=W.width,inner=width-80;
   const {title,label}=weatherAlertHeading(alert);
-  const colors=palette[alert.color]||palette.未分色;
   const names=lines(m,weatherAlertRegion(alert),25,width-48,650);
   const top=59+names.length*35;
   const lead=lines(m,alert.issuer+' · '+stamp(alert.publishedAt),13,inner);
@@ -94,15 +124,15 @@ async function renderDistricts(alert){
   const canvas=createCanvas(Math.round(width*scale),Math.ceil(height*scale)),c=canvas.getContext('2d');
   try{
     c.scale(scale,scale);c.fillStyle=W.background;c.fillRect(0,0,width,height);
-    text(c,'亚历克斯 · 实时气象预警',24,34,12,W.muted,500);
+    sunrise(c,24,17,21);text(c,'亚历克斯  /  实时气象预警',52,34,12,W.muted,500);
     text(c,'本轮 '+list.length+' 份通告',width-112,34,12,W.muted,500);
     names.forEach((s,i)=>text(c,s,24,77+i*35,25,W.ink,650));
-    const gradient=c.createLinearGradient(24,top,width-24,top+hero);
-    gradient.addColorStop(0,colors[0]);gradient.addColorStop(1,colors[1]);
-    box(c,24,top,width-48,hero,gradient,22);
-    text(c,'本次'+label,41,top+28,12,'#ffffff',500);
-    text(c,title,40,top+66,28,'#ffffff',650);
-    lead.forEach((s,i)=>text(c,s,41,top+94+i*20,13,'#ffffff'));
+    const room=lines(m,title,28,inner-84,650).length===1 &&
+      lines(m,'本次'+label,12,inner-84,500).length===1 && lines(m,alert.issuer+' · '+stamp(alert.publishedAt),13,inner-84).length===1;
+    const ink=band(c,top,hero,alert,false,room);
+    text(c,'本次'+label,41,top+28,12,ink,500);
+    c.font='650 28px '+FONT;c.fillStyle=ink;c.fillText(title,40,top+66,inner);
+    lead.forEach((s,i)=>text(c,s,41,top+94+i*20,13,ink));
     if(red){
       box(c,24,start-48,width-48,36,'#fff0f0',12);
       text(c,'0 分 · 拉',40,start-24,15,'#af1930',650);
@@ -138,10 +168,9 @@ export async function renderWeatherAlert(alert){
   const regionLines=lines(m,regions,26,width-48,650);
   const {title,label,cleared}=weatherAlertHeading(alert);
   const redNotice=alert.color==='红色'&&!alert.cancelled&&alert.change!=='解除';
-  const heroColors=cleared?['#e8f2ec','#cfe3d8']:colors;
-  const heroInk=cleared?'#234d3c':'#ffffff';
+
   const titleLines=lines(m,title,30,inner,650);
-  const labelX=cleared?65:40;
+  const labelX=40;
   const labelLines=lines(m,label,12,width-40-labelX,500);
   const extraLabelHeight=(labelLines.length-1)*18;
   const issuerLines=lines(m,`${alert.issuer} · ${stamp(alert.publishedAt)}`,12,inner);
@@ -155,16 +184,11 @@ export async function renderWeatherAlert(alert){
   const height=(parentHeight?parentTop+parentHeight:bodyTop+bodyHeight)+47;
   const canvas=createCanvas(Math.round(width*W.scale),Math.ceil(height*W.scale)),c=canvas.getContext('2d');
   c.scale(W.scale,W.scale);c.fillStyle=W.background;c.fillRect(0,0,width,height);
-  text(c,'亚历克斯 · 实时气象预警',24,36,12,W.muted,500);
+  sunrise(c,24,19,21);text(c,'亚历克斯  /  实时气象预警',52,36,12,W.muted,500);
   regionLines.forEach((s,i)=>text(c,s,24,80+i*36,26,W.ink,650));
-  const gradient=c.createLinearGradient(24,headerHeight,width-24,headerHeight+heroHeight);gradient.addColorStop(0,heroColors[0]);gradient.addColorStop(1,heroColors[1]);
-  box(c,24,headerHeight,width-48,heroHeight,gradient,22);
-  if(cleared){
-    const y=headerHeight+23;
-    c.fillStyle='#35654f';c.beginPath();c.arc(49,y,9,0,Math.PI*2);c.fill();
-    c.strokeStyle='#ffffff';c.lineWidth=1.8;c.lineCap='round';c.lineJoin='round';
-    c.beginPath();c.moveTo(45,y);c.lineTo(48,y+3);c.lineTo(53,y-3);c.stroke();
-  }
+  const room=lines(m,title,30,inner-88,650).length===1 &&
+    lines(m,alert.issuer+' · '+stamp(alert.publishedAt),12,inner-88).length===1 && lines(m,label,12,inner-88,500).length===1;
+  const heroInk=band(c,headerHeight,heroHeight,alert,cleared,room);
   labelLines.forEach((s,i)=>text(c,s,labelX,headerHeight+28+i*18,12,heroInk,500));
   let y=headerHeight+68+extraLabelHeight;for(const s of titleLines){text(c,s,40,y,30,heroInk,650);y+=39;}
   for(const s of issuerLines){text(c,s,40,y+1,12,heroInk,450);y+=19;}

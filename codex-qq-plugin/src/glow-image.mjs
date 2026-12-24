@@ -84,6 +84,14 @@ const placements = {
     烟台: 'L',
   },
 };
+function floatingKey(c, x, y, width, height) {
+  c.save();
+  c.shadowColor = '#04192e45'; c.shadowBlur = 10; c.shadowOffsetY = 4;
+  c.fillStyle = '#061b2abb'; c.strokeStyle = '#ffffff44'; c.lineWidth = .7;
+  c.beginPath(); c.roundRect(x, y, width, height, 15); c.fill(); c.stroke();
+  c.restore();
+}
+
 async function wide(v) {
   v = { ...v, ...read(v.base + '-wide.json') };
   const N = 2160,
@@ -110,15 +118,7 @@ async function wide(v) {
   c.drawImage(lines, 0, 0, 720, 720);
   const grad = c.createLinearGradient(0, 0, 0, 720);
   for (const [p, a] of [
-    [0, 0.92],
-    [0.115, 0.66],
-    [0.215, 0.14],
-    [0.34, 0.02],
-    [0.62, 0.02],
-    [0.73, 0.2],
-    [0.8, 0.76],
-    [0.87, 0.96],
-    [1, 0.99],
+    [0, .82], [.11, .48], [.23, 0], [.65, 0], [.77, .12], [.88, .42], [1, .81],
   ])
     grad.addColorStop(p, 'rgba(6,23,36,' + a + ')');
   c.fillStyle = grad;
@@ -247,6 +247,7 @@ async function wide(v) {
     shadow: 3,
   });
 
+  floatingKey(c, 13, 560, 694, 69);
   const legend = c.createLinearGradient(28, 0, 692, 0);
   scale.forEach(([p, color]) => legend.addColorStop(p, color));
   c.fillStyle = legend;
@@ -454,8 +455,8 @@ async function closeup(d) {
     [0.18, 0],
     [0.82, 0],
     [0.885, 0.12],
-    [0.907, 0.84],
-    [1, 0.99],
+    [0.907, heat ? 0.84 : 0.33],
+    [1, heat ? 0.99 : 0.81],
   ])
     gr.addColorStop(t, 'rgba(5,21,34,' + alpha + ')');
   c.fillStyle = gr;
@@ -555,6 +556,7 @@ async function closeup(d) {
       text(c, s, 22 + 169 * i, 683, 15.2, 500, 'white', i === 0 ? 'left' : i === 4 ? 'right' : 'center'),
     );
   } else {
+    floatingKey(c, 11, 641, 698, 52);
     ['无火烧云', ...levels].forEach((s, i) => {
       c.fillStyle = ['#204153', '#ffebb0', '#ffd34d', '#ff9d29', '#ee542a', '#ad1516'][i];
       c.fillRect(22 + i * 113, 654, 111, 9);

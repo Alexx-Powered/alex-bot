@@ -10,7 +10,7 @@ Chart.register(...registerables);
 const FONT = CHINESE_FONT;
 const WIDTH = 1200, HEIGHT = 2250;
 const FORECAST_HOURS = 48;
-const COLORS = { ink: '#17263c', muted: '#596b82', faint: '#e6edf5' };
+const COLORS = { ink: '#142a32', muted: '#586e6b', faint: '#e3ebe6' };
 const SERIES_COLORS = ['#2563eb', '#db721e'];
 const finite = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max ? value : null;
 const number = value => value === null ? '缺数据' : String(Math.round(value * 10) / 10);
@@ -280,7 +280,7 @@ function missingProbabilityPlugin() {
 }
 
 /** Fixed, local rendering only; this module performs no fetching or sending. */
-export function renderWeatherChart(input) {
+export function renderWeatherChart(input, {morning=false}={}) {
   const model = prepareWeatherChart(input);
   const { weatherSeries, airSeries } = model;
   const gefs = input.air?.source?.model === 'gefs_aerosols';
@@ -302,17 +302,20 @@ export function renderWeatherChart(input) {
       ctx.translate(0,compact-height);
     }
   }
-  ctx.fillStyle = '#f1f5fa'; ctx.fillRect(0, 0, WIDTH, HEIGHT);
-  write(ctx, '亚历克斯 · 天气', 48, 49, 24, '#38627a', 'bold');
-  fitText(ctx, `${model.places.map(place => shortLabel(ctx, place.name, 200, 30)).join(' / ')}天气`, 48, 107, 255, 44, COLORS.ink, 'bold');
-  write(ctx, '两日风速 · ECMWF / Open-Meteo', 340, 45, 19, '#718198');
-  for (let day = 0; day < 2; day++) {
-    const wind = model.places.map((place, i) => `${model.cities.length > 1 ? place.name + ' ' : ''}${input.weather[i]?.windBrief?.[day] ?? '风速缺数据'}`).join(' / ');
-    fitText(ctx, `${model.dayLabels[day]}  ${wind}`, 340, 80 + day * 34, 540, 22, COLORS.muted);
+  ctx.fillStyle='#f4f6f3';ctx.fillRect(0,0,WIDTH,HEIGHT);
+  const simulated=input.weather.some(item=>item?.simulated);
+  const label=morning?'早安日报':model.cities.length>1?'双城天气':'天气日报';
+  write(ctx,'亚历克斯  ·  '+label+(simulated?'   /   模拟预览':''),48,44,24,'#526c68','bold');
+  write(ctx,`${model.date.slice(5).replace('-','.')} — ${model.nextDate.slice(5).replace('-','.')}   ·   北京时间  /  UTC+8`,1152,44,23,COLORS.muted,'normal','right');
+  const sky=ctx.createLinearGradient(40,65,1160,176);
+  sky.addColorStop(0,'#0d2130');sky.addColorStop(1,'#145257');
+  ctx.fillStyle=sky;ctx.beginPath();ctx.roundRect(40,65,1120,108,26);ctx.fill();
+  fitText(ctx,model.places.map(p=>shortLabel(ctx,p.name,175,35)).join('  /  '),69,117,423,39,'#ffffff','bold');
+  fitText(ctx,`${model.dayLabels[0]} 00:00 → ${model.dayLabels[1]} 24:00  ·  48 小时`,70,150,408,21,'#c0d8d7');
+  for(let day=0;day<2;day++){
+    const wind=model.places.map((p,i)=>(model.cities.length>1?shortLabel(ctx,p.name,105,21)+' ':'')+(input.weather[i]?.windBrief?.[day]??'风速缺数据')).join('  /  ');
+    fitText(ctx,model.dayLabels[day]+'   '+wind,1129,108+day*38,590,22,'#e0f6f0','normal','right');
   }
-  write(ctx, `${model.date.slice(5).replace('-', '.')}–${model.nextDate.slice(5).replace('-', '.')}`, 1152, 102, 32, COLORS.ink, 'bold', 'right');
-  write(ctx, `${model.dayLabels[0]} 00:00 → ${model.dayLabels[1]} 24:00 · 48 小时`, 48, 154, 23, COLORS.muted);
-  write(ctx, '模型预报 · 北京时间 UTC+8', 1152, 154, 23, COLORS.muted, 'normal', 'right');
 
   section(190, 460, '01  温度', 'ECMWF IFS / Open-Meteo',temperatures,input.weatherUnavailable,()=>{
     temperatureLegend(ctx, weatherSeries);

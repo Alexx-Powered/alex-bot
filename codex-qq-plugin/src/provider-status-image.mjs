@@ -2,7 +2,8 @@
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createCanvas, loadImage} from '@napi-rs/canvas';
-import {WEATHER_REPORT_STYLE as W} from './weather-report-image.mjs';
+import {WEATHER_REPORT_STYLE as W} from './report-card-canvas.mjs';
+import {sunrise} from './report-art.mjs';
 import {encodePngTiles} from './png-strips.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
@@ -14,11 +15,10 @@ const BASE_COLORS={...W,muted:'#63736c',heroFrom:'#f0e3d2',heroTo:'#e7d1b8',hero
 const C=BASE_COLORS;
 const dark={heroInk:'#ffffff',heroMuted:'#ffffff',mini:'#ffffff16',symbolInk:'#ffffff',symbolFill:'#ffffff18',symbolRing:'#ffffff35'};
 export const PROVIDER_BRANDS=Object.freeze({
-  openai:{...dark,heroFrom:'#191919',heroTo:'#343434',logo:'openai.png'},
-  deepseek:{...dark,heroFrom:'#415de0',heroTo:'#3149b9',logo:'deepseek.png'},
+  openai:{...dark,heroFrom:'#19292e',heroTo:'#395054',logo:'openai.png'},
+  deepseek:{...dark,heroFrom:'#163979',heroTo:'#345dd3',logo:'deepseek.png'},
   gemini:{...dark,heroFrom:'#3564cf',heroTo:'#6854ba',logo:'gemini.png'},
-  claude:{heroFrom:'#e8aa8e',heroTo:'#d97757',heroInk:'#30251f',heroMuted:'#30251f',mini:'#ffffff36',
-    symbolInk:'#563420',symbolFill:'#ffffff3b',symbolRing:'#70472b30',logo:'claude.svg'},
+  claude:{...dark,heroFrom:'#883e2b',heroTo:'#a54e33',logo:'claude.svg'},
   kimi:{...dark,heroFrom:'#0a0d10',heroTo:'#20282e',logo:'kimi.png',logoFit:'cover'},
 });
 const states={
@@ -63,7 +63,7 @@ function check(c,x,y,r,color,width){c.save();c.strokeStyle=color;c.lineWidth=wid
 function alertMark(c,x,y,r,color,width){c.save();c.strokeStyle=color;c.lineWidth=width;c.lineCap='round';c.beginPath();c.moveTo(x,y-r*.45);c.lineTo(x,y+r*.08);c.stroke();c.fillStyle=color;c.beginPath();c.arc(x,y+r*.42,width*.55,0,Math.PI*2);c.fill();c.restore();}
 function layout(c,m){
   const rows=m.rows.map(row=>{const lines=wrap(c,row.label,13.1,260,500);return{row,lines,height:Math.max(46,22+lines.length*19)};});
-  const service={top:368,rows,height:60+rows.reduce((sum,row)=>sum+row.height,0)};let y=service.top+service.height;
+  const service={rows,height:60+rows.reduce((sum,row)=>sum+row.height,0)};let y=221;
   const incidents=[...(m.incidents||[]),...(m.notice?[m.notice]:[])].map(incident=>{
     y+=18;const top=y;
     const titleLines=wrap(c,incident.title,18,352,650);
@@ -75,44 +75,33 @@ function layout(c,m){
     });
     const height=cursor+51;y=top+height;return{incident,top,height,titleLines,fields,divider:cursor-1};
   });
+  service.top=y+18;y=service.top+service.height;
   return{service,incidents,footer:y+26,height:y+92+(m.scopeNote?20:0)};
 }
 function draw(c,m,l,brand,logo){
   const C={...BASE_COLORS,...brand};
   c.fillStyle=C.background;c.fillRect(0,0,W.width,l.height);
-  txt(c,'亚历克斯 · 服务状态',20,30,10.5,C.muted);
+  sunrise(c,21,15,21);
+  txt(c,'亚历克斯   /   服务状态',50,31,12,C.muted,600);
   txt(c,m.checkedAt.slice(0,10).replaceAll('-','.'),420,30,9.7,C.muted,500,{align:'right',mono:true});
   txt(c,m.title,20,78,32,C.ink,750);
   const history=m.mode==='historical';
   txt(c,history?'历史回放 · 非当前状态':'官方服务状态',20,104,12,history?'#81571e':C.muted,history?600:400);
-  if(brand.logoFit==='cover'){
-    // Fill the existing rounded frame; trim the source's thin square border.
-    const side=Math.min(logo.width,logo.height)-2;
-    c.save();c.beginPath();c.roundRect(356,49,64,64,19);c.clip();
-    c.drawImage(logo,(logo.width-side)/2,(logo.height-side)/2,side,side,356,49,64,64);c.restore();
-  }else{
-    box(c,356,49,64,64,'#ffffff',19);
-    const ratio=Math.min(52/logo.width,52/logo.height);
-    c.drawImage(logo,388-logo.width*ratio/2,81-logo.height*ratio/2,logo.width*ratio,logo.height*ratio);
-  }
-  const top=136,gradient=c.createLinearGradient(20,top,420,top+212);
+  const top=118,gradient=c.createLinearGradient(20,top,420,top+96);
   gradient.addColorStop(0,C.heroFrom);gradient.addColorStop(1,C.heroTo);
-  c.save();c.shadowColor='#53432d12';c.shadowBlur=18;c.shadowOffsetY=6;box(c,20,top,400,212,gradient,24);c.restore();
-  txt(c,'整体状态',40,top+31,12,C.heroMuted);
-  txt(c,m.statusTitle,40,top+80,m.statusTitle.length>5?30:34,C.heroInk,700,{maxWidth:264});
-  txt(c,m.summary,40,top+108,11.5,C.heroMuted,400,{maxWidth:360});
-  const normal=m.overall==='operational';
-  c.save();c.strokeStyle=C.symbolRing;c.lineWidth=1;c.beginPath();c.arc(354,top+67,43,0,Math.PI*2);c.stroke();
-  c.fillStyle=C.symbolFill;c.beginPath();c.arc(354,top+67,32,0,Math.PI*2);c.fill();c.restore();
-  if(normal)check(c,354,top+67,32,C.symbolInk,4.5);else alertMark(c,354,top+67,29,C.symbolInk,4.5);
-  box(c,40,top+133,170,59,C.mini,13);box(c,222,top+133,178,59,C.mini,13);
-  txt(c,'进行中事件',52,top+155,10,C.heroMuted);
-  txt(c,String(m.incidentCount),52,top+180,18,C.heroInk,600,{mono:true});
-  txt(c,history?'回放时间 · 北京时间':'检查时间 · 北京时间',234,top+155,10,C.heroMuted);
-  txt(c,m.checkedAt.slice(11,19),234,top+180,15,C.heroInk,500,{mono:true});
+  box(c,20,top,400,103,gradient,18);
+  const clock=m.checkedAt.slice(11,19)+'  北京时间';
+  txt(c,(history?'回放':'检查')+'  /  '+clock,38,top+22,11,C.heroMuted,500);
+  txt(c,m.statusTitle,36,top+58,29,C.heroInk,700,{maxWidth:263});
+  txt(c,m.incidentCount+' 起事件   ·   '+m.summary,38,top+85,12,C.heroMuted,500,{maxWidth:266});
+  box(c,325,top+15,73,73,'#ffffff',17);
+  c.save();c.beginPath();c.roundRect(325,top+15,73,73,17);c.clip();
+  const fit=brand.logoFit==='cover'?75:56;
+  const ratio=fit/Math.max(logo.width,logo.height);
+  c.drawImage(logo,361.5-logo.width*ratio/2,top+51.5-logo.height*ratio/2,logo.width*ratio,logo.height*ratio);c.restore();
 
   const s=l.service;box(c,20,s.top,400,s.height,'#ffffff',18,C.border);
-  txt(c,'01',36,s.top+31,11,'#2b7a78',500,{mono:true});txt(c,'服务概览',60,s.top+33,17,C.ink,700);
+  txt(c,String(l.incidents.length+1).padStart(2,'0'),36,s.top+31,11,'#2b7a78',500,{mono:true});txt(c,'服务概览',60,s.top+33,17,C.ink,700);
   txt(c,m.listLabel,404,s.top+31,9.5,C.muted,400,{align:'right'});
   let rowTop=s.top+58;
   s.rows.forEach(({row,lines,height},i)=>{
@@ -128,7 +117,7 @@ function draw(c,m,l,brand,logo){
   });
   l.incidents.forEach(({incident:i,top:t,height,titleLines,fields,divider},index)=>{
     box(c,20,t,400,height,C.redFill,18,C.redBorder);
-    txt(c,String(index+2).padStart(2,'0'),36,t+31,11,C.red,500,{mono:true});
+    txt(c,String(index+1).padStart(2,'0'),36,t+31,11,C.red,500,{mono:true});
     txt(c,'故障详情',60,t+33,17,C.redInk,700);
     const phase=phases[i.phase]||'阶段未公布';
     const pw=Math.max(68,phase.length*10.5+22);box(c,404-pw,t+15,pw,26,C.redPill,13);

@@ -33,7 +33,7 @@ MUTED = "#afc0d9"
 TEAL = "#83e2cd"
 CONDITION_COLORS = (TEAL, "#f5cf8f", "#ffa7a5")
 LIGHT = "#31445e"
-BG = "#0b1529"
+BG = "#0a1b2b"
 WHITE = "#ffffff"
 MONO = Path(__file__).resolve().parents[1] / "public/weather-report/GeistMono.ttf"
 # Approximate SQM ranges, not a visual Bortle observation.
@@ -388,7 +388,7 @@ def overview(c, report):
     best = report["best"]
     start, _, end = map(minute, report["night"])
     name = report["place"]["name"].split("·")
-    c.tx(18, 22, "亚历克斯  /  观星天气", 12, MUTED, True)
+    c.tx(18, 22, "亚历克斯  /  观星指数", 12, MUTED, True)
     c.tx(
         502,
         22,
@@ -413,13 +413,13 @@ def overview(c, report):
     top = 114
     sky_art(c, top)
     soft = "#c1d2ea"
-    c.tx(35, top + 27, "综合评分", 13, soft, True)
+    c.tx(35, top + 27, "整夜评分", 13, soft, True)
     c.tx(
         31,
         top + 70,
         score if score is not None else "—",
         54,
-        "#ffe0a2",
+        "#ffd48c",
         True,
         limit=72,
         mono=score is not None,
@@ -802,7 +802,7 @@ def details(c, top, report, conditions):
         note = "云层可能中断连续观测，优先选择少云时段。"
     else:
         note = "留意月光和目标方向的遮挡。"
-    c.card(top, h, "03", "观测建议", "")
+    c.card(top, h, "04", "观测条件", "前半夜与后半夜对比")
     c.tx(34, top + 60, note, 13.5, INK, True, limit=451)
     y0 = top + 80
     for (heading, first, second), rows in sections:
@@ -826,7 +826,7 @@ def details(c, top, report, conditions):
 
 
 def light_card(c, top, mag):
-    c.card(top, 166, "04", "光污染", "独立参考  ·  不计分")
+    c.card(top, 166, "03", "光污染", "独立参考  ·  不计分")
     reading = pollution(mag)
     if reading is None:
         c.tx(35, top + 88, "暂无本地夜空亮度模型数据", 15, MUTED)
@@ -854,8 +854,8 @@ def render(report, clouds=None):
         overview(c, report)
         y = timeline(c, 289, report)
         y = cloud_card(c, y, report, clouds)
-        y = details(c, y, report, conditions)
         y = light_card(c, y, report["light"])
+        y = details(c, y, report, conditions)
         c.tx(18, y + 8, "天气评分未计月光  ·  云图为时段平均", 11.5, MUTED, limit=278)
         c.tx(
             502, y + 8, f"{report['issued']:%m-%d %H:%M} 生成", 11.5, MUTED, False, "rm"

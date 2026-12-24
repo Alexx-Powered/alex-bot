@@ -188,7 +188,7 @@ test('a red bulletin includes the outdoor warning, while its lifting has the sta
   assert.equal(lifted.buffer.readUInt32BE(20),standard.buffer.readUInt32BE(20));
   assert.ok(red.buffer.readUInt32BE(20)>lifted.buffer.readUInt32BE(20));
 });
-test('a cancellation names the warning and turns light green only once effective',async()=>{
+test('a cancellation names the warning and turns deep green only once effective',async()=>{
   async function header(fields){
     const card=await renderWeatherAlert({...warning(),...fields});
     const image=await loadImage(card.buffer);
@@ -199,7 +199,9 @@ test('a cancellation names the warning and turns light green only once effective
   const yellow={color:'黄色'},end={...warning(),cancelled:true,change:'解除',effective:'2026/11/08 01:00'};
   const active=await header(yellow),cleared=await header({...end,...yellow});
   assert.notDeepEqual(cleared,active);
-  assert.ok(cleared[1]>cleared[0]&&Math.min(...cleared)>185);
+  assert.ok(cleared[1]>cleared[0]+40 && cleared[1]>cleared[2] && cleared[1]<168,
+    'the effective cancellation uses the dark teal header');
+  assert.ok(active[0]>225 && active[1]>165 && active[2]<185,'yellow must retain its warm warning colour');
   assert.deepEqual(await header({...end,color:'红色'}),cleared);
   assert.deepEqual(await header({...end,...yellow,effective:'2026-11-08T02:00:00+08:00'}),active);
   assert.deepEqual(weatherAlertHeading({...end,...yellow}),{title:'大风预警解除',label:'大风黄色预警：',cleared:true});

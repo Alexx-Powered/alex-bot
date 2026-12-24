@@ -1,6 +1,8 @@
-import {createCanvas} from '@napi-rs/canvas';
+import {createCanvas,loadImage} from '@napi-rs/canvas';
+import {fileURLToPath} from 'node:url';
+const mascot=await loadImage(fileURLToPath(new URL('../public/logo.png',import.meta.url)));
 import {encodePngTiles} from './png-strips.mjs';
-import {text,rect,FONT,WEATHER_REPORT_STYLE as S,CLAUDE_CARD as C} from './report-card-canvas.mjs';
+import {text,rect,FONT,WEATHER_REPORT_STYLE as S} from './report-card-canvas.mjs';
 
 // Use the classroom card palette for both the label and the time range.
 const grades={
@@ -34,7 +36,7 @@ function layout(data){
   const measure=createCanvas(1,1).getContext('2d');
   const groups=[data.small,data.other].filter(rows=>rows.length);
   const count=data.small.length+data.other.length;
-  const notice=data.best?[]:wrap(measure,data.overview.notice,670,28,480);
+  const notice=data.best?[]:wrap(measure,data.overview.notice,512,28,480);
   const top=494+Math.max(0,notice.length-3)*40;
   const tableH=284+groups.length*58+count*rowPitch+124;
   const mainTop=top+tableH+gap,mainHeight=108+rowPitch*data.reference.length+9;
@@ -66,6 +68,7 @@ function layout(data){
   return {groups,count,notice,top,tableH,mainTop,mainHeight,refTop,sections,bottom,refH,timeOffsets,H:bottom+146};
 }
 
+const C={heroFrom:'#74392f',heroTo:'#cf7d48',heroInk:'#fffaf3',heroMuted:'#ffe4ce',mini:'#4d1e2270'};
 const F='#c8eadb',FI='#125e4c',TEAL='#237672',gray='#677974',light='#e0e8e3',soft='#f0f6f3';
 function draw(c,data,layout,from,to){
   const {groups,count,notice,top,tableH,mainTop,mainHeight,refTop,sections,bottom,refH,timeOffsets,H}=layout;
@@ -82,8 +85,9 @@ function draw(c,data,layout,from,to){
   };
   // Weather masthead, full-width summary, same left/right bounds as the production board.
   if(from<top){
-  t(data.demo?'亚历克斯  ·  自习日报  /  示例数据':'亚历克斯  ·  自习日报',48,62,28,S.muted,520);
-  t('三号楼自习指南',43,154,74,S.ink,750);
+  c.save(); c.beginPath();c.roundRect(41,36,126,126,30);c.clip();c.drawImage(mascot,41,36,126,126);c.restore();
+  t(data.demo?'亚历克斯  ·  自习日报  /  示例数据':'亚历克斯  ·  自习日报',194,62,28,S.muted,520);
+  t('三号楼自习指南',190,154,74,S.ink,750);
   t('北航学院路校区',1752,63,28,S.muted,470,{align:'right'});
   mono(data.date.replaceAll('-','.'),1562,147,50,S.ink,565,'right');
   t(data.weekday,1752,146,43,S.ink,650,{align:'right'});
@@ -91,6 +95,24 @@ function draw(c,data,layout,from,to){
   hero.addColorStop(0,C.heroFrom);hero.addColorStop(1,C.heroTo);
   c.save();c.shadowColor='#60332323';c.shadowBlur=24;c.shadowOffsetY=9;
   box(40,199,1720,top-230,hero,46);c.restore();
+  // Leave both text columns intact. The clock tower sits in their gutter.
+  c.save();c.beginPath();c.roundRect(40,199,1720,top-230,46);c.clip();
+  c.translate(786,top-31);
+  const disk=(x,y,r,bg)=>{c.fillStyle=bg;c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();};
+  const glow=c.createRadialGradient(21,-138,5,21,-138,246);
+  glow.addColorStop(0,'#ffd48bcd');glow.addColorStop(1,'#f59c5500');c.fillStyle=glow;c.fillRect(-254,-400,560,420);
+  disk(32,-156,73,'#ffdc9f');
+  for(let i=-3;i<=3;i++){
+    box(i*60-30,-78,60,80,'#864637',0);
+    for(const dy of [-58,-27])for(const dx of [-22,2])box(i*60+dx,dy,11,19,'#f3b985',1);
+  }
+  box(-73,-130,146,145,'#743628',0);box(-81,-136,162,10,'#ffc190',1);
+  for(let i=-3;i<=3;i++)box(i*19-5,-113,10,126,'#b97451',1);
+  box(-38,-209,76,73,'#884032',0);box(-44,-212,88,8,'#5d322d',1);
+  disk(0,-170,24,'#ffedbf');
+  c.beginPath();c.moveTo(-12,-177);c.lineTo(0,-170);c.lineTo(0,-186);c.strokeStyle='#71352b';c.lineWidth=4;c.stroke();
+  for(let i=-5;i<=5;i++){if(!i)continue;disk(i*33,-9,18+Math.abs(i%3)*5,'#592b28');}
+  c.restore();
   const best=data.best;
   if(best){
     t('全天免换座  ·  首选教室',86,262,30,C.heroMuted,510);
@@ -99,17 +121,17 @@ function draw(c,data,layout,from,to){
     mono(best.usable_from+' — '+best.usable_until,87,420,31,C.heroInk,480);
     t(best.window.split('·').at(-1).trim(),398,419,28,C.heroInk,470);
   }else{
-    t(data.overview.headline,86,273,43,C.heroInk,700,{maxWidth:665});
+    t(data.overview.headline,86,273,43,C.heroInk,700,{maxWidth:515});
     notice.forEach((line,i)=>t(line,86,327+40*i,28,C.heroInk,480));
   }
   const stats=[['纳入规划',count+' 间'],['全天无课',data.allDayCount+' 间'],['待确认',data.unknown+' 节']];
   stats.forEach(([k,v],i)=>{
-   const x=801+i*311;
-   box(x,244,288,115,C.mini,24);
+   const x=976+i*252;
+   box(x,244,233,115,C.mini,24);
    t(k,x+25,286,26,C.heroMuted,500);
    mono(v,x+25,335,35,C.heroInk,620);
   });
-  t('整段可用的小教室优先，实际开放和座位以现场为准。',805,420,27,C.heroInk,460);
+  t('整段可用的小教室优先，实际开放和座位以现场为准。',975,420,26,C.heroInk,460,{maxWidth:724});
   }
   // Existing 14-cell grid, including the two 12 px session breaks.
   panel(lx,top,lw,tableH,'01','教室空闲信息','每格一节课');

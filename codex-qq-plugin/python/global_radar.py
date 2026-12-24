@@ -169,21 +169,30 @@ def map_image(place,frame,private,fetch=request):
 def render(place,map_view,covered,frame):
     from render_fonts import font_path
     def font(size,bold=False):return ImageFont.truetype(font_path(bold),size)
-    image=Image.new('RGB',(1080,1370),'#eef3f9');draw=ImageDraw.Draw(image)
-    title=place['name']+' · 全球雷达'
-    while draw.textlength(title,font=font(38,True))>990 and len(title)>15:title=title[:-8]+'…'
-    draw.text((28,22),title,font=font(38,True),fill='#1c334e')
-    stamp=datetime.fromtimestamp(frame['time'],TZ).strftime('%m-%d %H:%M')
-    draw.text((30,76),'最新拼图帧 '+stamp+'  北京时间',font=font(24),fill='#536b84')
-    draw.text((30,110),'全球雷达实况拼图' if covered else '目标位置暂无雷达覆盖 · 灰纹为缺测',font=font(24),fill='#536b84' if covered else '#986023')
-    image.paste(map_view,(28,158))
+    image=Image.new('RGB',(1080,1370),'#0b2330');draw=ImageDraw.Draw(image)
+    title=place['name']
+    size=50
+    while size>26 and draw.textlength(title,font=font(size,True))>695:size-=1
+    while draw.textlength(title,font=font(size,True))>695:title=title[:-2]+'…'
+    stamp=datetime.fromtimestamp(frame['time'],TZ)
+    draw.text((33,37),'全球雷达   /   实况拼图',font=font(25,True),fill='#95ead6',anchor='lm')
+    draw.text((30,101),title,font=font(size,True),fill='white',anchor='lm')
+    draw.text((1044,37),'北京时间    '+stamp.strftime('%m.%d'),font=font(23),fill='#c4dce2',anchor='rm')
+    draw.text((1044,101),stamp.strftime('%H:%M'),font=font(52,True),fill='white',anchor='rm')
+    with Image.new('L',map_view.size) as mask:
+        ImageDraw.Draw(mask).rounded_rectangle((0,0,map_view.width-1,map_view.height-1),radius=28,fill=255)
+        image.paste(map_view,(28,158),mask)
     labels=[(15,'#88ddee'),(20,'#00a3e0'),(30,'#005588'),(35,'#ffee00'),(40,'#ffaa00'),(45,'#ff4400')]
-    draw.text((30,1200),'回波强度 dBZ',font=font(23),fill='#435973')
+    draw.text((30,1229),'回波强度  dBZ',font=font(24,True),fill='white',anchor='lm')
     for i,(value,color) in enumerate(labels):
-        x=245+i*103;draw.rectangle((x,1203,x+92,1219),fill=color);draw.text((x+25,1227),str(value),font=font(20),fill='#536b84')
-    draw.text((30,1265),'灰纹：无雷达覆盖   ·   圆点：查询位置' if not place['world'] else '灰纹：无雷达覆盖',font=font(23),fill='#536b84')
-    draw.text((30,1301),'雷达 RainViewer · https://www.rainviewer.com/',font=font(22),fill='#536b84')
-    draw.text((30,1336),'海岸线 Natural Earth · 行政中心见项目底图来源',font=font(20),fill='#536b84')
+        x=234+i*97
+        draw.rounded_rectangle((x,1205,x+90,1220),3,fill=color)
+        draw.text((x+45,1233),str(value),font=font(21),fill='#e5f4f4',anchor='mt')
+    draw.text((1047,1230),'灰纹为缺测' if covered else '目标暂无覆盖',font=font(22,True),fill='#c2e2ec' if covered else '#ffca7a',anchor='rm')
+    draw.line((30,1270,1050,1270),fill='#39505c',width=2)
+    draw.text((30,1284),'雷达  RainViewer  ·  https://www.rainviewer.com/',font=font(23),fill='white')
+    if not place['world']:draw.text((1048,1285),'圆点为查询位置',font=font(22),fill='#c4dce2',anchor='ra')
+    draw.text((30,1329),'海岸线 Natural Earth · 行政中心见项目底图来源',font=font(20),fill='#b8ceda')
     output=io.BytesIO();image.save(output,format='PNG',optimize=True)
     if output.tell()>4_500_000:raise RadarFailure('GLOBAL_RADAR_IMAGE_TOO_LARGE')
     return output.getvalue()

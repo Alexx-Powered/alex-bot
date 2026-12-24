@@ -1,4 +1,5 @@
 import {createCanvas,loadImage} from '@napi-rs/canvas';
+import {sunrise,foothills} from './report-art.mjs';
 import {fileURLToPath} from 'node:url';
 import {CHINESE_FONT} from './render-fonts.mjs';
 import {temperatureColor,temperatureTextColor} from './chart-colors.mjs';
@@ -81,14 +82,14 @@ async function draw(v){
   function rect(x,y,w,h,fill=P.white,r=24,stroke){if(h<=0)return;c.beginPath();c.roundRect(x,y,w,h,Math.min(r,h/2));c.fillStyle=fill;c.fill();if(stroke){c.strokeStyle=stroke;c.lineWidth=1.2;c.stroke();}}
   function line(x1,y1,x2,y2,color=P.border,width=1,dash=[]){c.save();c.beginPath();c.moveTo(x1,y1);c.lineTo(x2,y2);c.strokeStyle=color;c.lineWidth=width;c.setLineDash(dash);c.stroke();c.restore();}
   const lines=(ss,x,y,size=18,color=P.muted,gap=25,width=W-100)=>ss.forEach((s,i)=>text(s,x,y+i*gap,size,color,400,width));
-  text('亚历克斯 · 徒步简报',28,42,18,P.muted,500);
+  sunrise(c,29,15,32);text('亚历克斯   /   徒步天气',75,41,19,P.muted,550);
   const heading=v.topic+(v.variant?' · '+v.variant:'');
   const titleSize=wrapped(heading,W-160,44).length>1?24:44;
   const title=wrapped(heading,W-160,titleSize);lines(title,28,title.length>1?80:105,titleSize,P.ink,30,W-160);
   const logo=await loadImage(fileURLToPath(new URL('../public/logo.png',import.meta.url)));c.drawImage(logo,W-110,65,70,70);
   if(!v.days.length){rect(28,166,W-56,H-206);lines(wrapped(v.message||'路线资料待补充',W-110,25),55,218,25,P.ink,38,W-110);return finish();}
   text(`${N} 个徒步日 · ${v.start} 起 · 往返交通另计`,30,137,20,P.muted);
-  const g=c.createLinearGradient(28,164,W-28,272);g.addColorStop(0,'#0d2130');g.addColorStop(1,'#145257');rect(28,160,W-56,116,g,27);
+  foothills(c,28,160,W-56,116);
   const wet=v.days.filter(d=>Number.isFinite(d.stats.precip)).sort((a,b)=>b.stats.precip-a.stats.precip)[0];
   const tents=v.nights.filter(n=>n.kind==='tent'),low=tents.every(n=>n.low!==null)&&tents.length?Math.min(...tents.map(n=>n.low)):null;
   const innOnly=!tents.length&&v.nights.length>=N-1&&v.nights.every(n=>n.kind==='inn');
@@ -96,7 +97,7 @@ async function draw(v){
   text(summary,52,206,32,'#f7fbf9',700);
   const detail=low!==null?`露营夜间最低约 ${number(low)}°C；睡袋建议见下方。`:tents.length?'营地夜间预报不完整，暂不推算全程睡袋温标。':innOnly?'住店方案已列出，出发前确认房态与接驳。':'住宿方式待核；不把营地名称当作已确认的床位。';
   text(detail,52,247,20,'#d9e8e3',450,W-104);
-  rect(28,292,W-56,routeH,'#e8efeb',22);
+  rect(28,292,W-56,routeH,P.white,22,P.border);
   v.days.forEach((d,i)=>{const x=left+i*CW;if(i)line(x-18,309,x-18,292+routeH-16,'#cad9d0');text(`D${i+1}  ${d.date.slice(5).replace('-','/')}`,x,324,22,P.teal,650,CW-20);lines(routeLines[i],x,359,17,P.muted,24,CW-28);lines(referenceLines[i],x,359+routeLines[i].length*24,17,P.teal,24,CW-28);text((d.distance?'约 '+number(d.distance)+' km · ':'')+'阵风 '+dayUnit(d,'gust',' m/s'),x,292+routeH-18,17,P.muted,500,CW-20);});
   function card(y,h,title,index,subtitle){rect(28,y,W-56,h,P.white,24,P.border);text(index,50,y+42,16,P.teal,600,32);text(title,88,y+44,25,P.ink,650,410);text(subtitle,W-52,y+42,16,P.muted,400,W/2,'right');}
   const tx=i=>left+i*(right-left)/(24*N);

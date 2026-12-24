@@ -115,7 +115,7 @@ def shade(image, compact):
         [0, 40, 56, 65, 82, 464, 490, 515, 542, 640]
         if compact
         else [0, 45, 72, 95, 123, 464, 490, 515, 542, 640],
-        [253, 231, 193, 45, 0, 0, 50, 190, 249, 255],
+        [216, 190, 132, 40, 0, 0, 32, 96, 125, 178],
     )
     with (
         Image.fromarray(values.astype("uint8")[:, None]) as stripe,
@@ -172,22 +172,29 @@ def cartouche(image, p, focus, point, view, compact=False):
     length = distance / km_px
     draw.line(
         [
-            (24 * R, 510 * R),
-            (24 * R, 515 * R),
-            ((24 + length) * R, 515 * R),
-            ((24 + length) * R, 510 * R),
+            (24 * R, 498 * R),
+            (24 * R, 503 * R),
+            ((24 + length) * R, 503 * R),
+            ((24 + length) * R, 498 * R),
         ],
         fill="#e0ecf8",
         width=4,
     )
-    text(draw, 32 + length, 511, f"{distance} km", 11.7, True, stroke=0.9)
-    text(draw, 615, 511, "北 ↑", 12, True, "#e0ecf8", "rm", stroke=0.9)
+    text(draw, 32 + length, 499, f"{distance} km", 11.7, True, stroke=0.9)
+    text(draw, 615, 499, "北 ↑", 12, True, "#e0ecf8", "rm", stroke=0.9)
     return draw
 
 
 def legend(image, draw, point):
     np = numpy_module()
     x, y, w = 25, 553, 590
+    # Keep the original raster and centre marker. Float the scale above them.
+    with Image.new("RGBA", (N, 82 * R)) as key:
+        ImageDraw.Draw(key).rounded_rectangle(
+            (10 * R, 0, 630 * R, 81 * R), radius=15 * R,
+            fill=(7, 22, 38, 170), outline=(211, 237, 255, 82), width=2,
+        )
+        image.paste(key, (0, 513 * R), key)
     text(draw, 24, 534, "暗", 15, True)
     text(draw, 616, 534, "亮", 15, True, anchor="rm")
     text(
@@ -223,9 +230,9 @@ def legend(image, draw, point):
     for i, v in enumerate(KNOTS):
         text(draw, x + w * i / (len(KNOTS) - 1), 579, str(v), 13, True, anchor="mm")
     draw.line([(24 * R, 599 * R), (616 * R, 599 * R)], fill="#2c4058", width=2)
-    text(draw, 24, 618, f"{YEAR}  ·  David Lorenz  /  EOG VIIRS", 12.3, ink="#b5cbe1")
+    text(draw, 24, 618, f"{YEAR}  ·  David Lorenz  /  EOG VIIRS", 12.3, ink="#ebf2fc", stroke=0.65)
     text(
-        draw, 616, 618, "约 1 公里网格  ·  年度模型估算", 12, ink="#b5cbe1", anchor="rm"
+        draw, 616, 618, "约 1 公里网格  ·  年度模型估算", 12, ink="#ebf2fc", stroke=0.65, anchor="rm"
     )
 
 

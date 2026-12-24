@@ -43,19 +43,11 @@ async function loadOutdoorGlyph(index) {
   await releaseOutdoorGlyph(glyph);
   return gold;
 }
-const conditionIcons=Object.fromEntries(await Promise.all(
-  ['sunny','partly-cloudy','overcast','light-rain','heavy-rain','thunderstorm','snow','fog'].map(async key=>{
-    let svg=readFileSync(assets(`conditions/${key}.svg`),'utf8');
-    // One supplied SVG lacks a viewBox. Add its original 84x84 viewport before high-DPI rasterization.
-    if(!/<svg\b[^>]*\bviewBox=/u.test(svg))svg=svg.replace('<svg ','<svg viewBox="0 0 84 84" ');
-    const icon=new Image(Math.ceil(76*S.scale),Math.ceil(76*S.scale));icon.src=Buffer.from(svg);await icon.decode();
-    return [key,icon];
-  })
-));
+import {conditionKeys,drawCondition} from './weather-symbols.mjs';
 /** Rendering accepts only the already-classified summary for this report's first calendar day. */
 export function weatherReportCondition(weather,date) {
   const value=weather?.weatherSummary;
-  return value?.date===date&&Object.hasOwn(conditionIcons,value.icon)&&Number.isInteger(value.code)&&
+  return value?.date===date&&conditionKeys.includes(value.icon)&&Number.isInteger(value.code)&&
     typeof value.label==='string'&&/^[\p{Script=Han}]{1,16}$/u.test(value.label)?value:null;
 }
 const number = v => typeof v === 'number' && Number.isFinite(v) ? String(Math.round(v * 10) / 10) : '—';
@@ -290,7 +282,7 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   const s = model.weatherSeries[0], air = model.airSeries, today = s.temperatureC.slice(0, 24);
   const weather = inputs.weather[0];
   const visualCrossing = weather?.source?.model==='ecmwf_2'&&weather.source.provider==='Visual Crossing';
-  const weatherSource = visualCrossing ? 'ECMWF / Visual Crossing' : weather?.source?.model === 'ecmwf_ifs' ? 'ECMWF IFS / Open-Meteo' : weather ? '来源未标注' : '未获取';
+  const weatherSource = visualCrossing ? 'ECMWF / Visual Crossing' : ['ecmwf_ifs','ecmwf_ifs025'].includes(weather?.source?.model) ? 'ECMWF IFS / Open-Meteo' : weather ? '来源未标注' : '未获取';
   const airModel = inputs.air?.source?.model;
   const airSource = airModel === 'daily_selection' ? inputs.air.source.name : airModel === 'gefs_aerosols' ? 'NOAA GEFS-Aerosols'
     : ['cams_global','cams_europe'].includes(airModel) ? 'CAMS / ECMWF' : inputs.air ? '来源未标注' : '未获取';
@@ -318,7 +310,7 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   function drawReport(c) {
   c.fillStyle = S.background; c.fillRect(0, 0, S.width, height);
   // Oversized brush lettering is below every report element and clips at the canvas edge.
-  if (outdoorGlyph) c.drawImage(outdoorGlyph, 224, -29, 280, 280);
+  if (outdoorGlyph) c.drawImage(outdoorGlyph, 245, -14, 204, 204);
   text(c, morning || legacyAnalysis ? '亚历克斯 · 早安日报' : '亚历克斯 · 天气日报', 20, 31, 10.5, S.muted);
 
   text(c, `${s.name}天气`, 20, 76, 30, S.ink, 750, { maxWidth: 210 });
@@ -331,17 +323,21 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
 
   const hero = c.createLinearGradient(20, 127, 420, 419); hero.addColorStop(0, '#0d2130'); hero.addColorStop(1, '#145257');
   c.save(); c.shadowColor = '#0d2e3320'; c.shadowBlur = 24; c.shadowOffsetY = 9; rect(c, 20, 127, 400, 292, hero, 24); c.restore();
-  // Continue the same brush strokes through the card, below the opaque caption and all content.
+  // Let the calligraphy fade into the sky behind the condition illustration.
   c.save();
   c.beginPath(); c.roundRect(20, 127, 400, 292, 24); c.clip();
   c.globalAlpha = 0.18;
-  if (outdoorGlyph) c.drawImage(outdoorGlyph, 224, -29 - 31, 280, 280);
+  if (outdoorGlyph) c.drawImage(outdoorGlyph, 245, -14 - 31, 204, 204);
   c.restore();
-  rect(c, 324, 141, 76, 25, S.background, 6);
-  text(c, '户外指数', 362, 157, 10, S.muted, 500, { align: 'center' });
+  const glow=c.createRadialGradient(363,170,0,363,170,113);
+  glow.addColorStop(0,'#67b7c42b');glow.addColorStop(1,'#67b7c400');
+  rect(c,20,127,400,292,glow,24);
   text(c, `${firstDay}温度区间`, 40, 171, 12, '#b7ccc8');
   text(c, `${number(low)}° — ${number(high)}°`, 40, 211, 30, '#f7fbf9', 650, { mono: true, maxWidth: 278 });
-  if(condition)c.drawImage(conditionIcons[condition.icon],324,177,76,76);
+  if(condition){
+    drawCondition(c,condition.icon,311,142,92);
+    text(c,condition.label,357,244,11.5,'#e3f6f5',600,{align:'center',maxWidth:88});
+  }
   if(!condition)text(c,'天气类型缺数据',362,220,10,'#dcebe6',500,{align:'center',maxWidth:84});
   const rainNote = todayRain === null ? `${firstDay}降水数据不完整` : todayRain > 0 ? `${firstDay}有降水，出门记得带伞` : `${firstDay}暂无明显降水`;
   const airNote = todayPeak === null ? 'PM2.5 数据暂缺' : `PM2.5 峰值 ${number(todayPeak)} μg/m³`;

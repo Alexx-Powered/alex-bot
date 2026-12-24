@@ -60,14 +60,13 @@ def render_region_day(data,private_root,regions,*,demo=False):
     rows=day_rows(data,regions)
     if not rows:raise CampusError('CAMPUS_RENDER_FAILED')
     from math import ceil
-    count=ceil(len(rows)/2);height=650+count*50
+    count=ceil(len(rows)/2);height=1030+count*50
     if height>16000:raise CampusError('CAMPUS_RENDER_FAILED')
-    image=Image.new('RGB',(1800,height),'#f6f3ed');draw=ImageDraw.Draw(image)
+    image=Image.new('RGB',(1800,height),'#f1f4f1');draw=ImageDraw.Draw(image)
+    from campus_art import campus_header
+    y=campus_header(image,'教室空闲情况 · 全天报告',data['date']+('  /  示例数据' if demo else ''),
+                    headline=f"{len(regions)} 个区域   ·   {len(rows)} 间教室")
     fonts={size:ImageFont.truetype(font_path(),size) for size in (20,23,26,32,48)}
-    draw.rectangle((0,0,1800,145),fill='#bd704c')
-    draw.text((50,24),'教室空闲情况 · 全天报告',font=fonts[48],fill='white')
-    draw.text((50,93),data['date']+' / '+str(len(rows))+'间教室'+(' / 示例数据' if demo else ''),font=fonts[26],fill='white')
-    y=175
     scope='区域：'+'、'.join(regions)
     for offset in range(0,len(scope),60):
         draw.text((50,y),scope[offset:offset+60],font=fonts[26],fill='#40352b');y+=40
@@ -85,7 +84,9 @@ def render_region_day(data,private_root,regions,*,demo=False):
             draw.text((x,ry+3),label,font=fonts[23],fill='#40352b')
             for p in range(14):
                 color='#c6e9dc' if p+1 in row['free_periods'] else 'white'
-                draw.rounded_rectangle((x+335+p*32,ry,x+363+p*32,ry+34),radius=5,fill=color,outline='#e4ddd4')
+                draw.rounded_rectangle((x+335+p*32,ry,x+363+p*32,ry+34),radius=6,fill=color,outline='#d6e2dc')
+                if p+1 in row['free_periods']:
+                    draw.ellipse((x+345+p*32,ry+13,x+353+p*32,ry+21),fill='#226657')
     bottom=top+count*50+24
     draw.text((50,bottom),'来源：北航学院路空教室接口 / 获取时间：'+data['fetched_at'][:19].replace('T',' '),font=fonts[23],fill='#8b705d')
     draw.text((50,bottom+38),'绿色为空闲 · 白色为有课',font=fonts[23],fill='#8b705d')

@@ -30,8 +30,8 @@ class WindTests(unittest.TestCase):
         self.assertEqual(FORECAST_TICKS['wind'],(0,3,5,10,15,20,30))
         with patch('weather_video.OUTPUT_SIZE',720), patch('weather_video.map_overlay',return_value=Image.new('RGBA',(720,720))):
             with static_overlay('wind','桦皮岭',{},[0,3600]) as legend:
-                for x,rgb in [(24,(98,113,184)),(289,(103,164,54)),(554,(91,136,161))]:
-                    self.assertEqual(legend.getpixel((x,576))[:3],rgb)
+                for x,rgb in [(36,(98,113,184)),(306,(103,164,54)),(576,(91,136,161))]:
+                    self.assertEqual(legend.getpixel((x,570))[:3],rgb)
 
     def test_particles_keep_position_through_turn_at_hour_boundary(self):
         grid = np.full((4,4), 4, dtype=np.float32)
