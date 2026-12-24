@@ -105,6 +105,8 @@ class Canvas:
     def __init__(self, height):
         self.image = Image.new("RGB", xy(WIDTH, height), BG)
         self.draw = ImageDraw.Draw(self.image)
+
+    def header_stars(self):
         dots = random.Random(14)
         for _ in range(32):
             x, y = dots.uniform(300, 492), dots.uniform(42, 76)
@@ -194,6 +196,9 @@ def verdict(report):
 
 
 def overview(c, report):
+    style = night_style(report)
+    if style.label != "不宜":
+        c.header_stars()
     score = report["score"]
     best = report["best"]
     start, _, end = map(minute, report["night"])
@@ -221,7 +226,6 @@ def overview(c, report):
         224,
     )
     top = 114
-    style = night_style(report)
     draw_sky(c.image, xy(14, top, 492, 161), style, radius=18 * S)
     accent = PALETTES[style.label][-1]
     soft = "#c1d2ea"
@@ -248,10 +252,15 @@ def overview(c, report):
         c.tx(179, top + 67, window, 26, WHITE, True, limit=212, mono="次" not in window)
     else:
         c.tx(181, top + 27, "观测建议", 13, soft, True)
+        headline = {
+            "较差": "观测条件不稳定",
+            "不宜": "不建议观星",
+            "缺测": "仅供逐时参考",
+        }.get(style.label, "暂无稳定观星时段")
         c.tx(
             180,
             top + 58,
-            "暂无稳定观星时段" if score is not None else "仅供逐时参考",
+            headline,
             20,
             WHITE,
             True,
@@ -694,6 +703,7 @@ def whole_night(report, clouds):
         raise ValueError("STAR_CLOUD_MAP")
     c = Canvas(674)
     try:
+        c.header_stars()
         dusk, _, dawn = report["night"]
         name = report["place"]["name"].split("·")[-1]
         c.tx(22, 25, "亚历克斯   /   观星天气", 12, MUTED, True)
