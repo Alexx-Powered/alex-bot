@@ -1,4 +1,4 @@
-<h1 align="center"><img src="codex-qq-plugin/public/logo.png" width="56" align="middle" alt="亚历克斯机器人标志"> 亚历克斯 QQ Bot</h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/mark-dark.webp"><img src="docs/images/mark-light.webp" width="54" align="middle" alt="亚历克斯日出水波标志"></picture> 亚历克斯 QQ Bot</h1>
 
 <p align="center">在 QQ 查天气、看星空、订阅晚霞、找自习室。</p>
 <p align="center">
@@ -6,16 +6,17 @@
   <a href="#整夜云图与光污染">光污染</a> ·
   <a href="#朝晚霞预报">朝晚霞</a> ·
   <a href="#两日天气与户外指数">天气与户外</a> ·
-  <a href="#自习室与定时提醒">自习与提醒</a><br>
-  <a href="#群聊反馈">群聊反馈</a> ·
+  <a href="#动态天气">动态天气</a><br>
+  <a href="#自习室与定时提醒">自习提醒</a> ·
+  <a href="#群聊反馈">反馈</a> ·
   <a href="#控制台">控制台</a> ·
   <a href="#怎么问">指令表</a> ·
-  <a href="#在新设备上一键接入-qq-mcp">接入 QQ MCP</a>
+  <a href="#在新设备上一键接入-qq-mcp">QQ MCP</a>
 </p>
 
 ## 看看效果
 
-天气图和服务状态取自历史查询。控制台、群聊和自习课表使用演示数据。[查看素材来源](docs/public-assets.md)
+天气与服务状态为历史快照，控制台、群聊、预警和课表使用演示数据。[素材来源](docs/public-assets.md)
 
 ### 观星指数
 
@@ -24,7 +25,7 @@
 
 <p align="center">
   <img src="docs/images/stargazing-everest-summary.webp" width="49%" alt="珠峰大本营观星指数 85 分，天文夜从 20:42 至次日 07:33，末两小时为推荐时段">
-  <img src="docs/images/stargazing-shahe-summary.webp" width="49%" alt="北航沙河校区观星指数 45 分，前半夜好于后半夜，暂无稳定观星时段">
+  <img src="docs/images/stargazing-shahe-summary.webp" width="49%" alt="北航沙河校区观星指数 45 分，前半夜好于后半夜，观测条件不稳定">
 </p>
 
 2026 年 12 月 14 日的预报里，**珠峰大本营 85 分**，推荐次日 05:33–07:33。**北航沙河校区 45 分**，前半夜相对好些，但没有连续两小时达到推荐门槛。
@@ -49,7 +50,7 @@
 
 `大肥鱼 发 观星指数 珠峰大本营`
 
-周边平均云量由 25% 降至 13%。图中金线标出了推荐的两小时，底部单列光污染和波特尔参考等级。
+周边平均云量由 25% 降至 13%。图中金线标出了推荐的两小时。第 03 张卡片单列光污染和波特尔参考等级，第 04 张对比前后半夜的观测条件。
 
 <img src="docs/images/stargazing-everest.webp" width="780" alt="珠峰大本营整夜观星报告，含分时评分、前后半夜云图、阵风、视宁度、PM2.5、AOD 和光污染 2 级区">
 
@@ -63,6 +64,18 @@
 需要在线搜索地名时，机器人按高德返回顺序采用首个坐标有效的地点。这次“北航沙河校区”的第一项是北京市昌平区的**北京航空航天大学沙河校区**，完整名称出现在图首。该点周边平均云量从 37% 增至 72%。
 
 <img src="docs/images/stargazing-shahe.webp" width="780" alt="高德首项北京航空航天大学沙河校区的观星报告，后半夜周边云量增至 72%，光污染为 7 级区">
+
+</details>
+
+<details>
+<summary>再看两种夜空，昆明 77 分与北京延庆 24 分</summary>
+
+同一天，昆明前半夜周边云量只有 4%，推荐 20:00–22:00。延庆后半夜周边云量升至 83%，整夜没有稳定的观星时段。
+
+<p align="center">
+  <img src="docs/images/stargazing-kunming.webp" width="49%" align="top" alt="昆明观星指数完整图，77 分，适宜观星，推荐前半夜">
+  <img src="docs/images/stargazing-yanqing.webp" width="49%" align="top" alt="北京延庆观星指数完整图，24 分，厚云遮挡，不宜观星">
+</p>
 
 </details>
 
@@ -190,11 +203,15 @@
 </details>
 
 <details>
-<summary>展开实时气象预警设置和订阅指令</summary>
+<summary>展开实时气象预警设置和多区合并样例</summary>
 
 群里发 `大肥鱼 /开启实时预警 北京海淀`，再用 `大肥鱼 /实时预警` 查看当前会话的订阅。也可以在控制台分别设置接收群和地区。
 
 <img src="docs/images/console-alerts.webp" width="1056" alt="星空摄影社演示订阅了北京市延庆区和河北省张家口市的气象预警">
+
+城市订阅收到同一轮的多份区县预警时，会在一张图里列出。下面用**模拟预警**展示南京江宁区升级到黄色时，如何同时查看浦口区和南京市气象台的通告。
+
+<img src="docs/images/alert-nanjing.webp" width="660" alt="南京暴雨预警模拟图，江宁区由蓝色升级到黄色，合并展示本轮三份通告">
 
 </details>
 
@@ -236,12 +253,23 @@
 
 `大肥鱼 发 天气 广州` 先看两天的气温、降水、风、PM2.5 和分上午、下午计算的户外指数。展开后能按小时比较云量和降水，选择适合出门的时段。
 
-<img src="docs/images/weather-summary.webp" width="640" alt="广州天气摘要：温度范围、降水、风、湿度与户外指数">
+<img src="docs/images/weather-summary.webp" width="640" alt="广州两日天气摘要，含毛毛雨插画、温度范围、降水、风、湿度与户外评级">
 
 <details>
 <summary>展开查看完整天气图与逐小时曲线</summary>
 
 <img src="docs/images/weather.webp" width="960" alt="完整广州两日天气图，含温度、PM2.5、降水与云量曲线">
+
+</details>
+
+<details>
+<summary>展开广州早报与 48 小时空气预报</summary>
+
+同一份广州预报里，11 月 3 日的 PM2.5 峰值为 60.8 µg/m³。把时间拉长到两天，峰值出现在 11 月 4 日 23:00，为 69.2 µg/m³。
+
+<img src="docs/images/morning-guangzhou.webp" width="820" alt="广州天气早报完整图，展示当天户外时段和两日天气趋势">
+
+<img src="docs/images/air-guangzhou.webp" width="650" alt="广州 48 小时 PM2.5 完整曲线，含峰值时间和浓度分级">
 
 </details>
 
@@ -286,18 +314,101 @@
 
 路线资料有缺项时，后台会补查公开路书，并保留引用、日期和核验状态。历史路书里的开放信息和房态仍需出发前确认。
 
-### 24 / 48 小时动态预报
+### 动态天气
 
-`大肥鱼 发 动态降水 广东` 生成可在 QQ 内播放的动态气象视频，地图上显示地名、预报类型、色阶和时间轴。风力图的流迹沿风向连续移动，颜色表示风速（m/s）。云量、降水和风力优先使用 ECMWF IFS，可回退 NOAA GFS。温度使用 ECMWF IFS，PM2.5 使用 ECMWF/CAMS。可查询城市、省区、大区和部分景点、山峰、村庄或徒步路线。回看近 6 小时的卫星观测可用 `大肥鱼 发 历史云图 南京`。
+`大肥鱼 发 48h动态风力图 桦皮岭`
 
-<img src="docs/images/forecast-video.gif" width="640" alt="广东 24 小时降水预报动态预览，随时间轴播放完整视频时段">
+流线指向风吹去的方向，颜色表示离地 10 米处的风速，单位为 m/s。右上角是北京时间，底部时间轴标出当前进度。
+
+<p align="center">
+  <img src="docs/images/forecast-video.gif" width="560" alt="桦皮岭 48 小时风场动图，流线沿风向连续移动，颜色表示风速">
+</p>
 
 <details>
-<summary>展开查看清晰原帧</summary>
+<summary>展开桦皮岭风场的高清原帧</summary>
 
-<img src="docs/images/forecast-video.webp" width="1080" alt="广东降水预报视频的完整原帧，显示地市边界、水域、色阶和北京时间轴">
+<img src="docs/images/forecast-video.webp" width="1080" alt="桦皮岭 ECMWF IFS 风场完整视频帧，含地名、风速色阶、有效时间与预报来源">
 
 </details>
+
+QQ 内收到的是动态气象视频。这里用 GIF 回放六段历史样例，保留完整时段。展开各项可查看动图和 1080 × 1080 原帧。
+
+<details>
+<summary>桦皮岭 · 48 小时云量</summary>
+
+`大肥鱼 发 动态云图48h 桦皮岭`　ECMWF IFS
+
+<p align="center">
+  <img src="docs/images/forecast-cloud.gif" width="496" alt="桦皮岭48 小时云量动图，云层随时间移动，白色越亮表示云量越多">
+</p>
+
+**高清原帧**
+
+<img src="docs/images/forecast-cloud.webp" width="1080" alt="桦皮岭48 小时云量完整视频帧，含时间轴和数据来源">
+
+</details>
+
+<details>
+<summary>桦皮岭 · 48 小时降水</summary>
+
+`大肥鱼 发 48h动态降水 桦皮岭`　NOAA GFS
+
+<p align="center">
+  <img src="docs/images/forecast-rain.gif" width="512" alt="桦皮岭48 小时降水动图，逐小时降水分布与雨雪标记">
+</p>
+
+**高清原帧**
+
+<img src="docs/images/forecast-rain.webp" width="1080" alt="桦皮岭48 小时降水完整视频帧，含时间轴和数据来源">
+
+</details>
+
+<details>
+<summary>桃源仙谷 · 24 小时气温</summary>
+
+`大肥鱼 发 动态温度 桃源仙谷`　ECMWF IFS
+
+<p align="center">
+  <img src="docs/images/forecast-temp.gif" width="504" alt="桃源仙谷24 小时气温动图，昼夜气温变化和山区温度分布">
+</p>
+
+**高清原帧**
+
+<img src="docs/images/forecast-temp.webp" width="1080" alt="桃源仙谷24 小时气温完整视频帧，含时间轴和数据来源">
+
+</details>
+
+<details>
+<summary>华北 · 48 小时 PM2.5</summary>
+
+`大肥鱼 发 48h动态PM2.5 华北`　CAMS 全球
+
+<p align="center">
+  <img src="docs/images/forecast-pm.gif" width="504" alt="华北48 小时 PM2.5动图，不同地区的 PM2.5 浓度变化">
+</p>
+
+**高清原帧**
+
+<img src="docs/images/forecast-pm.webp" width="1080" alt="华北48 小时 PM2.5完整视频帧，含时间轴和数据来源">
+
+</details>
+
+<details>
+<summary>桦皮岭 · 过去 6 小时卫星云图</summary>
+
+`大肥鱼 发 历史云图 桦皮岭`　日本气象厅葵花卫星 B13 红外观测
+
+<p align="center">
+  <img src="docs/images/forecast-sat.gif" width="480" alt="桦皮岭过去 6 小时卫星云图动图，红外观测记录的云系移动过程">
+</p>
+
+**高清原帧**
+
+<img src="docs/images/forecast-sat.webp" width="1080" alt="桦皮岭过去 6 小时卫星云图完整视频帧，含时间轴和数据来源">
+
+</details>
+
+可查询城市、省区、大区和部分景点、山峰、村庄或徒步路线，例如 `大肥鱼 发 动态降水 广东`。云量、降水和风力优先使用 ECMWF IFS，可回退 NOAA GFS。温度使用 ECMWF IFS，PM2.5 使用 ECMWF/CAMS。
 
 ### AI 服务状态
 
@@ -308,9 +419,9 @@
 以下为 **2026-11-06 上午的官方状态快照**。当天 ChatGPT Work、Dots 与 Codex Web 受影响。OpenAI 已采取缓解措施，正在观察恢复情况。详见[官方事件记录](https://status.openai.com/incidents/01M6P50GPP1V98EF8MJ9SH393R)。图片不代表阅读时的实时状态。
 
 <details>
-<summary>展开 OpenAI：服务异常与处理进展</summary>
+<summary>展开 OpenAI 服务异常与处理进展</summary>
 
-<img src="docs/images/provider-openai.webp" width="800" alt="OpenAI 完整故障报告：受影响服务、错误率升高说明及修复后观察进展">
+<img src="docs/images/provider-openai.webp" width="800" alt="OpenAI 完整故障报告，含受影响服务、错误率升高说明及修复后观察进展">
 
 </details>
 
