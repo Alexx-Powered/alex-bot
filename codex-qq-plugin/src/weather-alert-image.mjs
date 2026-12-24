@@ -54,19 +54,29 @@ export function weatherAlertHeading(alert){
     const original=[alert.color,alert.previousColor].find(color=>color!=='未分色'&&Object.hasOwn(palette,color));
     return {title:`${alert.hazard}预警解除`,label:`${alert.hazard}${original||''}预警：`,cleared:true};
   }
-  const label=alert.change==='升级'&&alert.previousColor?`升级 · ${alert.previousColor} → ${alert.color}`:alert.change||'新增';
+  const label=alert.matches?.some(m=>m.cityUpdate)?'补充':
+    alert.change==='升级'&&alert.previousColor?`升级 · ${alert.previousColor} → ${alert.color}`:alert.change||'新增';
   return {title:`${alert.hazard}${alert.color==='未分色'?'':alert.color}预警`,label,cleared:false};
+}
+
+export function weatherAlertRegion(alert){
+  return [...new Set(alert.matches.map(match=>{
+    const {area}=match;
+    if(area.level==='city' && (alert.bulletins?.length>1 || match.cityUpdate || match.relation==='本地'))
+      return area.name.split('·').at(-1);
+    return match.districtName || area.name;
+  }))].join(' / ');
 }
 
 // A city card names each issuing office and its own level. The highlighted
 // change belongs to the lead issuer; it is not necessarily a citywide level.
 async function renderDistricts(alert){
-  const list=alert.bulletins,area=alert.matches[0].area;
+  const list=alert.bulletins;
   const scratch=createCanvas(1,1),m=scratch.getContext('2d');
   const width=W.width,inner=width-80;
   const {title,label}=weatherAlertHeading(alert);
   const colors=palette[alert.color]||palette.未分色;
-  const names=lines(m,area.name,25,width-48,650);
+  const names=lines(m,weatherAlertRegion(alert),25,width-48,650);
   const top=59+names.length*35;
   const lead=lines(m,alert.issuer+' · '+stamp(alert.publishedAt),13,inner);
   const hero=100+lead.length*20;
@@ -124,7 +134,7 @@ export async function renderWeatherAlert(alert){
   if(alert.bulletins?.length>1)return renderDistricts(alert);
   const measuring=createCanvas(2,2),m=measuring.getContext('2d');
   const width=W.width,inner=width-80,colors=palette[alert.color]||palette.未分色;
-  const regions=[...new Set(alert.matches.map(v=>v.districtName||v.area.name))].join(' / ');
+  const regions=weatherAlertRegion(alert);
   const regionLines=lines(m,regions,26,width-48,650);
   const {title,label,cleared}=weatherAlertHeading(alert);
   const redNotice=alert.color==='红色'&&!alert.cancelled&&alert.change!=='解除';

@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {atomicJson} from './storage.mjs';
 import {measureSpan} from './telemetry.mjs';
 import {renderWeatherAlert} from './weather-alert-image.mjs';
-import {protectsDelivery, sameWave, WeatherAlertDeliveryIndex} from './weather-alert-delivery-index.mjs';
+import {cityForecast, protectsDelivery, sameWave, WeatherAlertDeliveryIndex} from './weather-alert-delivery-index.mjs';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const validKey=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
@@ -32,7 +32,7 @@ function cityCards(jobs) {
   const groups=new Map(), batches=new Map();
   for(const job of jobs){
     const {alert,target,family}=job, [match]=alert.matches;
-    if(alert.matches.length!==1||!(match.cityOutlook||match.citySummary)||!alert.deliveryEvent?.wave)continue;
+    if(alert.matches.length!==1||!cityForecast(match)||!alert.deliveryEvent?.wave)continue;
     const key=[target.key,match.area.code,family,alert.hazard].join(':');
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(job);
@@ -176,7 +176,7 @@ export class WeatherAlertsService {
         const key=hash(target.key+':'+alert.fingerprint);
         const family=alert.deliveryEvent?.family||alert.series;
         priority.set(family,Math.max(priority.get(family)||0,alert.severity));
-        const cityRank=alert.severity>=3 || matches.some(m=>m.cityOutlook) ? alert.severity : 0;
+        const cityRank=alert.severity>=3 || matches.some(cityForecast) ? alert.severity : 0;
         jobs.push({target,alert:{...alert,matches},key,family,cityRank});
       }
       // On a cold start, consider the strongest active city bulletin first.
@@ -198,16 +198,18 @@ export class WeatherAlertsService {
             row.observation=migration.plan(j.target.key,j.alert).observation;
             migration.add(row.observation);
           }else if(row.observation && row.state!=='covered' && protectsDelivery(row)){
-            if(j.alert.deliveryEvent?.wave && !row.observation.event.wave){
+            if(j.alert.deliveryEvent?.wave && !row.observation.event.wave?.end){
               row.observation.event.wave=j.alert.deliveryEvent.wave;
             }
             // Upgrade matching old receipts in place. Never invent a scope for
             // an area this target had not subscribed to when the send occurred.
             for(const match of j.alert.matches){
               const code=match.area.code;
-              if(match.cityOutlook && Object.hasOwn(row.observation.ends,code)){
+              const outlook=cityForecast(match);
+              if(outlook && Object.hasOwn(row.observation.ends,code)){
                 row.observation.city??={};
-                row.observation.city[code]=match.cityOutlook;
+                const summary=row.observation.city[code]?.summary || match.relation==='本地';
+                row.observation.city[code]={...outlook,summary};
               }
             }
           }
@@ -239,11 +241,14 @@ export class WeatherAlertsService {
         if(!current(target))continue;
         // Claim every newly delivered bulletin atomically, before upload.
         // Context from earlier deliveries never becomes a fresh receipt.
-        if(entries.length>1){
+        if(batch.length>1){
           // Don't let a later member of this card extend its first window.
           const scope=event.matches[0].area.code;
           const end=Math.min(...entries.map(e=>e.observation.ends[scope]));
-          for(const entry of entries)entry.observation.ends[scope]=end;
+          for(const {observation} of entries){
+            observation.ends[scope]=end;
+            if(observation.city?.[scope])observation.city[scope].summary=true;
+          }
         }
         const keys=new Set(entries.map(e=>e.key));
         const cardKey=entries.length===1?entries[0].key:hash([...keys].sort().join(':'));

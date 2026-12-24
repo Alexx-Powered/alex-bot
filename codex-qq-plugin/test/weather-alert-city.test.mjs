@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {APP_ROOT, pythonExecutable} from '../src/runtime-paths.mjs';
-import {renderWeatherAlert} from '../src/weather-alert-image.mjs';
+import {renderWeatherAlert, weatherAlertHeading, weatherAlertRegion} from '../src/weather-alert-image.mjs';
 import {WeatherAlertsService} from '../src/weather-alerts.mjs';
 import {WeatherAlertDeliveryIndex} from '../src/weather-alert-delivery-index.mjs';
 
@@ -38,9 +38,9 @@ with patch.object(w,'datetime',Clock), patch('regional_air_alerts.sources',retur
             all_rows=[];previous=[]
             result.append({'ok':True,'schema':'weather.alerts.v1','alerts':[],'checkedAt':Clock.now().isoformat()})
             continue
-        head = '气象台' + (verb[0] if verb else '发布') + hazard + color + '预警'
+        head = (verb[1] if len(verb)>1 else '') + '气象台' + (verb[0] if verb else '发布') + hazard + color + '预警'
         all_rows.append(dict(id=code+'41600000_20261215'+stamp+'00',headline=head,title=head,
-                             type={'暴雪':'p0006','暴雨':'p0002','大风':'p0007','雷电':'p0009'}.get(hazard,'p0011') + ('004' if color=='蓝色' else '003'),
+                             type={'暴雪':'p0006','暴雨':'p0002','大风':'p0007','雷电':'p0009','寒潮':'p0004'}.get(hazard,'p0011') + ('004' if color=='蓝色' else '003'),
                              description=head+'：'+body,effective='2026/12/15 08:00'))
         with patch.object(w,'fetch_feed',return_value={'code':0,'data':all_rows}):
             page = w.weather_alerts.invoke({'action':'poll','codes':codes,'previous':previous})
@@ -220,7 +220,8 @@ test('wind increase, extra risk, explicit expansion, current city and direct dis
     storm('320118','0804','阵风10级。'),storm('320117','0806','阵风10级并伴冰雹。'),
     storm(city,'0808','影响范围扩大，阵风10级。')];
   const a=await fixture(t,snapshots([city],peers));
-  for(const [i,n] of [1,0,1,1,1].entries())assert.equal(await a.poll(i),n);
+  for(const [i,n] of [1,1,1,1,1].entries())assert.equal(await a.poll(i),n);
+  assert.equal(weatherAlertHeading(a.delivered[1]).label,'补充');
   assert.equal(a.delivered.at(-1).bulletins.length,5);
   const codes=[city,'320115'], b=await fixture(t,snapshots(codes,peers),codes);
   assert.equal(await b.poll(0),1);
@@ -251,4 +252,84 @@ test('a widening forecast or renewed rain opens a send, old receivers cannot mas
   for(let i=0;i<sequence.length;i++)assert.equal(await a.poll(i),1);
   assert.equal(a.delivered[2].bulletins,undefined);
   assert.deepEqual(a.delivered[3].bulletins.map(b=>b.code),['320117','320115']);
+});
+
+// Abbreviated local examples with the calendar and temperature syntax seen
+// in the December 24 Nanjing feed. No network or production destinations.
+const cold=(code,stamp,place,scope,high=9,days='15日至17日')=>[code,stamp,'寒潮','蓝色',
+  `预计${days}${scope}48小时最低气温将下降8℃到${high}℃，陆上5到7级、水面7到8级大风。`,'发布',place];
+const districts=[
+  cold('320106','0800','鼓楼区','我区各街道'),
+  cold('320115','0808','南京市江宁区','我区东山、谷里等街道'),
+  cold('320116','0812','六合区','我区竹镇、龙袍'),
+  cold('320111','0816','浦口区','我区江浦街道'),
+];
+const municipal=cold(city,'0818','南京市','全市各区大部分街道');
+const winter=snapshots([city],[...districts,municipal,
+  cold('320117','0825','溧水区','我区各街道',12),
+  cold('320118','0830','高淳区','我区各街道',9,'18日至19日')]);
+
+test('one district lead and a single city supplement survive restarts, with stronger or later outlooks preserved',async t=>{
+  const f=await fixture(t,winter);
+  for(const [i,n] of [1,1,0,0,0,1,1].entries()){
+    f.restart();
+    assert.equal(await f.poll(i),n,'poll '+i);
+  }
+  assert.deepEqual(f.delivered.slice(0,2).map(weatherAlertRegion),['南京鼓楼区','南京市']);
+  assert.equal(weatherAlertHeading(f.delivered[1]).label,'补充');
+  assert.equal(f.delivered[1].issuer,'南京市江宁区气象台');
+  assert.deepEqual(f.delivered[1].bulletins.map(b=>b.code),['320115','320106']);
+  assert.deepEqual(f.delivered.slice(2).map(a=>a.code),['320117','320118']);
+  const {history,pending}=await f.read();
+  assert.equal(history[0].observation.ends[city],history[1].observation.ends[city]);
+  assert.deepEqual(pending,{});
+});
+
+test('city first covers staggered districts, including upgrade of a legacy receipt without parsed dates',async t=>{
+  const pages=snapshots([city],[[city,'0750',...municipal.slice(2)],...districts]);
+  const f=await fixture(t,pages);
+  assert.equal(await f.poll(0),1);
+  assert.equal(weatherAlertRegion(f.delivered[0]),'南京市');
+  const disk=await f.read(), first=disk.history[0].observation;
+  delete first.city;
+  delete first.event.wave.end;
+  await fs.writeFile(f.file,JSON.stringify(disk));
+  for(let i=1;i<pages.length;i++){f.restart();assert.equal(await f.poll(i),0);}
+  assert.equal((await f.read()).history.filter(r=>r.state==='covered').length,4);
+});
+
+test('official city supplement keeps the first deadline, a calendar extension opens another wave',async t=>{
+  const pages=snapshots([city],[districts[0],municipal,
+    cold('320117','0825','溧水区','我区各街道',9,'15日至18日')]);
+  const f=await fixture(t,pages);
+  for(let i=0;i<pages.length;i++)assert.equal(await f.poll(i),1);
+  assert.equal(weatherAlertHeading(f.delivered[1]).label,'补充');
+  assert.equal(weatherAlertRegion(f.delivered[1]),'南京市');
+  const {history}=await f.read();
+  assert.equal(history[0].observation.ends[city],history[1].observation.ends[city]);
+  assert.equal(f.delivered[2].code,'320117');
+});
+
+test('district lead may leave the snapshot and a retryable city follow-up is still sent only once',async t=>{
+  const pages=winter.slice(0,4).map(page=>({...page,alerts:[page.alerts.at(-1)]}));
+  const results=[],f=await fixture(t,pages,[city],results);
+  assert.equal(await f.poll(0),1);
+  results.push({ok:false,code:'RATE_LIMIT_TARGET'});
+  assert.equal(await f.poll(1),0);
+  f.restart();
+  assert.equal(await f.poll(1),1);
+  assert.equal(weatherAlertRegion(f.delivered[1]),'南京市');
+  assert.equal(f.delivered[1].bulletins,undefined);
+  for(const i of [2,3]){f.restart();assert.equal(await f.poll(i),0);}
+});
+
+test('incomplete snow bulletins stay in the local batch without prolonging the first deadline',async t=>{
+  const pages=snapshots([city],[
+    ['320115','0759','暴雪','蓝色','今天夜里到明天上午我区有大雪。'],
+    ['320116','0810','暴雪','蓝色','今天夜里到明天上午我区有大到暴雪。'],
+    ['320117','0820','暴雪','蓝色','今天夜里到明天上午我区部分街道有暴雪。'],
+    ['320118','1059','暴雪','蓝色','今天夜里到明天上午我区有暴雪。'],
+  ]);
+  const f=await fixture(t,pages);
+  for(const [i,n] of [1,1,0,1].entries()){f.restart();assert.equal(await f.poll(i),n);}
 });

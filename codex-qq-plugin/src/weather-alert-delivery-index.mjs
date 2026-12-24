@@ -4,6 +4,10 @@ export function protectsDelivery(row) {
   return protectedStates.has(row.state);
 }
 
+export function cityForecast(match) {
+  return match.cityOutlook || match.cityBatch || match.citySummary;
+}
+
 // A deadline belongs to the first announcement, never the most recent relay.
 // The original validity ("until") stays intact for other consumers.
 function deadline(event) {
@@ -27,7 +31,6 @@ export function sameWave(a, b) {
 }
 
 function stronger(source, incoming) {
-  if (incoming.citywide && !source.citywide) return true;
   if (incoming.strength != null && (source.strength == null ||
       incoming.strength > source.strength + source.margin)) return true;
   for (const field of ['wind','rain','hourly']) {
@@ -119,11 +122,20 @@ export class WeatherAlertDeliveryIndex {
       }
       if (!source || prior.station === event.station || source.kind !== incoming.kind ||
           !sameWave(prior, event) || event.stamp >= Math.min(row.ends[scope],source.limit) ||
-          incoming.start >= source.end || source.start >= incoming.end ||
+          (incoming.end && source.end && (incoming.start >= source.end || source.start >= incoming.end)) ||
           source.rank < incoming.rank) continue;
+      if ((source.partial || incoming.partial || source.rank >= 3) &&
+          (source.rank !== incoming.rank || prior.station.slice(0,6).endsWith('0000') ||
+           event.station.slice(0,6).endsWith('0000'))) continue;
+      // A district lead already qualifies for a city supplement below.
+      // Never mistake a provincial notice for that local coverage.
+      if (incoming.citywide && !source.citywide && prior.station.slice(0,6).endsWith('0000')) continue;
       if (source.hours && incoming.hours && source.hours !== incoming.hours) continue;
       if (source.rank === incoming.rank && stronger(source, incoming)) continue;
-      if (!winner || winner.city[scope].rank < source.rank) winner = row;
+      const low = row.lows?.[scope] ?? prior.low;
+      if (source.kind === '寒潮' && event.low && low && Math.min(...event.low) < Math.min(...low) - 1) continue;
+      const best = winner?.city[scope];
+      if (!best || best.rank < source.rank || (best.rank === source.rank && source.summary && !best.summary)) winner = row;
     }
     return winner;
   }
@@ -153,12 +165,21 @@ export class WeatherAlertDeliveryIndex {
     for (const match of alert.matches) {
       const code = match.area.code;
       const scope = match.deliveryScope ? code + '/' + match.deliveryScope : code;
-      const outlook = match.cityOutlook;
-      const covered = this.#mustSend(target, scope, alert) ? null : this.#coveredBy(target, scope, code, event) ??
-        (outlook && alert.change !== '降级' && this.#cityCoverage(target, scope, event, outlook));
-      if (!covered) {
-        matches.push(match);
-        if (outlook) city[scope] = outlook;
+      const outlook = cityForecast(match);
+      const force = this.#mustSend(target, scope, alert);
+      const peer = force || !outlook ? null : this.#cityCoverage(target, scope, event, outlook);
+      const exact = force ? null : this.#coveredBy(target, scope, code, event);
+      const covered = peer || exact;
+      // One district lead may be followed by ONE city card. Its receipt
+      // inherits the lead's deadline, even across separate polls/restarts.
+      const previous = peer?.city[scope];
+      const update = previous && !previous.summary && previous.rank === outlook.rank &&
+        !peer.event.station.slice(0,6).endsWith('00') && peer.event.station.slice(0,6) !== alert.code &&
+        match.relation !== '省级' && exact?.event.station !== event.station &&
+        !alert.matches.some(m=>m.area.level==='district' && m.relation==='本地');
+      if (!covered || update) {
+        matches.push(update ? {...match,cityUpdate:true} : match);
+        if (outlook) city[scope] = {...outlook,summary:Boolean(update || match.relation === '本地')};
       } else if (outlook) {
         coveredCities.add(code);
       }

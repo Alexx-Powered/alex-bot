@@ -184,6 +184,15 @@ def parse_feed(payload, codes, previous=None, now=None, *, timeline=False):
             'sourceCount': len(payload['data']), 'alerts': values}
 
 
+def district_label(area, district, issuer):
+    city = area['name'].split('·')[-1].removesuffix('市')
+    name = district['name'].split('·')[-1]
+    # Catalogue entries can be bare names. Use the office's actual suffix,
+    # never assume all prefecture subdivisions are urban districts.
+    official = re.search(re.escape(name) + r'(?:自治县|自治旗|特区|新区|区|市|县|旗)?(?=气象台|气象局)', issuer)
+    return city + (official[0] if official else name)
+
+
 def decorate(values,codes,previous=None):
     requested=[areas()[c] for c in codes]
     previous = {r['series']: r for r in (previous or []) if isinstance(r, dict) and 'series' in r}
@@ -203,11 +212,12 @@ def decorate(values,codes,previous=None):
                 match['deliveryScope'] = scope
             outlook = city_outlook(a, match)
             if outlook:
-                match['cityOutlook' if a['severity'] < 3 else 'citySummary'] = outlook
+                field = 'cityOutlook' if a['severity'] < 3 else 'citySummary'
+                match['cityBatch' if outlook.get('partial') else field] = outlook
             if match['relation'] == '辖区':
                 district = areas().get(a['code'])
                 if district:
-                    match['districtName'] = district['name']
+                    match['districtName'] = district_label(match['area'], district, a['issuer'])
         a['provinceContext'] = [{'headline': p['headline'], 'publishedAt': p['publishedAt']}
                                for p in values if p['code'] == a['code'][:2] + '0000' and p['id'] != a['id']
                                and p['hazard'] == a['hazard'] and not p['cancelled']][:8]

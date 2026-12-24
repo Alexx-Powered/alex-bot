@@ -40,6 +40,29 @@ class CityOutlookTest(unittest.TestCase):
         b = self.parse('未来2小时雪量5毫米。')['cityOutlook']
         self.assertEqual(b['limit'], b['start'] + 7200)
 
+    def test_cold_wave_calendar_ranges_and_units(self):
+        for dates in ('24日至26日', '24-26日', '12月24日到26日', '24～26日'):
+            with self.subTest(dates=dates):
+                body = f'预计{dates}我区竹镇、龙袍48小时最低气温将下降8℃到9℃，水面7到8级大风。'
+                a = self.parse(body, hazard='寒潮', stamp='20261224101800')['cityOutlook']
+                self.assertEqual((a['hours'], a['strength'], a['wind']), (48, 9, 8))
+                self.assertEqual(datetime.fromtimestamp(a['end'], TZ), datetime(2026,12,27,tzinfo=TZ))
+                self.assertEqual(a['limit'] - a['start'], 6 * 3600)
+        s = self.parse('预计12月31日至1月2日，全市气温下降10度。', hazard='寒潮',
+                       stamp='20261231211500')['cityOutlook']
+        self.assertEqual(datetime.fromtimestamp(s['end'], TZ), datetime(2027,1,3,tzinfo=TZ))
+        body = '预计31日至2日我区降温幅度8～9℃。'
+        a = self.parse(body, hazard='寒潮', stamp='20270101091500')['cityOutlook']
+        self.assertEqual(a['end'], s['end'])
+        self.assertNotIn('cityOutlook', self.parse('预计32日至35日气温下降10度。', hazard='寒潮'))
+
+    def test_snow_range_and_partial_comparison_are_separate_from_province_or_serious_notices(self):
+        a = self.parse('预计今天夜里我区12小时内累计降雪量将达到5～8毫米。')['cityOutlook']
+        self.assertEqual((a['hours'], a['strength']), (12, 8))
+        self.assertTrue(self.parse('今天夜里有大雪。')['cityBatch']['partial'])
+        for options in ({'color':'橙色'}, {'code':'320000'}, {'city':'320118'}, {'action':'解除'}):
+            self.assertNotIn('cityBatch', self.parse('今天夜里南京有大雪。', **options))
+
     def test_conservative_on_local_events_ambiguous_text_and_upstream_scope(self):
         text = '预计今天到明天白天，雪量6毫米。'
         for opts in [{'city':'320118'}, {'code':'320000'}, {'color':'橙色'}, {'color':'红色'},
