@@ -11,7 +11,7 @@ MAP_FILES=(
     'data/weather-map.zip','data/weather-ground.sqlite3','data/weather-marine-names.json','data/weather-region-masks.zip',
     'data/weather-video-regions.json','data/weather-xizang-reference.json.gz','data/weather-regional-ink-review.json','data/global-radar-base.json',
     'data/weather-locations.json','python/weather_map.py','python/weather_ground.py','python/weather_regions.py',
-    'python/weather_video.py','python/wind_animation.py','python/weather_palette.py','python/gdps_cloud.py','python/native_forecast.py','python/video_download.py','python/global_radar.py','src/global-radar.mjs','src/radar.mjs',
+    'python/weather_video.py','python/sky_mark.py','python/wind_animation.py','python/weather_palette.py','python/gdps_cloud.py','python/native_forecast.py','python/video_download.py','python/global_radar.py','src/global-radar.mjs','src/radar.mjs',
     'src/weather-video.mjs','src/weather-commands.mjs','src/locations.mjs','python/render_fonts.py','python/video_text.py',
 )
 HOLD='MAP_PUBLICATION_ON_HOLD'
@@ -55,12 +55,15 @@ def check_glow_maps(candidate, current):
         if (current and (current/'data/glow').is_dir()) or (candidate/'src/glow.mjs').exists():
             raise ValueError(HOLD+': missing glow maps')
         return
+    # The approved subscription header uses the shared sunrise path.
+    paths.append(candidate/'src/report-art.mjs')
     paths.extend(p for p in assets.rglob('*') if p.is_file())
     if not all(p.is_file() and not p.is_symlink() for p in paths):
         raise ValueError(HOLD+': incomplete glow maps')
     inventory = {p.relative_to(candidate).as_posix(): digest(p) for p in paths}
     key = hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    if key != '6749102f5999830a64a72e4d7b78859613bc090394b87e11375867699ff47c45':
+    # 2026-12-24: reviewed city views, floating legend and joined sunrise mark.
+    if key != '1f87368fc441c1dee14eae139e72487d61d7462d8e2b792ce3d5bf2b90ca9288':
         raise ValueError(HOLD+': unreviewed glow revision')
 
 
@@ -68,8 +71,9 @@ def check_glow_maps(candidate, current):
 # weather basemap alone must never authorize a new light-pollution layer.
 LIGHT_MAP_FILES = ('data/light-pollution-2025.json', 'python/light_atlas.py',
                    'python/light_pollution.py', 'src/light-pollution.mjs')
-# Owner approved the Lorenz 2025 preview on the existing basemap, 2026-12-13.
-APPROVED_LIGHT_MAP = '1ee4793e23b6378f34de34e2c0e89d85fbab1417b026430f5ee0aac7f886862e'
+# Same Lorenz 2025 grid, revised header and scale approved 2026-12-24.
+LIGHT_MAP_SHARED = ('python/sky_mark.py',)
+APPROVED_LIGHT_MAP = 'e59ea306c29ff907bb3602005d8cd6f41cb5d0a1be1bdf6792a56b7c20ca6ea5'
 
 
 def check_light_maps(candidate, current):
@@ -78,9 +82,10 @@ def check_light_maps(candidate, current):
         if current is not None and any((current / name).exists() for name in LIGHT_MAP_FILES):
             raise ValueError(HOLD + ': missing light-pollution maps')
         return
+    files.extend(candidate / name for name in LIGHT_MAP_SHARED)
     if not all(path.is_file() and not path.is_symlink() for path in files):
         raise ValueError(HOLD + ': incomplete light-pollution maps')
-    inventory = {name: digest(candidate / name) for name in LIGHT_MAP_FILES}
+    inventory = {path.relative_to(candidate).as_posix(): digest(path) for path in files}
     revision = hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     if revision != APPROVED_LIGHT_MAP:
         raise ValueError(HOLD + ': unreviewed light-pollution revision ' + revision)
@@ -149,6 +154,9 @@ def require_base_map_review(candidate, current=None):
     if revision=='9f9d6cd45bc762a6c27359529e379c95657f42ee595de2ca8ba5e47885814920':return
     # Confirmed water-side fade on both coasts and lakes, including the Taihu comparison.
     if revision=='7e250ab1f1b828dc37d5aef31bece8624aa86a0f43ffc39a91f029cacce4c0df':return
+    # 2026-12-24: same geography. Reviewed video overlays, shared sunrise mark
+    # and radar frame. The exact renderer and asset inventory is pinned together.
+    if revision=='2b13460e4ca788a856ebbaae8a9b906101f15744be3fa70f9b4d2bd85effe9ce':return
     try:review=json.loads((candidate/'data/weather-boundary-review.json').read_bytes())
     except (OSError,ValueError) as exc:raise ValueError(HOLD+': missing boundary review') from exc
     if review.get('state')!='approved' or review.get('additionalChecks')!=[]:

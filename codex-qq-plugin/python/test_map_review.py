@@ -49,12 +49,25 @@ class MapReviewTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'MAP_PUBLICATION_ON_HOLD: unreviewed light-pollution'):
                     require_map_review(APP, APP)
 
+    def test_review_also_binds_the_shared_mark_and_the_video_and_radar_renderers(self):
+        from unittest.mock import patch
+        import map_review
+        original = map_review.digest
+        for file in ('python/sky_mark.py', 'python/weather_video.py', 'python/global_radar.py'):
+            with self.subTest(file=file), patch.object(map_review, 'digest',
+                    side_effect=lambda p: '0' * 64 if p == APP / file else original(p)):
+                with self.assertRaisesRegex(ValueError, 'MAP_PUBLICATION_ON_HOLD'):
+                    require_base_map_review(APP)
+                if file in map_review.LIGHT_MAP_SHARED:
+                    with self.assertRaisesRegex(ValueError, 'unreviewed light-pollution'):
+                        map_review.check_light_maps(APP, APP)
+
     def test_glow_guard_includes_the_dawn_source_and_scoring_rules(self):
         from unittest.mock import patch
         import map_review
         check_glow_maps(APP, APP)
         original = map_review.digest
-        for file in ('python/glow_morning.py', 'python/glow_score.py', 'src/glow-image.mjs', 'data/glow/tj-cells.json'):
+        for file in ('python/glow_morning.py', 'python/glow_score.py', 'src/glow-image.mjs', 'src/report-art.mjs', 'data/glow/tj-cells.json'):
             with self.subTest(file=file), patch.object(map_review, 'digest',
                     side_effect=lambda p: '0' * 64 if p == APP / file else original(p)):
                 with self.assertRaisesRegex(ValueError, 'MAP_PUBLICATION_ON_HOLD'):
