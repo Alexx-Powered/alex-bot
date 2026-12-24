@@ -123,6 +123,27 @@ class WorkerStaticWeatherTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "LOCATION_NOT_FOUND"):
                 forecast.resolve_place("不存在（amap-UNKNOWN）")
 
+    def test_daytime_haze_uses_selected_winter_pm25_and_same_time_cams_dust(self):
+        data = provider_data()
+        data["daily"] = {"time": ["2026-11-26"], "weather_code": [2]}
+        data["hourly"].update(visibility=[4000]*49, relative_humidity_2m=[64]*49,
+                              precipitation=[0]*49, cloud_cover=[55]*49)
+        with patch.object(forecast, "get_json", side_effect=[metadata(), data]):
+            wx = forecast.forecast(BEIJING, START, NOW)
+        cams = air("cams_global", [120]*48)
+        gefs = air("gefs_aerosols", [80]*48)
+        with patch.object(card, "forecast", return_value=wx), patch.object(card, "cams", return_value=cams), \
+                patch.object(card, "gefs", return_value=gefs), patch.object(card, "observations", return_value={}), \
+                patch.object(card, "warning", return_value={"ok":True}):
+            report = card.card_inputs(BEIJING, START, NOW, Timing())
+            self.assertEqual(report["air"]["source"]["model"], "gefs_aerosols")
+            self.assertEqual(report["outdoorIndex"]["hazeLevel"], 2)
+            for sample in cams["hourly"]:
+                sample["dust"] = 55
+            dusty = card.card_inputs(BEIJING, START, NOW, Timing())
+            self.assertNotIn("hazeLevel", dusty["outdoorIndex"])
+            self.assertEqual(report["outdoorIndex"]["score"], dusty["outdoorIndex"]["score"])
+
     def test_winter_partial_sources_share_the_same_series_with_scoring_and_canvas(self):
         data, meta = provider_data(), metadata()
         data["hourly"]["cloud_cover"] = [5] * 49

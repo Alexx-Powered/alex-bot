@@ -192,3 +192,14 @@ test('a single CAMS hour remains valid in a dated panel',async()=>{
   assert.deepEqual(result.hourly.slice(0,2).map(r=>r.pm25),[20,null]);
   await assert.rejects(getAirQuality({...args,day:'2026-11-02'}),{code:'FORECAST_OUTSIDE_WINDOW'});
 });
+
+test('optional calendar aerosol signals cannot replace or corrupt PM2.5',async()=>{
+  const data=dataset(),calls=[];
+  data.hourly.time=Array.from({length:48},(_,i)=>localTime(Date.parse('2026-10-28T00:00:00+08:00')+i*HOUR_MS));
+  Object.assign(data.hourly_units,{pm10:'µg/m³',dust:'wrong',aerosol_optical_depth:''});
+  Object.assign(data.hourly,{pm10:Array(48).fill(42),dust:Array(48).fill(100),aerosol_optical_depth:Array(48).fill(.4)});
+  const result=await getAirQuality({now:NOW,window:'calendar',fetchImpl:fakeFetch(data,metadata(),calls)});
+  assert.match(new URL(calls.find(c=>c.url.includes('/v1/')).url).searchParams.get('hourly'),/dust/);
+  const {pm25,pm10,dust,aod}=result.hourly[0];
+  assert.deepEqual({pm25,pm10,dust,aod},{pm25:20,pm10:42,dust:null,aod:.4});
+});

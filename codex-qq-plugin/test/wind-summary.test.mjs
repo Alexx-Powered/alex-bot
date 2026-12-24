@@ -21,3 +21,12 @@ test('real combined LangChain worker returns weather even when wind is absent, w
   assert.deepEqual(result.windBrief,['风速缺数据','风速缺数据']);
   assert.deepEqual(await summarizeWeather(rows,{date:'2026-11-04'}),{windBrief:null,weatherSummary:null});
 });
+
+test('real weather worker passes new illustration families without reverting to missing data',async()=>{
+  for(const [weatherCode,icon] of [[1,'mostly-sunny'],[51,'drizzle'],[63,'moderate-rain'],[66,'freezing-rain'],
+    [75,'heavy-snow'],[82,'heavy-showers'],[85,'snow-showers'],[97,'severe-thunderstorm']]){
+    const value=await summarizeWeather([{windSpeedMs:null}],{date:'2026-12-24',weatherCode});
+    assert.equal(value.weatherSummary?.icon,icon);
+    assert.equal(value.weatherSummary.code,weatherCode);
+  }
+});

@@ -120,6 +120,7 @@ def card_inputs(place, start, now, performance):
         observation_job = pool.submit(observations,place,start,now)
         wx, wx_error = read_source(weather_job)
         air, air_error = read_source(air_job)
+        cams_context = air
         if gefs_job:
             other, other_error = read_source(gefs_job)
             air = select_air(air, other)
@@ -133,7 +134,10 @@ def card_inputs(place, start, now, performance):
     hours = []
     for i in range(24):
         row = wx["hourly"][i] if wx else {}
+        aerosol = cams_context["hourly"][i] if cams_context else {}
         hours.append(dict(time=(start+i*HOUR).isoformat(), cloud=row.get("cloudCoverPct"),
+                          humidityPct=row.get("humidityPct"), visibilityM=row.get("visibilityM"),
+                          pm10=aerosol.get("pm10"), dust=aerosol.get("dust"), aod=aerosol.get("aod"),
                           pm25=air["hourly"][i]["pm25"] if air else None, wind=row.get("windSpeedMs"),
                           gust=row.get("windGustMs"), rain=row.get("rainMm"), code=row.get("weatherCode"),
                           snowfallCm=row.get("snowfallCm"), precipitationMm=row.get("precipitationMm"),

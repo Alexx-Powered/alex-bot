@@ -30,6 +30,7 @@ FIELDS = {
     # provider name: output name, unit, range, sample offset in hours.
     "temperature_2m": ("temperatureC", "°C", -90, 65, 0),
     "relative_humidity_2m": ("humidityPct", "%", 0, 100, 0),
+    "visibility": ("visibilityM", "m", 0, 2_000_000, 0),
     "apparent_temperature": ("apparentTemperatureC", "°C", -120, 100, 0),
     "cloud_cover": ("cloudCoverPct", "%", 0, 100, 0),
     "wind_speed_10m": ("windSpeedMs", "m/s", 0, 150, 0),
@@ -220,7 +221,7 @@ def hourly_source(endpoint, meta_url, place, start, now, fields, max_age, params
         supplied_unit = data.get("hourly_units", {}).get(source)
         valid_series = (isinstance(values, list) and len(values) == len(stamps)
                         and isinstance(supplied_unit, str) and supplied_unit.replace("µ","μ") == unit)
-        if not valid_series and (air or source in series and source in {
+        if not valid_series and ((air and source == "pm2_5") or source in series and source in {
                 "temperature_2m", "relative_humidity_2m", "precipitation", "precipitation_probability", "rain", "snowfall"}):
             raise ValueError("invalid hourly series")
         for h, row in enumerate(rows):
@@ -265,9 +266,12 @@ def forecast(place, start, now):
 def cams(place, start, now):
     europe = -24.95 <= place["longitude"] <= 44.95 and 30.05 <= place["latitude"] <= 71.95
     domain = "cams_europe" if europe else "cams_global"
+    fields = {"pm2_5": ("pm25", "μg/m³", 0, 5000, 0), "pm10": ("pm10", "μg/m³", 0, 10000, 0)}
+    if not europe:
+        fields.update(dust=("dust", "μg/m³", 0, 10000, 0), aerosol_optical_depth=("aod", "", 0, 30, 0))
     rows, _ = hourly_source("https://air-quality-api.open-meteo.com/v1/air-quality",
                             f"https://air-quality-api.open-meteo.com/data/{domain}/static/meta.json",
-                            place, start, now, {"pm2_5": ("pm25","μg/m³",0,5000,0)}, 48 if europe else 36,
+                            place, start, now, fields, 48 if europe else 36,
                             {"domains":domain}, air=True)
     if all(row["pm25"] is None for row in rows):
         raise OutsideWindow()

@@ -134,7 +134,7 @@ class OutdoorIndexTests(unittest.TestCase):
         self.assertEqual(self.invoke()['recommendation']['word'],'全天')
         self.assertEqual(self.invoke(rain=0.1,code=51)['recommendation']['suffix'],'户外条件尚可')
         self.assertEqual(self.invoke(pm25=150.0)['recommendation'],
-                         {'word':'全天','suffix':'不宜户外活动','causes':['雾霾（PM2.5 偏高）']})
+                         {'word':'全天','suffix':'不宜户外活动','causes':['PM2.5 偏高']})
 
     def test_advice_score_follows_its_period_and_dominant_causes(self):
         data = sample(pm25=60.0)
@@ -164,7 +164,7 @@ class OutdoorIndexTests(unittest.TestCase):
         self.assertEqual((result['grade'], result['score']), ('excellent', 92.5))
 
     def test_fair_reports_the_main_losses_for_the_period_being_rated(self):
-        haze = '雾霾（PM2.5 偏高）'
+        haze = 'PM2.5 偏高'
         for fair_hours, word in [(slice(0, 6), '上午'), (slice(6, 12), '下午')]:
             data = sample(wind=18.0)
             for row in data['hours'][fair_hours]:

@@ -24,6 +24,7 @@ export function validOutdoorIndex(value,date,city) {
   if (!value||value.date!==date||value.city!==city||!['complete','unknown'].includes(value.status)||
       !Array.isArray(value.periods)||value.periods.length!==2) return false;
   if (value.snowNotice !== undefined && !['有降雪','有概率降雪'].includes(value.snowNotice)) return false;
+  if (value.hazeLevel !== undefined && ![1,2,3].includes(value.hazeLevel)) return false;
   const danger=value.dailyDanger;
   if(danger&&(!Array.isArray(danger.reasons)||!danger.reasons.length||danger.reasons.length>97||
     !danger.reasons.every(safeText)||value.status!=='complete'||value.score!==0||value.grade!=='poor'))return false;
@@ -68,9 +69,11 @@ export async function summarizeOutdoor({date,city,weather,air,warning},{schedule
   if(!forecasts.size&&!pollution.size&&!warning?.hazards?.length)return missing();
   const measured=(n,max)=>finite(n)&&n>=0&&n<=max?n:null;
   const hours=Array.from({length:24},(_,h)=>{
-    const time=start+h*3600000,row=forecasts.get(time);
+    const time=start+h*3600000,row=forecasts.get(time),aerosol=pollution.get(time);
     return {time:date+'T'+String(h).padStart(2,'0')+':00:00+08:00',
-      cloud:measured(row?.cloudCoverPct,100),pm25:measured(pollution.get(time)?.pm25,5000),wind:measured(row?.windSpeedMs,150),
+      cloud:measured(row?.cloudCoverPct,100),pm25:measured(aerosol?.pm25,5000),wind:measured(row?.windSpeedMs,150),
+      visibilityM:measured(row?.visibilityM,2000000),humidityPct:measured(row?.humidityPct,100),
+      pm10:measured(aerosol?.pm10,10000),dust:measured(aerosol?.dust,10000),aod:measured(aerosol?.aod,30),
       gust:measured(row?.windGustMs,150),rain:measured(row?.rainMm,1000),
       snowfallCm:measured(row?.snowfallCm,1000),precipitationMm:measured(row?.precipitationMm,1000),
       code:Number.isInteger(row?.weatherCode)?measured(row.weatherCode,99):null};

@@ -80,12 +80,15 @@ def validate_row(row):
     if types is not None and (not isinstance(types, list) or len(types) > 4
                               or any(kind not in WATER_TYPES for kind in types)):
         raise ValueError("unrecognized precipitation type")
-    return {**{key: row[key] for key in NUMBER_FIELDS}, "icon": icon, "preciptype": types}
+    # Older snapshots lack this optional field. Metric Timeline visibility is in km.
+    visibility = row.get("visibility")
+    return {**{key: row[key] for key in NUMBER_FIELDS}, "icon": icon, "preciptype": types,
+            "visibility": visibility if valid_value(visibility, 0, 2000) else None}
 
 
 def timeline(client, city, start, end, wanted, now):
     coords = CITIES[city]
-    fields = ["datetime", "datetimeEpoch", "source", *NUMBER_FIELDS, "icon", "preciptype"]
+    fields = ["datetime", "datetimeEpoch", "source", *NUMBER_FIELDS, "icon", "preciptype", "visibility"]
     date_range = "/".join(local(stamp).strftime("%Y-%m-%dT%H:%M:%S") for stamp in (start, end))
     address = f"{TIMELINE}/{coords[0]},{coords[1]}/{date_range}"
     data = fetch_json(client, address, params={
@@ -230,6 +233,7 @@ def forecast(client, city, now, snapshot):
         rain, code = precipitation(following)
         hourly.append({
             "time": local(stamp).isoformat(), "periodEnd": local(stamp + HOUR).isoformat(),
+            "visibilityM": instant["visibility"] * 1000 if instant.get("visibility") is not None else None,
             "temperatureC": instant["temp"], "humidityPct": instant["humidity"], "cloudCoverPct": instant["cloudcover"],
             "windSpeedMs": instant["windspeed"] / 3.6, "windGustMs": following["windgust"] / 3.6,
             "windDirectionDeg": instant["winddir"], "precipitationMm": following["precip"], "rainMm": rain,

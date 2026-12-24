@@ -37,6 +37,12 @@ class OutdoorHour(BaseModel):
     cloud: Cloud | None
     pm25: Pm | None
     observed: Pm | None = None
+    # Optional, co-timed samples for the card illustration only.
+    humidityPct: Cloud | None = None
+    visibilityM: Annotated[float, Field(ge=0, le=2_000_000, strict=True)] | None = None
+    pm10: Annotated[float, Field(ge=0, le=10000, strict=True)] | None = None
+    dust: Annotated[float, Field(ge=0, le=10000, strict=True)] | None = None
+    aod: Annotated[float, Field(ge=0, le=30, strict=True)] | None = None
     wind: Wind | None
     gust: Wind | None
     rain: Rain | None
@@ -54,6 +60,38 @@ class OutdoorInput(BaseModel):
     red_hazards: Annotated[list[Annotated[str, Field(min_length=1, max_length=40, pattern=r'^[\u3400-\u9fffA-Za-z0-9（）()·、-]+$')]], Field(max_length=96)] = Field(default_factory=list)
 
 
+def haze_layer(by_hour, daily_code, hazards):
+    """Illustration strength, not an observation, alert, or input to outdoor scoring.
+
+    Use only dry daylight hours. The visibility and humidity screen follows the
+    low-humidity case of GB/T 36542-2018. Persistence, aerosol vetoes and the
+    three opacity bands are conservative presentation choices for forecasts.
+    """
+    if daily_code not in (0, 1, 2, 3) or any(
+        word in hazard for hazard in hazards for word in ("沙尘", "扬沙", "浮尘", "烟幕", "吹雪", "大雾")
+    ):
+        return 0
+
+    def strength(row):
+        if (not row or row.code not in (0, 1, 2, 3) or row.precipitationMm != 0
+                or row.rain not in (0, None) or row.snowfallCm not in (0, None)
+                or row.visibilityM is None or not 0 < row.visibilityM < 10000
+                or row.humidityPct is None or row.humidityPct >= 80
+                or row.pm25 is None or row.pm25 < 35):
+            return 0
+        # Reject coarse-particle and dust-dominated hours. Column AOD alone
+        # cannot establish reduced visibility at ground level.
+        if ((row.pm10 is not None and row.pm10 > row.pm25 * 2)
+                or (row.dust is not None and row.dust >= row.pm25 * 0.5)
+                or (row.aod is not None and row.aod < 0.1)):
+            return 0
+        return 3 if row.visibilityM < 3000 else 2 if row.visibilityM < 5000 else 1
+
+    # The densest layer supported throughout three consecutive daytime hours.
+    levels = [strength(by_hour.get(h)) for h in range(6, 18)]
+    return max(min(levels[i:i + 3]) for i in range(len(levels) - 2))
+
+
 def interpolate(value, knots):
     if value >= knots[-1][0]:
         return knots[-1][1]
@@ -68,7 +106,7 @@ MODERATE_RAIN_CODES = {63, 65, 67, 81, 82}
 SNOW_CODES = {71, 73, 75, 77, 85, 86}
 SUPPORTED_CODES = {0, 1, 2, 3, 45, 51, 53, 55, 61, 63, 65, 67, 80, 81, 82} | SNOW_CODES
 
-DEDUCTION_LABELS = {"pm25": "雾霾（PM2.5 偏高）", "wind": "大风", "rain": "降雨", "snow": "暴雪", "cloud": "云量较多"}
+DEDUCTION_LABELS = {"pm25": "PM2.5 偏高", "wind": "大风", "rain": "降雨", "snow": "暴雪", "cloud": "云量较多"}
 
 
 def snow_notice(rows, daily_code=None):
@@ -211,6 +249,10 @@ def outdoor_index(date: str, hours: list[OutdoorHour], red_hazards: list[str] | 
     report = {"date": date, "version": RULES["version"], "periods": periods}
     if notice:
         report["snowNotice"] = notice
+    else:
+        level = haze_layer(by_hour, daily_weather_code, red_hazards or [])
+        if level:
+            report["hazeLevel"] = level
     polluted = len(by_hour) == 24 and all(row.pm25 is not None and row.pm25 > RULES["dailyPm25Above"] for row in by_hour.values())
     pollution_names = {'重污染', '重污染天气', '空气重污染', '空气重污染天气'}
     hazards = sorted({'重污染天气' if h in pollution_names else h for h in red_hazards or []})

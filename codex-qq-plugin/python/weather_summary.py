@@ -1,4 +1,4 @@
-"""Map the provider's daily WMO forecast code to the supplied eight artwork families.
+"""Map the provider's daily WMO forecast code to the eighteen card scenes.
 
 Daily weather_code represents the most severe condition in that calendar day.
 Sources: https://open-meteo.com/en/docs#daily-parameter-definition
@@ -17,17 +17,21 @@ class WeatherSummaryInput(BaseModel):
 
 
 CONDITIONS = {
-    0: ("sunny", "晴"), 1: ("sunny", "晴"), 2: ("partly-cloudy", "晴间多云"),
-    3: ("overcast", "阴"), 45: ("fog", "雾"), 48: ("fog", "雾凇"),
-    51: ("light-rain", "毛毛雨"), 53: ("light-rain", "毛毛雨"), 55: ("light-rain", "密集毛毛雨"),
-    56: ("light-rain", "冻毛毛雨"), 57: ("light-rain", "冻毛毛雨"),
-    61: ("light-rain", "小雨"), 63: ("light-rain", "中雨"), 65: ("heavy-rain", "大雨"),
-    66: ("light-rain", "冻雨"), 67: ("heavy-rain", "强冻雨"),
-    71: ("snow", "小雪"), 73: ("snow", "中雪"), 75: ("snow", "大雪"), 77: ("snow", "米雪"),
-    80: ("light-rain", "阵雨"), 81: ("light-rain", "中等阵雨"), 82: ("heavy-rain", "强阵雨"),
-    85: ("snow", "阵雪"), 86: ("snow", "强阵雪"),
-    95: ("thunderstorm", "雷阵雨"), 96: ("thunderstorm", "雷暴伴冰雹"),
-    97: ("thunderstorm", "强雷暴"), 99: ("thunderstorm", "雷暴伴冰雹"),
+    0: ("sunny", "晴"), 1: ("mostly-sunny", "少云"),
+    2: ("partly-cloudy", "晴间多云"), 3: ("overcast", "阴"),
+    45: ("fog", "雾"), 48: ("fog", "雾凇"),
+    51: ("drizzle", "毛毛雨"), 53: ("drizzle", "毛毛雨"), 55: ("drizzle", "密集毛毛雨"),
+    56: ("freezing-rain", "冻毛毛雨"), 57: ("freezing-rain", "冻毛毛雨"),
+    61: ("light-rain", "小雨"), 63: ("moderate-rain", "中雨"), 65: ("heavy-rain", "大雨"),
+    66: ("freezing-rain", "冻雨"), 67: ("freezing-rain", "强冻雨"),
+    71: ("light-snow", "小雪"), 73: ("snow", "中雪"), 75: ("heavy-snow", "大雪"),
+    77: ("light-snow", "米雪"),
+    80: ("showers", "阵雨"), 81: ("showers", "中等阵雨"), 82: ("heavy-showers", "强阵雨"),
+    85: ("snow-showers", "阵雪"), 86: ("snow-showers", "强阵雪"),
+    95: ("thunderstorm", "雷阵雨"),
+    # IFS can derive 96 from instability alone. Do not infer hail from that signal.
+    96: ("severe-thunderstorm", "强雷暴"), 97: ("severe-thunderstorm", "强雷暴"),
+    99: ("severe-thunderstorm", "雷暴伴冰雹"),
 }
 
 

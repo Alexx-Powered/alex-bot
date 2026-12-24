@@ -188,7 +188,7 @@ async function fetchWeatherBrief({ partialWindow = false, city, place: resolvedP
   const backup=backupSource===true;
   const url = new URL(backup?WEATHER_BACKUP_ENDPOINT:WEATHER_ENDPOINT);
   url.search = new URLSearchParams({ latitude: String(place.latitude), longitude: String(place.longitude),
-    hourly: [...VARIABLES,'wind_speed_10m','wind_direction_10m','wind_gusts_10m',...(exerciseFields?['shortwave_radiation','weather_code']:[])].join(','), models: 'ecmwf_ifs', timezone: FORECAST_TIMEZONE,
+    hourly: [...VARIABLES,'wind_speed_10m','wind_direction_10m','wind_gusts_10m',...(exerciseFields?['shortwave_radiation','weather_code','visibility']:[])].join(','), models: 'ecmwf_ifs', timezone: FORECAST_TIMEZONE,
     daily: 'weather_code', start_date: date, end_date: localDate(nextMidnight), temperature_unit: 'celsius', precipitation_unit: 'mm' }).toString();
   url.searchParams.set('wind_speed_unit','ms');
   const request=address=>fetchForecastJson(address,{fetchImpl,now,timeoutMs:fetchTimeoutMs});
@@ -245,7 +245,8 @@ async function fetchWeatherBrief({ partialWindow = false, city, place: resolvedP
       precipitationProbabilityPct: finiteValue(data.hourly.precipitation_probability?.[following], 0, 100),
       rainMm: finiteValue(data.hourly.rain?.[following], 0, 1000),
       snowfallCm: finiteValue(data.hourly.snowfall?.[following], 0, 1000),
-      ...(exerciseFields?{windSpeedMs:extra('wind_speed_10m','m/s',instant,0,150),solarRadiationWm2:extra('shortwave_radiation','W/m²',following,0,2000),weatherCode:extra('weather_code','wmo code',instant,0,99)}:{}),
+      ...(exerciseFields?{windSpeedMs:extra('wind_speed_10m','m/s',instant,0,150),solarRadiationWm2:extra('shortwave_radiation','W/m²',following,0,2000),weatherCode:extra('weather_code','wmo code',instant,0,99),
+        visibilityM:extra('visibility','m',instant,0,2000000)}:{}),
     });
   }
   const temperature = range(hourly.map((p) => p.temperatureC));

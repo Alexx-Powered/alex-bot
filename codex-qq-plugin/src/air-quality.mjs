@@ -23,7 +23,8 @@ export async function getAirQuality({ partialWindow = false, city, place: resolv
   const domain = europe ? 'cams_europe' : 'cams_global';
   const url = new URL(ENDPOINT);
   url.search = new URLSearchParams({ latitude: String(place.latitude), longitude: String(place.longitude),
-    hourly: 'pm2_5', domains: domain, timezone: FORECAST_TIMEZONE,
+    hourly: window !== 'calendar' ? 'pm2_5' : europe ? 'pm2_5,pm10' : 'pm2_5,pm10,dust,aerosol_optical_depth',
+    domains: domain, timezone: FORECAST_TIMEZONE,
     ...(window === 'calendar' ? { start_date: localDate(start), end_date: localDate(end) }
       : { forecast_hours: String(PM25_FORECAST_HOURS) }) }).toString();
   const request=address=>fetchForecastJson(address,{fetchImpl,now,timeoutMs:scheduledMorning?fetchTimeoutMs:15_000});
@@ -40,12 +41,21 @@ export async function getAirQuality({ partialWindow = false, city, place: resolv
     forecast=data;freshness=validate(meta);
   }
   const index = hourlyIndex(forecast.data, { pm2_5: 'μg/m³' });
+  // Optional aerosol samples are only used for the landscape, never for the PM2.5 curve.
+  const optional = (key, unit, i, upper) => {
+    const series = forecast.data.hourly[key], label = forecast.data.hourly_units[key];
+    return typeof label === 'string' && label.replaceAll('µ','μ') === unit &&
+      Array.isArray(series) && series.length === forecast.data.hourly.time.length
+      ? finiteValue(series[i], 0, upper) : null;
+  };
   const hourly = [];
   for (let hour = 0; hour < PM25_FORECAST_HOURS; ++hour) {
     const stamp = start + hour * HOUR_MS;
     const position = !partialWindow||stamp<freshness.dataEndTime?index.get(stamp):undefined;
     if (!partialWindow && position === undefined) throw new ForecastDataError('FORECAST_COVERAGE_INCOMPLETE');
-    hourly.push({ time: localIso(stamp), pm25: finiteValue(forecast.data.hourly.pm2_5[position], 0, 5000) });
+    hourly.push({ time: localIso(stamp), pm25: finiteValue(forecast.data.hourly.pm2_5[position], 0, 5000),
+      ...(window === 'calendar' ? {pm10:optional('pm10','μg/m³',position,10000),
+        dust:optional('dust','μg/m³',position,10000), aod:optional('aerosol_optical_depth','',position,30)} : {}) });
   }
   const valid = hourly.filter((p) => p.pm25 !== null);
   if(partialWindow&&!valid.length)throw new ForecastDataError('FORECAST_OUTSIDE_WINDOW');

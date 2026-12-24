@@ -37,7 +37,7 @@ test('tomorrow advice highlights 全天 even on unsuitable days and keeps reason
     const reason=(index.dailyDanger?.reasons??index.recommendation.causes)?.join('、');
     let words=['明天','全天','宜户外活动'];
     if(pm25===80||pm25===100){
-      assert.equal(reason,tied?'雾霾（PM2.5 偏高）、云量较多':'雾霾（PM2.5 偏高）');
+      assert.equal(reason,tied?'PM2.5 偏高、云量较多':'PM2.5 偏高');
       words=['明天','全天','户外条件尚可',reason];
     }else if(reason)words=['明天','全天','不宜户外活动',reason];
     const boxes=[...words,index.displayScore+' 分'].map(word=>{
@@ -161,4 +161,22 @@ test('normal tomorrow query and morning report use the new tool without the old 
     commands:{briefing:async()=>brief},worker:{run:async()=>{throw Error('old exercise worker must not run');}},
     chart:async({inputs,analysis})=>{assert.equal(analysis.outdoorIndex,inputs.outdoorIndex);return {buffer:Buffer.from('png')};}});
   const result=await service.create();assert.equal(result.analysis.outdoorIndex.gold,true);
+});
+
+test('daytime haze follows matching hourly weather and air, independently of the outdoor score',async()=>{
+  const input=sample();
+  const run=()=>summarizeOutdoor({...input,warning:{hazards:[]}});
+  input.weather.weatherSummary={date:input.date,code:0,icon:'sunny',label:'晴'};
+  for(const row of input.weather.hourly)Object.assign(row,{precipitationMm:0,humidityPct:59});
+  for(const row of input.air.hourly)Object.assign(row,{pm25:80,pm10:105,aod:.38,dust:2});
+  const clear=await run();
+  assert.equal(clear.status,'complete');
+  for(const row of input.weather.hourly)row.visibilityM=4100;
+  const hazy=await run();
+  assert.equal(hazy.hazeLevel,2);
+  delete hazy.hazeLevel;
+  assert.deepEqual(hazy,clear);
+  assert.equal(validOutdoorIndex({...hazy,hazeLevel:8},input.date,input.city),false);
+  input.air.city.id='different';
+  assert.equal((await run()).hazeLevel,undefined);
 });

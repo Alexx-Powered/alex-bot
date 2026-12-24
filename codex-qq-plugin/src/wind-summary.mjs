@@ -1,3 +1,4 @@
+import {conditionKeys} from './weather-conditions.mjs';
 import {spawn} from 'node:child_process';
 import {resolve} from 'node:path';
 import {APP_ROOT,pythonExecutable} from './runtime-paths.mjs';
@@ -19,7 +20,7 @@ export function summarizeWeather(hourly,{date,weatherCode=null,scheduledMorning=
     weather:{date,code:weatherCode},timeoutMs,onTimeout:()=>{timedOut=true;onTimeout(timeoutMs);},
   }),()=>timedOut?{code:'WEATHER_SUMMARY_TIMEOUT',timedOut,timeoutMs}:null);
 }
-const iconKeys=new Set(['sunny','partly-cloudy','overcast','light-rain','heavy-rain','thunderstorm','snow','fog']);
+const iconKeys=new Set(conditionKeys);
 const validWind=days=>Array.isArray(days)&&days.length===2&&days.every(line=>typeof line==='string'&&line.length<100&&!/[<>@\r\n]/.test(line));
 function runSummary(hourly,{onTimeout,weather,timeoutMs=10_000}={}) {
   const fallback=()=>weather?{windBrief:null,weatherSummary:null}:null;

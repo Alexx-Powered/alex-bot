@@ -44,7 +44,8 @@ test('condition symbols are distinct, bounded, transparent and independent of sc
     rendered.add(canvas.toBuffer('image/png').toString('base64'));
     assert.equal(c.getTransform().a,1);
   }
-  assert.equal(rendered.size,8);
+  assert.equal(conditionKeys.length,18);
+  assert.equal(rendered.size,conditionKeys.length);
 });
 test('landscapes vary by condition, tile consistently and stay within the main card',()=>{
   const results=new Set();
@@ -75,4 +76,18 @@ test('the help restyle keeps actual command text, scope and subscribed times',()
   assert.deepEqual(content.scheduled.map(r=>r.tag),['每天 08:10','每天 08:10']);
   assert.equal(content.helpNote,input.helpNote);
   assert.equal(prepareHelpContent({...input,features:{}}).weather.length,0);
+});
+
+test('haze preserves the base scene and three densities remain distinct on every dry sky',()=>{
+  for(const kind of ['sunny','mostly-sunny','partly-cloudy','overcast']){
+    const output=new Set();
+    for(const level of [0,1,2,3]){
+      const canvas=createCanvas(400,161),c=canvas.getContext('2d');
+      weatherScene(c,0,0,400,161,kind,level);
+      output.add(canvas.toBuffer('image/png').toString('base64'));
+      assert.equal(c.getImageData(0,0,1,1).data[3],0);
+      assert.equal(c.globalAlpha,1);
+    }
+    assert.equal(output.size,4);
+  }
 });

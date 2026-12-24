@@ -127,6 +127,18 @@ export function createMorningGefs(home){
   };
 }
 
+// Keep the selected PM2.5 unchanged. CAMS also supplies the optional dust screen.
+function withCamsAerosols(gefs,cams){
+  if(!gefs||!cams||gefs.city?.id!==cams.city?.id||!Array.isArray(cams.hourly)||
+      !cams.hourly.some(row=>row?.pm10!=null||row?.aod!=null||row?.dust!=null))return gefs;
+  return {...gefs,hourly:gefs.hourly.map((row,i)=>{
+    const sample=cams.hourly[i];
+    if(!sample||Date.parse(sample.time)!==Date.parse(row.time))return row;
+    const {pm10,dust,aod}=sample;
+    return {...row,pm10,dust,aod};
+  })};
+}
+
 export async function selectMorningPm25(args,{cams,gefs}){
   if(!gefs||!winterMorningPm25(args.date)||!allowedCities.has(args.city))return cams(args);
   const fetchSource=(name,read)=>measureSpan(name,()=>read(args),value=>
@@ -138,7 +150,8 @@ export async function selectMorningPm25(args,{cams,gefs}){
       f.hourly.every((r,i)=>Date.parse(r?.time)===start+i*HOUR_MS&&(r.pm25===null||
         (Number.isFinite(r.pm25)&&r.pm25>=0&&r.pm25<=5000)))&&f.hourly.some(r=>r.pm25!==null);
     const forecasts=[a,b].map(r=>acceptable(r.value)?r.value:null);
-    const [camsData,gefsData]=forecasts;
+    const [camsData,rawGefs]=forecasts;
+    const gefsData=withCamsAerosols(rawGefs,camsData);
     if(!forecasts.some(Boolean)){
       const error=[a,b].map(r=>r.reason??failure()).find(e=>e.code!=='FORECAST_OUTSIDE_WINDOW')??failure('FORECAST_OUTSIDE_WINDOW');
       error.sources='CAMS / ECMWF、NOAA GEFS-Aerosols';
@@ -165,7 +178,7 @@ export async function selectMorningPm25(args,{cams,gefs}){
     cams:values(a.value),gefs:values(b.value),
   },args.scheduledMorning===true?MORNING_PM25_SELECT_MS:5_000));
   if(!['gefs_aerosols','cams_global'].includes(selected.model))throw failure();
-  return selected.model==='gefs_aerosols'?b.value:a.value;
+  return selected.model==='gefs_aerosols'?withCamsAerosols(b.value,a.value):a.value;
 }
 
 export function createCalendarAirQuality(home,{cams=getAirQuality,gefs=createMorningGefs(home)}={}){
