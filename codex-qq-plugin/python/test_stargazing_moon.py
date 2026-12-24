@@ -1,10 +1,13 @@
 """Offline checks of lunar geometry, dark-time advice and the real image pipeline."""
 import base64
+import io
 import itertools
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from PIL import Image
+from sky_mark import sunrise
 import stargazing_art as art
 import stargazing_card as card
 import stargazing_data as data
@@ -221,6 +224,20 @@ class MoonScores(unittest.TestCase):
         self.assertEqual(r["best"][1], b)
         self.assertNotIn("无月光干扰", card.moon_hint(r))
 
+    def assert_brand(self, blob, x, y):
+        size = card.xy(27, 27)
+        box = card.xy(x - 1, y - 14, x + 26, y + 13)
+        with Image.open(io.BytesIO(blob)) as actual, Image.new("RGB", size, card.BG) as expected:
+            sunrise(expected, 0, 0, 27, card.S)
+            self.assertTrue(actual.crop(box).tobytes() == expected.tobytes())
+            self.assertEqual(actual.width, 1560)
+
+    def test_whole_night_clouds_share_the_header_mark(self):
+        import numpy as np
+
+        grid = dict(mean=np.zeros((2, 16, 16), dtype=np.float32), source="IFS")
+        self.assert_brand(card.whole_night(report(17), grid), 22, 25)
+
     def test_manual_and_langchain_bulletin_agree_after_real_scoring(self):
         now = date(24)
         with patch.object(data, "get_sources", clear), patch.object(data, "sky_brightness", return_value=None), \
@@ -229,4 +246,5 @@ class MoonScores(unittest.TestCase):
             first = card.stargazing_card("北京", "today", "check", now)
             second = tonight_card.invoke(dict(**SITE, at=int(now.timestamp()*1000)))
         self.assertEqual((second["score"],second["grade"]), (49,"较差"))
-        self.assertEqual(first["png"], base64.b64decode(second["image"]))
+        self.assert_brand(first["png"], 18, 22)
+        self.assertTrue(first["png"] == base64.b64decode(second["image"]))

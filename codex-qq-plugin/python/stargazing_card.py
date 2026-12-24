@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 from render_fonts import font_path
+from sky_mark import sunrise
 from stargazing_clouds import heatmap, night_clouds, square_mean
 from stargazing_data import forecast
 from stargazing_art import PALETTES, draw_sky, night_style
@@ -105,6 +106,11 @@ class Canvas:
     def __init__(self, height):
         self.image = Image.new("RGB", xy(WIDTH, height), BG)
         self.draw = ImageDraw.Draw(self.image)
+
+    def brand(self, x, y, title):
+        # Same crest and subdued night palette as the weather and sky maps.
+        sunrise(self.image, x - 1, y - 14, 27, S)
+        self.tx(x + 31, y, f"亚历克斯  /  {title}", 12, MUTED, True)
 
     def header_stars(self):
         dots = random.Random(14)
@@ -317,7 +323,7 @@ def overview(c, report):
     best = report["best"]
     start, _, end = map(minute, report["night"])
     name = report["place"]["name"].split("·")
-    c.tx(18, 22, "亚历克斯  /  观星指数", 12, MUTED, True)
+    c.brand(18, 22, "观星指数")
     c.tx(
         502,
         22,
@@ -831,7 +837,7 @@ def whole_night(report, clouds):
         c.header_stars()
         dusk, _, dawn = report["night"]
         name = report["place"]["name"].split("·")[-1]
-        c.tx(22, 25, "亚历克斯   /   观星天气", 12, MUTED, True)
+        c.brand(22, 25, "观星天气")
         c.tx(
             498, 25, minute(dusk).strftime("%Y.%m.%d"), 12, MUTED, True, "rm", mono=True
         )
