@@ -19,12 +19,12 @@ class Night(NamedTuple):
     wind: bool = False
 
 
-# Text backing, zenith, horizon, soft cloud highlights, star budget, score ink.
+# Text backing, zenith, horizon, soft cloud highlights, scattered stars, score ink.
 PALETTES = {
     "极佳": ("#112445", "#102149", "#7198da", "#8cabdc", 310, "#ffd48c"),
     "适宜": ("#102c42", "#0b2946", "#61a7aa", "#86b1c5", 202, "#96e9d4"),
     "一般": ("#1d2946", "#242c54", "#a78fae", "#a3a3c0", 118, "#ffda8d"),
-    "较差": ("#22283f", "#192643", "#806d88", "#9694af", 65, "#ffbc69"),
+    "较差": ("#22283f", "#192643", "#806d88", "#9694af", 0, "#ffbc69"),
     "不宜": ("#152234", "#121d2f", "#576779", "#98a9be", 0, "#ff969a"),
     "缺测": ("#1a2c42", "#1b293e", "#566a7e", "#677e93", 0, "#bdccdc"),
 }
@@ -126,12 +126,9 @@ def _clouds(sky, style, tint):
 
 
 def _broken_clouds(sky, dot, style):
-    # Stars sit behind the same two layers of fine cloud used in the other cards.
+    # Only three faint points behind the cloud layers. Do not add a random star field.
     draw = ImageDraw.Draw(sky, "RGBA")
-    _stars(draw, Random(214), dot, style, PALETTES[style.label][4])
-    for x, y, r in ((478, 46, 1.1), (501, 32, 1.5), (531, 53, 1.3),
-                    (552, 26, 1.4), (582, 38, 1.6), (617, 20, 1.3),
-                    (607, 62, 1.2), (641, 44, 1.1)):
+    for x, y, r in ((531, 53, 1.0), (552, 26, 1.3), (607, 62, 1.15)):
         draw.ellipse([dot(x-2*r,y-2*r),dot(x+2*r,y+2*r)], (202,222,255,20))
         draw.ellipse([dot(x-r,y-r),dot(x+r,y+r)], "#e1eeff")
     _clouds(sky, style._replace(cover=.42+.24*style.cover), PALETTES[style.label][3])

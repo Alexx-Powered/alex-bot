@@ -197,7 +197,7 @@ def verdict(report):
 
 def overview(c, report):
     style = night_style(report)
-    if style.label != "不宜":
+    if style.label not in ("较差", "不宜"):
         c.header_stars()
     score = report["score"]
     best = report["best"]
