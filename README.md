@@ -253,7 +253,7 @@
 
 `大肥鱼 发 天气 广州` 先看两天的气温、降水、风、PM2.5 和分上午、下午计算的户外指数。展开后能按小时比较云量和降水，选择适合出门的时段。
 
-<img src="docs/images/weather-summary.webp" width="640" alt="广州两日天气摘要，含毛毛雨插画、温度范围、降水、风、湿度与户外评级">
+<img src="docs/images/weather-summary.webp" width="640" alt="广州两日天气摘要，含毛毛雨插画、高通透标注、温度范围、降水、风、湿度与户外评级">
 
 <details>
 <summary>展开查看完整天气图与逐小时曲线</summary>
@@ -262,12 +262,134 @@
 
 </details>
 
+主卡用 **18 种天气插画** 区分晴雨、雨雪强度和雷暴。圆点后显示当天的通透度。「晴 · 水晶天」表示天气晴朗、白天空气通透且云量很少，「晴 · 轻度霾」表示有阳光，但远景会发灰。
+
+<details>
+<summary>对照水晶天、高通透、轻度霾、中度霾和重度霾</summary>
+
+<img src="docs/images/weather-clarity.webp" width="886" alt="五档通透度历史预报对照，展示太阳、云层和远山随霾加重而逐渐变淡的过程">
+
+**水晶天**要求北京时间 06:00–18:00 平均云量不超过 10%，PM2.5 均值不超过 10 µg/m³，能见度始终至少 15 公里，还要满足逐小时上限和湿度等条件。**高通透**允许有更多的云。霾的三档结合连续三小时的能见度和 PM2.5 预报判断。无法可靠判断时显示「霾况未知」。
+
+卡内的 PM2.5 峰值覆盖全天。例如北京 5 月 7 日白天均值只有 5.5 µg/m³，全天峰值 67.3 µg/m³ 出现在 23:00。以下五张是历史预报回放，通透度为项目估算。
+
+<details>
+<summary>北京 · 2026-05-07 · 晴 · 水晶天完整天气图</summary>
+
+<img src="docs/images/weather-clarity-1.webp" width="900" alt="北京2026-05-07两日天气完整预报，晴，水晶天，含逐小时曲线和户外时段">
+
+</details>
+
+<details>
+<summary>保定 · 2026-10-21 · 晴 · 高通透完整天气图</summary>
+
+<img src="docs/images/weather-clarity-2.webp" width="900" alt="保定2026-10-21两日天气完整预报，晴，高通透，含逐小时曲线和户外时段">
+
+</details>
+
+<details>
+<summary>武汉 · 2026-10-08 · 晴 · 轻度霾完整天气图</summary>
+
+<img src="docs/images/weather-clarity-3.webp" width="900" alt="武汉2026-10-08两日天气完整预报，晴，轻度霾，含逐小时曲线和户外时段">
+
+</details>
+
+<details>
+<summary>北京 · 2026-12-12 · 阴 · 中度霾完整天气图</summary>
+
+<img src="docs/images/weather-clarity-4.webp" width="900" alt="北京2026-12-12两日天气完整预报，阴，中度霾，含逐小时曲线和户外时段">
+
+</details>
+
+<details>
+<summary>郑州 · 2026-01-25 · 阴 · 重度霾完整天气图</summary>
+
+<img src="docs/images/weather-clarity-5.webp" width="900" alt="郑州2026-01-25两日天气完整预报，阴，重度霾，含逐小时曲线和户外时段">
+
+</details>
+
+</details>
+
+<details>
+<summary>看全 18 种主卡，比较不同的雨势、积雪和闪电</summary>
+
+下图使用模拟数据展示各类天气。阵雨只遮住一部分天空，冻雨有枝头冰挂，强雷暴的闪电带有分支。展开下方各组可查看对应的完整天气图。
+
+<img src="docs/images/weather-scenes.webp" width="1080" alt="18 种天气主卡总览，从晴、少云到冻雨和强雷暴，使用模拟数据">
+
+<details>
+<summary>晴与云量 · 4 张完整天气图</summary>
+
+<p align="center">
+  <img src="docs/images/weather-scene-01.webp" width="49%" align="top" alt="晴模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-02.webp" width="49%" align="top" alt="少云模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+<p align="center">
+  <img src="docs/images/weather-scene-03.webp" width="49%" align="top" alt="晴间多云模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-04.webp" width="49%" align="top" alt="阴模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+</details>
+
+<details>
+<summary>降雨与阵雨 · 6 张完整天气图</summary>
+
+<p align="center">
+  <img src="docs/images/weather-scene-05.webp" width="49%" align="top" alt="毛毛雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-06.webp" width="49%" align="top" alt="小雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+<p align="center">
+  <img src="docs/images/weather-scene-07.webp" width="49%" align="top" alt="中雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-08.webp" width="49%" align="top" alt="大雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+<p align="center">
+  <img src="docs/images/weather-scene-09.webp" width="49%" align="top" alt="阵雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-10.webp" width="49%" align="top" alt="强阵雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+</details>
+
+<details>
+<summary>降雪与阵雪 · 4 张完整天气图</summary>
+
+<p align="center">
+  <img src="docs/images/weather-scene-11.webp" width="49%" align="top" alt="小雪模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-12.webp" width="49%" align="top" alt="中雪模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+<p align="center">
+  <img src="docs/images/weather-scene-13.webp" width="49%" align="top" alt="大雪模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-14.webp" width="49%" align="top" alt="阵雪模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+</details>
+
+<details>
+<summary>雾、冻雨与雷暴 · 4 张完整天气图</summary>
+
+<p align="center">
+  <img src="docs/images/weather-scene-15.webp" width="49%" align="top" alt="雾模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-16.webp" width="49%" align="top" alt="冻雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+<p align="center">
+  <img src="docs/images/weather-scene-17.webp" width="49%" align="top" alt="雷阵雨模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+  <img src="docs/images/weather-scene-18.webp" width="49%" align="top" alt="强雷暴模拟天气报告全图，含主卡、逐小时曲线和户外建议">
+</p>
+
+</details>
+
+</details>
+
 <details>
 <summary>展开广州早报与 48 小时空气预报</summary>
 
-同一份广州预报里，11 月 3 日的 PM2.5 峰值为 60.8 µg/m³。把时间拉长到两天，峰值出现在 11 月 4 日 23:00，为 69.2 µg/m³。
+这组广州历史预报覆盖 2026 年 11 月 3 日至 4 日。当天早报和 48 小时空气预报使用同一组数据，峰值均为 81.7 µg/m³，出现在 11 月 3 日 23:00。
 
-<img src="docs/images/morning-guangzhou.webp" width="820" alt="广州天气早报完整图，展示当天户外时段和两日天气趋势">
+<img src="docs/images/morning-guangzhou.webp" width="820" alt="广州天气早报完整图，展示毛毛雨、高通透、当天户外时段和两日天气趋势">
 
 <img src="docs/images/air-guangzhou.webp" width="650" alt="广州 48 小时 PM2.5 完整曲线，含峰值时间和浓度分级">
 
