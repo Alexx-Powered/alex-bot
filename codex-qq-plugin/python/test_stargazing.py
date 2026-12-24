@@ -136,6 +136,39 @@ class StargazingArtTests(unittest.TestCase):
         self.assertEqual(card.night_style(dict(report, score=40)).cover,
                          card.night_style(dict(report, score=39)).cover)
 
+    def test_unsuitable_art_has_no_red_cast_and_keeps_the_grade_accent(self):
+        for style in (art.Night("不宜"), art.Night("不宜", .9, rain=True),
+                      art.Night("不宜", .6, fog=True), art.Night("不宜", .4, wind=True)):
+            with self.subTest(style=style), Image.new("RGB", (668, 224), "#101921") as scene:
+                art.draw_sky(scene, (0, 0, 668, 224), style, 24)
+                r, g, b = np.asarray(scene).transpose(2, 0, 1)
+                self.assertTrue(np.all((r <= g) & (g <= b)))
+                self.assertGreater(b[:110, 480:].std(), 8)
+        self.assertEqual(art.PALETTES["不宜"][-1], "#ff969a")
+
+    def test_thin_clouds_attenuate_stars_without_erasing_all_of_them(self):
+        report = self.night(56)
+        self.assertEqual(card.night_style(report).label, "较差")
+        with patch("stargazing_art._clouds"):
+            clear = np.frombuffer(self.art(report), dtype=np.uint8).reshape(-1, 3)
+        veiled = np.frombuffer(self.art(report), dtype=np.uint8).reshape(-1, 3)
+        stars = clear[:, 2] > 235
+        self.assertTrue(np.any(stars & (veiled[:, 2] > 215)))
+        self.assertTrue(np.any(stars & (veiled[:, 2] < 180)))
+
+    def test_shared_peak_is_visible_but_dimmed_in_the_lowest_grade(self):
+        # Same slope and shadow pixels in the reference 668 x 224 art frame.
+        def peak_contrast(label, cover):
+            with Image.new("RGB", (668, 224)) as scene:
+                art.draw_sky(scene, (0, 0, 668, 224), art.Night(label, cover), 18)
+                return scene.getpixel((542, 82))[2] - scene.getpixel((556, 82))[2]
+
+        for cover in (0, .55, .8, 1):
+            with self.subTest(cover=cover):
+                low = peak_contrast("不宜", cover)
+                self.assertGreater(low, 8)
+                self.assertLess(low, peak_contrast("较差", cover) * .8)
+
     def test_zero_score_and_missing_data_have_different_skies(self):
         report = self.night(100)
         missing = dict(report, score=None, rows=[dict(time=T, score=None)], halves=[None, None])
