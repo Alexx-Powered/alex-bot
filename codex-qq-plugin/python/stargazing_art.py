@@ -19,13 +19,16 @@ class Night(NamedTuple):
     wind: bool = False
 
 
+# Keep the same night gradient under sparse stars and a fully clouded sky.
+LOW_GRADE_SKY = ("#22283f", "#192643", "#806d88")
+
 # Text backing, zenith, horizon, soft cloud highlights, scattered stars, score ink.
 PALETTES = {
     "极佳": ("#112445", "#102149", "#7198da", "#8cabdc", 310, "#ffd48c"),
     "适宜": ("#102c42", "#0b2946", "#61a7aa", "#86b1c5", 202, "#96e9d4"),
     "一般": ("#1d2946", "#242c54", "#a78fae", "#a3a3c0", 118, "#ffda8d"),
-    "较差": ("#22283f", "#192643", "#806d88", "#9694af", 0, "#ffbc69"),
-    "不宜": ("#152234", "#121d2f", "#576779", "#98a9be", 0, "#ff969a"),
+    "较差": (*LOW_GRADE_SKY, "#9694af", 0, "#ffbc69"),
+    "不宜": (*LOW_GRADE_SKY, "#98a9be", 0, "#ff969a"),
     "缺测": ("#1a2c42", "#1b293e", "#566a7e", "#677e93", 0, "#bdccdc"),
 }
 
@@ -139,7 +142,9 @@ def _overcast(sky, style):
     with _texture(364, ((8,6,255), (16,12,100), (32,24,55), (64,48,32), (128,96,12))) as field:
         with ImageOps.colorize(field, "#111a28", "#94a4b8", "#39475a") as distant:
             with distant.resize(sky.size, Image.Resampling.BICUBIC) as cloud:
-                sky.paste(cloud)
+                # Let the underlying night gradient tint the cloud openings.
+                with Image.blend(sky, cloud, .36) as background:
+                    sky.paste(background)
                 _clouds(sky, style._replace(cover=.59+.15*style.cover), PALETTES[style.label][3])
                 # Keep soft variations even where the nearer bank is fully opaque.
                 with Image.blend(sky, cloud, .3) as layered:
