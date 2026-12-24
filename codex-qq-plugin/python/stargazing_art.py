@@ -19,16 +19,13 @@ class Night(NamedTuple):
     wind: bool = False
 
 
-# Keep the same night gradient under sparse stars and a fully clouded sky.
-LOW_GRADE_SKY = ("#22283f", "#192643", "#806d88")
-
 # Text backing, zenith, horizon, soft cloud highlights, scattered stars, score ink.
 PALETTES = {
     "极佳": ("#112445", "#102149", "#7198da", "#8cabdc", 310, "#ffd48c"),
     "适宜": ("#102c42", "#0b2946", "#61a7aa", "#86b1c5", 202, "#96e9d4"),
     "一般": ("#1d2946", "#242c54", "#a78fae", "#a3a3c0", 118, "#ffda8d"),
-    "较差": (*LOW_GRADE_SKY, "#9694af", 0, "#ffbc69"),
-    "不宜": (*LOW_GRADE_SKY, "#98a9be", 0, "#ff969a"),
+    "较差": ("#39331d", "#2b2a30", "#f4d878", "#e6d4a1", 0, "#ffbc69"),
+    "不宜": ("#3a212a", "#302131", "#a36d79", "#98a9be", 0, "#ff969a"),
     "缺测": ("#1a2c42", "#1b293e", "#566a7e", "#677e93", 0, "#bdccdc"),
 }
 

@@ -136,24 +136,28 @@ class StargazingArtTests(unittest.TestCase):
         self.assertEqual(card.night_style(dict(report, score=40)).cover,
                          card.night_style(dict(report, score=39)).cover)
 
-    def test_overcast_retains_the_same_night_backdrop_as_poor_conditions(self):
-        self.assertEqual(art.PALETTES["较差"][:3], art.PALETTES["不宜"][:3])
-        # The left side backs the score. Clouds may show through it very faintly.
-        def background(label):
-            with Image.new("RGB", (668, 224)) as sky:
+    def test_night_illustrations_use_the_reviewed_independent_backgrounds(self):
+        expected = {"极佳": (17, 36, 69), "适宜": (16, 44, 66),
+                    "较差": (57, 51, 29), "不宜": (58, 33, 42)}
+        for label, color in expected.items():
+            with self.subTest(label=label), Image.new("RGB", (668, 224)) as sky:
                 art.draw_sky(sky, (0, 0, 668, 224), art.Night(label, .75), 18)
-                return np.asarray(sky)[20:160, 30:281].mean(axis=(0, 1))
+                pixels = np.asarray(sky)
+                np.testing.assert_allclose(pixels[20:160, 30:281].mean(axis=(0, 1)), color, atol=2)
+                if label == "较差":
+                    red, green, blue = pixels[:60, 550:].mean(axis=(0, 1))
+                    self.assertGreater(min(red, green), blue)
 
-        np.testing.assert_allclose(background("不宜"), background("较差"), atol=1)
-
-    def test_unsuitable_art_has_no_red_cast_and_keeps_the_grade_accent(self):
+    def test_unsuitable_card_retains_cool_clouds_over_a_warm_backdrop(self):
         for style in (art.Night("不宜"), art.Night("不宜", .9, rain=True),
                       art.Night("不宜", .6, fog=True), art.Night("不宜", .4, wind=True)):
             with self.subTest(style=style), Image.new("RGB", (668, 224), "#101921") as scene:
                 art.draw_sky(scene, (0, 0, 668, 224), style, 24)
-                r, g, b = np.asarray(scene).transpose(2, 0, 1)
-                self.assertTrue(np.all((r <= g) & (g <= b)))
-                self.assertGreater(b[:110, 480:].std(), 8)
+                pixels = np.asarray(scene)
+                red, green, blue = pixels[:60, 550:].mean(axis=(0, 1))
+                self.assertLess(red, green)
+                self.assertLess(green, blue)
+                self.assertGreater(pixels[:110, 480:, 2].std(), 8)
         self.assertEqual(art.PALETTES["不宜"][-1], "#ff969a")
 
     def test_poor_grade_limits_stars_before_cloud_occlusion(self):

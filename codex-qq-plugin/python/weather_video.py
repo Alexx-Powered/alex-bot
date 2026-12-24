@@ -302,7 +302,7 @@ def static_overlay(layer, name, area, times):
                                                 radius=round(21*ratio),fill=(6,25,37,198),
                                                 outline=(225,255,253,82),width=max(1,round(ratio)))
         image.alpha_composite(panel)
-    sunrise(image,21,14,64,ratio)
+    sunrise(image, 21, 14, 64, ratio, shadow=True)
     draw=ImageDraw.Draw(image)
     def caption(x, baseline, value, px, *, bold=False, ink='white', align='left'):
         point_size = round(px*ratio)

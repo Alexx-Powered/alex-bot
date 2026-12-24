@@ -1,12 +1,38 @@
-// Small, scalable marks shared by weather, incident and trail cards.
-export function sunrise(c,x,y,size,water='#007566',sun='#ec9a44'){
-  c.save();c.translate(x,y);c.scale(size/32,size/32);
-  c.lineCap='round';c.beginPath();c.arc(16,15,10.5,Math.PI,Math.PI*2);c.fillStyle=sun;c.fill();
-  for(let j=0;j<2;j++){
-    c.beginPath();c.moveTo(1,18+j*6);c.bezierCurveTo(11,13+j*6,19,24+j*6,31,17+j*6);
-    c.strokeStyle=water;c.lineWidth=3.3;c.stroke();
+// Use the crest itself as the lower edge of the sun, matching python/sky_mark.py.
+export function sunrise(c, x, y, size, water = '#007566', sun = '#ec9a44') {
+  c.save();
+  c.translate(x, y);
+  c.scale(size / 32, size / 32);
+  const wave = offset => {
+    c.beginPath();
+    c.moveTo(1, 18 + offset);
+    c.bezierCurveTo(11, 13 + offset, 19, 24 + offset, 31, 17 + offset);
+  };
+  c.save();
+  wave(0);
+  c.lineTo(31, 0);
+  c.lineTo(1, 0);
+  c.closePath();
+  c.clip();
+  c.beginPath();
+  c.arc(16, 15, 10.5, 0, 2 * Math.PI);
+  c.fillStyle = sun;
+  c.fill();
+  c.restore();
+
+  c.strokeStyle = water;
+  c.lineWidth = 3.3;
+  c.lineCap = 'round';
+  for (const offset of [0, 6]) {
+    wave(offset);
+    c.stroke();
   }
   c.restore();
+}
+
+// Match the subdued colours on the Python video and map overlays.
+export function mapSunrise(c, x, y, size) {
+  sunrise(c, x, y, size, '#329988', '#ee9f49');
 }
 
 // Decorative silhouettes are deterministic and never imply a real trail profile.
