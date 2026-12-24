@@ -136,6 +136,16 @@ class StargazingArtTests(unittest.TestCase):
         self.assertEqual(card.night_style(dict(report, score=40)).cover,
                          card.night_style(dict(report, score=39)).cover)
 
+    def test_overcast_retains_the_same_night_backdrop_as_poor_conditions(self):
+        self.assertEqual(art.PALETTES["较差"][:3], art.PALETTES["不宜"][:3])
+        # The left side backs the score. Clouds may show through it very faintly.
+        def background(label):
+            with Image.new("RGB", (668, 224)) as sky:
+                art.draw_sky(sky, (0, 0, 668, 224), art.Night(label, .75), 18)
+                return np.asarray(sky)[20:160, 30:281].mean(axis=(0, 1))
+
+        np.testing.assert_allclose(background("不宜"), background("较差"), atol=1)
+
     def test_unsuitable_art_has_no_red_cast_and_keeps_the_grade_accent(self):
         for style in (art.Night("不宜"), art.Night("不宜", .9, rain=True),
                       art.Night("不宜", .6, fog=True), art.Night("不宜", .4, wind=True)):
