@@ -1,5 +1,6 @@
 """Bounded Beijing emergency-management bulletins; no search or model calls."""
 import hashlib,re
+from warning_action import interpret
 from datetime import datetime,timedelta,timezone
 from html.parser import HTMLParser
 from urllib.parse import urljoin
@@ -57,10 +58,11 @@ def parse_article(page,url,now):
     if not m:raise ValueError('ALERT_BEIJING_SCHEMA')
     body=Document();body.feed(m[1]);text='\n'.join(x.strip() for x in ''.join(body.text).splitlines() if x.strip())
     if not 10<=len(text)<=9000 or '重污染' not in text:raise ValueError('ALERT_BEIJING_SCHEMA')
+    action=interpret(title,text,published,regional=True)
+    cancelled=action.cancelled
     color=pollution_level(title,text)
-    cancelled=bool(re.search('解除|取消',title))
-    if not color and not cancelled:raise ValueError('ALERT_BEIJING_SCHEMA')
-    color=color[1] if color else '未分色';effective='详见正文'
+    if not color and not cancelled and not action.pending_time:raise ValueError('ALERT_BEIJING_SCHEMA')
+    color=action.replacement or (color[1] if color else '未分色');effective='详见正文'
     for d in re.finditer(r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[时点](?:(\d{1,2})分)?',text):
         if not re.match(r'(?:本市|北京市)?(?:将)?(?:启动|解除|取消|起)',text[d.end():]):continue
         y,mo,day,h,minute=d.groups()
@@ -71,11 +73,12 @@ def parse_article(page,url,now):
             stamp=datetime(int(y or published.year),int(mo),int(day),hour%24,minute,tzinfo=TZ)+timedelta(days=hour//24)
             effective=stamp.isoformat();break
         except ValueError:raise ValueError('ALERT_BEIJING_SCHEMA') from None
+    # Keep the original source fingerprint, independent of effective-time corrections.
     fingerprint=hashlib.sha256((url+title+text+published.isoformat()+effective).encode()).hexdigest()
     return {'id':'bjair:'+ARTICLE.fullmatch(url)[4],'series':'beijing:air-pollution','fingerprint':fingerprint,
         'code':'110000','province':'北京市','issuer':'北京市空气重污染应急指挥部办公室','headline':title,'title':title,
         'description':text,'hazard':'空气重污染','color':color,'severity':{'蓝色':1,'黄色':2,'橙色':3,'红色':4}.get(color,0),
-        'cancelled':cancelled,'publishedAt':published.isoformat(),'effective':effective,'url':url,'source':'北京市应急管理局','level':'省级'}
+        'cancelled':cancelled,**({'liftTimePending':True} if action.pending_time else {}),'publishedAt':published.isoformat(),'effective':action.at or effective,'url':url,'source':'北京市应急管理局','level':'省级'}
 
 def fetch_beijing(now=None,getter=get_page,*,timeline=False):
     now=now or datetime.now(TZ);page=getter(HOME);url=discover(page,now)

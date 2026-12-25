@@ -193,7 +193,8 @@ test('a cancellation names the warning and turns deep green only once effective'
     const card=await renderWeatherAlert({...warning(),...fields});
     const image=await loadImage(card.buffer);
     const c=createCanvas(1,1).getContext('2d');
-    c.drawImage(image,Math.round(image.width*.82),Math.round(image.width*.39),1,1,0,0,1,1);
+    // Check the level behind the text. The right half now depicts the actual hazard.
+    c.drawImage(image,Math.round(image.width*.18),Math.round(image.width*.25),1,1,0,0,1,1);
     return [...c.getImageData(0,0,1,1).data].slice(0,3);
   }
   const yellow={color:'黄色'},end={...warning(),cancelled:true,change:'解除',effective:'2026/11/08 01:00'};
@@ -203,12 +204,26 @@ test('a cancellation names the warning and turns deep green only once effective'
     'the effective cancellation uses the dark teal header');
   assert.ok(active[0]>225 && active[1]>165 && active[2]<185,'yellow must retain its warm warning colour');
   assert.deepEqual(await header({...end,color:'红色'}),cleared);
-  assert.deepEqual(await header({...end,...yellow,effective:'2026-11-08T02:00:00+08:00'}),active);
-  assert.deepEqual(weatherAlertHeading({...end,...yellow}),{title:'大风预警解除',label:'大风黄色预警：',cleared:true});
-  assert.equal(weatherAlertHeading({...end,hazard:'暴雨',color:'未分色',previousColor:'红色'}).label,'暴雨红色预警：');
-  assert.equal(weatherAlertHeading({...end,color:'未分色'}).label,'大风预警：');
+  const scheduled={...end,effective:'2026-11-08T02:00:00+08:00'};
+  const pendingColor=await header({...scheduled,...yellow});
+  assert.notDeepEqual(pendingColor,active);
+  assert.notDeepEqual(pendingColor,cleared);
+  assert.ok(pendingColor[2]>pendingColor[0] && pendingColor[2]-pendingColor[1]<40);
+  for(const color of ['橙色','红色','蓝色']){
+    assert.deepEqual(await header({...scheduled,color}),pendingColor);
+    assert.notDeepEqual(await header({color}),pendingColor);
+    assert.deepEqual(await header({...scheduled,color,checkedAt:scheduled.effective}),cleared);
+  }
+  assert.deepEqual(weatherAlertHeading({...end,...yellow}),{title:'大风预警已解除',label:'11/08 01:00 · 原黄色预警',cleared:true});
+  assert.equal(weatherAlertHeading({...end,hazard:'暴雨',color:'未分色',previousColor:'红色'}).label,'11/08 01:00 · 原红色预警');
+  assert.equal(weatherAlertHeading({...end,color:'未分色'}).label,'11/08 01:00 · 解除通知');
   const pending=weatherAlertHeading({...end,effective:'2026-11-08T02:00:00+08:00'});
   assert.equal(pending.cleared,false);assert.equal(pending.title,'大风预警即将解除');
+  const tj={...scheduled,hazard:'重污染天气',color:'橙色',checkedAt:'2026-12-24T19:26:08+08:00',effective:'2026-12-25T08:00:00+08:00'};
+  assert.equal(weatherAlertHeading(tj).label,'12/25 08:00 起解除 · 此前橙色预警仍有效');
+  assert.equal(weatherAlertHeading({...tj,checkedAt:'2026-12-25T00:00:00Z'}).cleared,true);
+  assert.equal(weatherAlertHeading({...tj,checkedAt:'2026-12-24T23:59:59Z'}).cleared,false);
+  assert.match(weatherAlertHeading({...tj,liftTimePending:true}).label,/时间待确认/);
 });
 test('QQ adapter rechecks subscription after media upload and suppresses closed subscription',async()=>{
   let check=true,posted=0;const handlers=new Map();const bot={on:(n,f)=>handlers.set(n,f),start:()=>new Promise(()=>{}),stop(){},

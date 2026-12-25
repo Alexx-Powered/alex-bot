@@ -1,6 +1,7 @@
 import {createCanvas} from '@napi-rs/canvas';
 import {WEATHER_REPORT_STYLE as W} from './report-card-canvas.mjs';
 import {sunrise} from './report-art.mjs';
+import {warningLandscape} from './weather-alert-art.mjs';
 import {encodePngTiles} from './png-strips.mjs';
 
 const FONT='Weather Noto, Alex CJK, sans-serif';
@@ -45,19 +46,24 @@ function effectiveTime(value){
   return /(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
 }
 
+const lifting=alert=>alert.cancelled===true||alert.change==='解除'||alert.liftTimePending===true;
+const pendingPalette=['#374960','#526984','#e8eef5'];
+
 export function weatherAlertHeading(alert){
-  const cancellation=alert.cancelled===true||alert.change==='解除';
-  if(cancellation){
+  if(lifting(alert)){
     const effective=effectiveTime(alert.effective);
-    if(effective>Date.parse(alert.checkedAt||alert.publishedAt)){
-      return {title:`${alert.hazard}预警即将解除`,label:`${stamp(new Date(effective).toISOString())} 起解除`,cleared:false};
-    }
     const original=[alert.color,alert.previousColor].find(color=>color!=='未分色'&&Object.hasOwn(palette,color));
-    return {title:`${alert.hazard}预警解除`,label:`${alert.hazard}${original||''}预警：`,cleared:true};
+    const at=Number.isFinite(effective)?stamp(new Date(effective).toISOString()):'';
+    if(alert.liftTimePending||effective>Date.parse(alert.checkedAt||alert.publishedAt)){
+      const timing=alert.liftTimePending?'解除时间待确认':at+' 起解除';
+      return {title:`${alert.hazard}预警即将解除`,label:timing+' · 此前'+(original||'原')+'预警仍有效',cleared:false};
+    }
+    return {title:`${alert.hazard}预警已解除`,label:[at,original?'原'+original+'预警':'解除通知'].filter(Boolean).join(' · '),cleared:true};
   }
   const label=alert.matches?.some(m=>m.cityUpdate)?'补充':
     alert.change==='升级'&&alert.previousColor?`升级 · ${alert.previousColor} → ${alert.color}`:alert.change||'新增';
-  return {title:`${alert.hazard}${alert.color==='未分色'?'':alert.color}预警`,label,cleared:false};
+  const display=alert.hazard.replace(/(灾害性天气)预警$/,'$1');
+  return {title:`${display}${alert.color==='未分色'?'':alert.color}预警`,label,cleared:false};
 }
 
 export function weatherAlertRegion(alert){
@@ -69,47 +75,69 @@ export function weatherAlertRegion(alert){
   }))].join(' / ');
 }
 
-function band(c,top,height,alert,cleared,space){
-  const shades=cleared?['#13524e','#1d7363']:{
-    黄色:['#ffe0a0','#f6c054'],橙色:['#993b16','#bd4f1b'],蓝色:['#174971','#21699c'],红色:['#8b2d34','#b0383e']
-  }[alert.color] || palette[alert.color] || palette.未分色;
-  const ink=!cleared&&alert.color==='黄色'?'#392a11':'#ffffff';
-  const fill=c.createLinearGradient(24,top,W.width-24,top+height);
-  fill.addColorStop(0,shades[0]);fill.addColorStop(1,shades[1]);
-  box(c,24,top,W.width-48,height,fill,21);
-  c.save();c.clip();c.translate(W.width-85,top+height/2);
-  c.lineCap='round';c.lineJoin='round';
-  for(let i=0;i<7;i++){
-    c.beginPath();c.arc(0,0,46+i*12,0,Math.PI*2);
-    c.strokeStyle=ink+'20';c.lineWidth=.8;c.stroke();
-  }
-  if(space){
-    c.strokeStyle=ink;c.lineWidth=3;
-    const line=(...points)=>{c.beginPath();c.moveTo(points[0],points[1]);for(let i=2;i<points.length;i+=2)c.lineTo(points[i],points[i+1]);c.stroke();};
-    if(cleared){c.beginPath();c.arc(0,0,29,0,Math.PI*2);c.stroke();line(-14,1,-4,12,16,-12);}
-    else if(alert.hazard.includes('雪')){
-      for(let i=0;i<6;i++){c.rotate(Math.PI/3);line(0,0,0,-34);line(-9,-27,0,-19,9,-27);}
-    }else if(alert.hazard.includes('雨')){
-      c.beginPath();c.moveTo(-24,5);c.bezierCurveTo(-44,5,-40,-21,-23,-19);
-      c.bezierCurveTo(-18,-43,10,-42,14,-22);c.bezierCurveTo(37,-28,43,4,24,5);
-      c.closePath();c.stroke();for(const x of [-18,0,18])line(x+3,15,x-3,29);
+// Measure both paths identically. Reserve the landscape even for multiple
+// districts, compound hazards and notices with a future effective time.
+function layoutBand(m,alert,multi=false){
+  const {title,label,cleared}=weatherAlertHeading(alert);
+  const status=cleared?'cleared':lifting(alert)?'pending':'active';
+  // Use the same Beijing timestamp as the label. An unconfirmed lift has no clock time.
+  const whenLifted=status==='pending'&&!alert.liftTimePending?effectiveTime(alert.effective):NaN;
+  const clock=Number.isFinite(whenLifted)?publicationParts(whenLifted):null;
+  const labelRows=lines(m,multi?'本次'+label:label,12,241,500);
+
+  const measure=(s,n,weight)=>{
+    m.font=weight+' '+n+'px '+FONT;
+    return m.measureText(s).width;
+  };
+  // Some source headlines concatenate 更新 and the entire signal to the issuer.
+  const station=alert.issuer.replace(/(气象台|气象局)更新.*预警.*$/u,'$1');
+  const when=stamp(alert.publishedAt), byline=station+' · '+when;
+  let issuerSize=multi?13:12;
+  while(issuerSize>11 && measure(byline,issuerSize,450)>238)issuerSize-=.5;
+  const joint=station.match(/^(.+?(?:气象台|科学研究所))(?:、|与)(.+)$/);
+  const issuer=measure(byline,issuerSize,450)<=238?[byline]:joint?
+    [...lines(m,joint[1],issuerSize,235,450),...lines(m,joint[2],issuerSize,235,450),when]:
+    [...lines(m,station,issuerSize,235,450),when];
+  let size=multi?28:30;
+  while(size>19 && measure(title,size,650)>234)size-=.5;
+  let titles=[title];
+  if(measure(title,size,650)>234){
+    const hazard=alert.hazard.replace(/(灾害性天气)预警$/,'$1');
+    const suffix=title.slice(hazard.length);
+    const scoped=alert.hazard.match(/^(.+?(?:区|县|市|镇|乡|旗|街道))(.{2,8})$/u);
+    size=22;
+    if(scoped && measure(scoped[1],17,650)<=236){
+      while(size>17&&measure(scoped[1],size,650)>236)size-=.5;
+      titles=[scoped[1],...lines(m,scoped[2]+suffix,size,230,650)];
     }else{
-      line(0,-31,34,26,-34,26,0,-31);line(0,-11,0,7);line(0,16,0,17);
+      titles=lines(m,hazard,size,230,650);
+      if(measure(titles.at(-1)+suffix,size,650)<=230)titles[titles.length-1]+=suffix;
+      else titles.push(suffix);
     }
   }
-  c.restore();
-  return ink;
+  const copyWidth=Math.max(...titles.map(s=>measure(s,size,650)),...labelRows.map(s=>measure(s,12,500)),
+                           ...issuer.map(s=>measure(s,issuerSize,450)));
+  const labelExtra=(labelRows.length-1)*18,titleExtra=(titles.length-1)*(size+6);
+  const height=(multi?120:133)+labelExtra+titleExtra+(issuer.length-1)*(multi?20:19);
+  const draw=(c,top)=>{
+    const ink=warningLandscape(c,top,W.width-48,height,alert,status,copyWidth,clock);
+    labelRows.forEach((row,i)=>text(c,row,40,top+28+i*18,12,ink,500));
+    const titleTop=top+(multi?66:68)+labelExtra-((multi?28:30)-size)*.35;
+    titles.forEach((row,i)=>text(c,row,40,titleTop+i*(size+6),size,ink,650));
+    const issuerTop=top+(multi?94:101)+labelExtra+titleExtra;
+    issuer.forEach((row,i)=>text(c,row,40,issuerTop+i*(multi?20:19),issuerSize,ink,450));
+  };
+  return {height,draw};
 }
 
 async function renderDistricts(alert){
   const list=alert.bulletins;
   const scratch=createCanvas(1,1),m=scratch.getContext('2d');
   const width=W.width,inner=width-80;
-  const {title,label}=weatherAlertHeading(alert);
+  const band=layoutBand(m,alert,true);
   const names=lines(m,weatherAlertRegion(alert),25,width-48,650);
   const top=59+names.length*35;
-  const lead=lines(m,alert.issuer+' · '+stamp(alert.publishedAt),13,inner);
-  const hero=100+lead.length*20;
+  const hero=band.height;
   const red=list.some(b=>b.color==='红色');
   const full=list.length<=4 && list.reduce((n,b)=>n+b.description.length,0)<=1100;
   const items=list.map((b,i)=>{
@@ -127,12 +155,7 @@ async function renderDistricts(alert){
     sunrise(c,24,17,21);text(c,'亚历克斯  /  实时气象预警',52,34,12,W.muted,500);
     text(c,'本轮 '+list.length+' 份通告',width-112,34,12,W.muted,500);
     names.forEach((s,i)=>text(c,s,24,77+i*35,25,W.ink,650));
-    const room=lines(m,title,28,inner-84,650).length===1 &&
-      lines(m,'本次'+label,12,inner-84,500).length===1 && lines(m,alert.issuer+' · '+stamp(alert.publishedAt),13,inner-84).length===1;
-    const ink=band(c,top,hero,alert,false,room);
-    text(c,'本次'+label,41,top+28,12,ink,500);
-    c.font='650 28px '+FONT;c.fillStyle=ink;c.fillText(title,40,top+66,inner);
-    lead.forEach((s,i)=>text(c,s,41,top+94+i*20,13,ink));
+    band.draw(c,top);
     if(red){
       box(c,24,start-48,width-48,36,'#fff0f0',12);
       text(c,'0 分 · 拉',40,start-24,15,'#af1930',650);
@@ -166,18 +189,13 @@ export async function renderWeatherAlert(alert){
   const width=W.width,inner=width-80,colors=palette[alert.color]||palette.未分色;
   const regions=weatherAlertRegion(alert);
   const regionLines=lines(m,regions,26,width-48,650);
-  const {title,label,cleared}=weatherAlertHeading(alert);
-  const redNotice=alert.color==='红色'&&!alert.cancelled&&alert.change!=='解除';
+  const band=layoutBand(m,alert);
+  const redNotice=alert.color==='红色'&&!lifting(alert);
 
-  const titleLines=lines(m,title,30,inner,650);
-  const labelX=40;
-  const labelLines=lines(m,label,12,width-40-labelX,500);
-  const extraLabelHeight=(labelLines.length-1)*18;
-  const issuerLines=lines(m,`${alert.issuer} · ${stamp(alert.publishedAt)}`,12,inner);
   const bodyLines=lines(m,bodyCopy(alert),15,inner);
   const parents=[...new Map((alert.provinceContext||[]).filter(p=>p.headline!==alert.headline).map(p=>[`${p.headline}|${p.publishedAt}`,p])).values()];
   const parentLines=parents.length?lines(m,parents.map(parentCopy).join('\n'),13,inner):[];
-  const headerHeight=61+regionLines.length*36,heroHeight=75+extraLabelHeight+titleLines.length*39+issuerLines.length*19;
+  const headerHeight=61+regionLines.length*36,heroHeight=band.height;
   const noticeTop=headerHeight+heroHeight+16;
   const bodyTop=noticeTop+(redNotice?48:0),bodyHeight=38+bodyLines.length*23;
   const parentTop=bodyTop+bodyHeight+14,parentHeight=parentLines.length?51+parentLines.length*20:0;
@@ -186,12 +204,7 @@ export async function renderWeatherAlert(alert){
   c.scale(W.scale,W.scale);c.fillStyle=W.background;c.fillRect(0,0,width,height);
   sunrise(c,24,19,21);text(c,'亚历克斯  /  实时气象预警',52,36,12,W.muted,500);
   regionLines.forEach((s,i)=>text(c,s,24,80+i*36,26,W.ink,650));
-  const room=lines(m,title,30,inner-88,650).length===1 &&
-    lines(m,alert.issuer+' · '+stamp(alert.publishedAt),12,inner-88).length===1 && lines(m,label,12,inner-88,500).length===1;
-  const heroInk=band(c,headerHeight,heroHeight,alert,cleared,room);
-  labelLines.forEach((s,i)=>text(c,s,labelX,headerHeight+28+i*18,12,heroInk,500));
-  let y=headerHeight+68+extraLabelHeight;for(const s of titleLines){text(c,s,40,y,30,heroInk,650);y+=39;}
-  for(const s of issuerLines){text(c,s,40,y+1,12,heroInk,450);y+=19;}
+  band.draw(c,headerHeight);
   if(redNotice){
     box(c,24,noticeTop,width-48,36,'#fff0f0',12);
     text(c,'0 分 · 拉',40,noticeTop+24,15,'#af1930',650);
@@ -200,7 +213,7 @@ export async function renderWeatherAlert(alert){
   box(c,24,bodyTop,width-48,bodyHeight,'#ffffff');
   bodyLines.forEach((s,i)=>text(c,s,40,bodyTop+34+i*23,15,W.ink));
   if(parentHeight){
-    const contextColors=cleared?palette.白色:colors;
+    const contextColors=lifting(alert)?pendingPalette:colors;
     box(c,24,parentTop,width-48,parentHeight,contextColors[2]);
     text(c,`${alert.province} · 省级预警`,40,parentTop+28,14,contextColors[0],650);
     parentLines.forEach((s,i)=>text(c,s,40,parentTop+52+i*20,13,contextColors[0]));

@@ -19,6 +19,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, ConfigDict, Field
 from weather_alert_event import delivery_event, delivery_scope
 from weather_alert_episode import city_outlook
+from warning_action import interpret, signal_name
 
 SOURCE = 'https://weather.cma.cn/api/alarm'
 TZ = timezone(timedelta(hours=8))
@@ -135,8 +136,7 @@ def normalize(row, now):
         color = transition[2]
         before = re.search(r'(?:发布|解除|将)([\u3400-\u9fff]{1,24}?)(?:白色|蓝色|黄色|橙色|红色)预警',headline)
         hazard_name = transition[1] or (before[1] if before else hazard_name)
-    cancelled = bool(re.search(r'(?:解除|取消|终止).{0,35}预警', headline))
-    issuer = re.split(r'再次发布|重新发布|发布|解除|取消|升级|变更|继续', headline)[0]
+    issuer = re.split(r'再次发布|重新发布|发布|解除|取消|终止|撤销|升级|变更|继续', headline)[0]
     issuer = re.sub(r'\d{4}年.*$', '', issuer).strip()
     published = issued
     issued_match = re.search(r'(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日\s*(\d{1,2})时(?:(\d{1,2})分)?'
@@ -149,14 +149,26 @@ def normalize(row, now):
                 published = candidate
         except ValueError:
             pass
+    if not transition and re.search('解除|终止|撤销|取消', headline):
+        # A release can precede or follow the name, or quote a past issuance.
+        station = re.match(r'.+?(?:气象台|气象局)', headline)
+        if station:
+            issuer = station[0]
+        named = signal_name(headline.split('预警', 1)[0])
+        if re.fullmatch(r'[\u3400-\u9fff]{1,20}', named) and named not in ('原', '该', '上述', '本次'):
+            hazard_name = named
+    effective = clean(row.get('effective'), 80)
+    action = interpret(headline, description, published, hazard=hazard_name, title=title)
+    color = action.replacement or color
     code = match[1][:6]
     series = match[1] + ':' + signal[:-3]
     fingerprint = hashlib.sha256((identifier + headline + description + str(row.get('effective'))).encode()).hexdigest()
     return {'id': identifier, 'series': series, 'fingerprint': fingerprint, 'code': code,
             'province': areas().get(code[:2] + '0000', {}).get('name', code[:2]),
             'issuer': issuer, 'headline': headline, 'description': description, 'title': title,
-            'hazard': hazard_name, 'color': color, 'severity': COLORS.get(color, 0), 'cancelled': cancelled,
-            'publishedAt': published.isoformat(), 'effective': clean(row.get('effective'), 80),
+            'hazard': hazard_name, 'color': color, 'severity': COLORS.get(color, 0), 'cancelled': action.cancelled,
+            **({'liftTimePending': True} if action.pending_time else {}),
+            'publishedAt': published.isoformat(), 'effective': action.at or effective,
             'url': 'https://weather.cma.cn/web/alarm/' + identifier + '.html', 'source': '中国气象局',
             'level': '省级' if code.endswith('0000') else '市级' if code.endswith('00') else '区县级'}
 

@@ -1,5 +1,6 @@
 """Reviewed regional official bulletins; coverage is explicit, never inferred from AQI."""
 import hashlib,re,ssl
+from warning_action import interpret
 from datetime import datetime,timedelta
 from html.parser import HTMLParser
 from urllib.parse import urljoin
@@ -62,10 +63,11 @@ def parse_article(page,url,spec,now):
     if issued>now+timedelta(minutes=15) or issued<now-timedelta(days=14):return None
     body=Body();body.feed(page);text='\n'.join(x.strip() for x in ''.join(body.parts).splitlines() if x.strip())
     if not body.found or not 10<=len(text)<=9000 or '重污染' not in text:raise ValueError('ALERT_REGIONAL_SCHEMA')
-    cancelled=bool(re.search('解除|终止|取消',title))
+    action=interpret(title,text,issued,regional=True)
+    cancelled=action.cancelled
     color=pollution_level(title,text)
-    if not color and not cancelled:raise ValueError('ALERT_REGIONAL_SCHEMA')
-    color=color[1] if color else '未分色'
+    if not color and not cancelled and not action.pending_time:raise ValueError('ALERT_REGIONAL_SCHEMA')
+    color=action.replacement or (color[1] if color else '未分色')
     # Preserve explicit effective time in the official full text; do not guess from a date-only title.
     effective='详见正文'
     for m in re.finditer(r'(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日\s*(\d{1,2})时(?:(\d{1,2})分)?',text):
@@ -75,11 +77,12 @@ def parse_article(page,url,spec,now):
         hour=int(h);minute=int(mi or 0)
         if hour>24 or minute>59 or (hour==24 and minute):continue
         effective=(datetime(y,int(mo),int(d),hour%24,minute,tzinfo=TZ)+timedelta(days=hour//24)).isoformat();break
+    # Keep the original source fingerprint, independent of effective-time corrections.
     fp=hashlib.sha256((url+title+text+issued.isoformat()+effective).encode()).hexdigest()
     return {'id':spec['key']+':'+re.fullmatch(spec['article'],url)[3], 'series':spec['key']+':air-pollution',
       'fingerprint':fp,'code':spec['code'],'province':'天津市','issuer':spec['issuer'],'headline':title,'title':title,
       'description':text,'hazard':'重污染天气','color':color,'severity':{'蓝色':1,'黄色':2,'橙色':3,'红色':4}.get(color,0),
-      'cancelled':cancelled,'publishedAt':issued.isoformat(),'effective':effective,'url':url,'source':spec['source'],'level':'省级'}
+      'cancelled':cancelled,**({'liftTimePending':True} if action.pending_time else {}),'publishedAt':issued.isoformat(),'effective':action.at or effective,'url':url,'source':spec['source'],'level':'省级'}
 
 def fetch_tianjin(now=None,getter=None,*,timeline=False):
     now=now or datetime.now(TZ);getter=getter or (lambda u:get_page(u,TIANJIN))
@@ -102,4 +105,3 @@ def sources(codes):
 
 def coverage(codes):
     return [{'code':c,'meteorological':'cma','heavyPollution':'official_regional' if c[:2] in {'11','12'} else 'source_not_verified'} for c in codes]
-
