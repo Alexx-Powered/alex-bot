@@ -97,8 +97,10 @@ export async function summarizeOutdoor({date,city,weather,air,warning},{schedule
     });
     const provider=weather?.source?.provider;
     const daily=weather?.weatherSummary;
+    // Scoring and safety notices retain their full calendar-day source.
+    const sourceCode=weather&&Object.hasOwn(weather,'dailyWeatherCode')?weather.dailyWeatherCode:daily?.code;
     child.stdin.end(JSON.stringify({date,hours,observationPlace:{id:city,name:weather?.city?.id===city?weather.city.name:undefined},red_hazards:warning?.hazards||[],
-      daily_weather_code:weather?.date===date&&weather.city?.id===city&&daily?.date===date&&Number.isInteger(daily.code)?measured(daily.code,99):null,
+      daily_weather_code:weather?.date===date&&weather.city?.id===city&&daily?.date===date&&Number.isInteger(sourceCode)?measured(sourceCode,99):null,
       snow_source:['Open-Meteo','Visual Crossing'].includes(provider)?provider:null})+'\n');
   });
 }

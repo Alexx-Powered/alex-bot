@@ -66,8 +66,8 @@ export async function getMorningEcWeather({home,city,now,fetchTimeoutMs}) {
     action:'forecast',city,now:Math.floor(now/1000),snapshot,
   },fetchTimeoutMs));
   const date=localDate(now);
-  const {windBrief,weatherSummary}=await summarizeWeather(result.hourly,{date,weatherCode:result.weatherCode,scheduledMorning:true});
-  return {city:CITIES[city],date,timezone:FORECAST_TIMEZONE,hourly:result.hourly,windBrief,weatherSummary,
+  const {windBrief,weatherSummary}=await summarizeWeather(result.hourly,{date,weatherCode:result.weatherCode,scheduledMorning:true,now,place:CITIES[city]});
+  return {city:CITIES[city],date,timezone:FORECAST_TIMEZONE,hourly:result.hourly,windBrief,weatherSummary,dailyWeatherCode:result.weatherCode,
     source:{model:'ecmwf_2',provider:'Visual Crossing',precipitationProbability:'ECMWF ENS / Open-Meteo'},
     fetchedAt:new Date(now).toISOString(),modelRunAt:result.modelRunAt,archiveFetchedAt:result.archiveFetchedAt};
 }

@@ -334,14 +334,19 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   c.restore();
   const clarity = analysis.crystalSky && hazeLevel === 0 && [0,1].includes(condition.code)
     ? '水晶天' : HAZE_LABELS[hazeLevel] ?? '霾况未知';
-  const dayTitle = dayDate(model.date) + '    /    ' + (condition?.label ?? '天气类型缺数据') + ' · ' + clarity;
+  const note=typeof condition?.note==='string'&&/^[0-9\p{Script=Han}]{1,12}$/u.test(condition.note)?condition.note:'';
+  const dayTitle = dayDate(model.date) + (note?'  /  ':'    /    ') + [condition?.label ?? '天气类型缺数据',note,clarity].filter(Boolean).join(' · ');
   text(c, dayTitle,40,164,13,'#e0efed',600,{maxWidth:218});
   const temperature = low === null ? '气温缺数据' : `${number(low)}°–${number(high)}°`;
   text(c,temperature,38,217,35,'#ffffff',700,{maxWidth:222});
-  const rainNote = condition?.icon === 'freezing-rain' ? `${firstDay}留意路面结冰`
-    : condition?.icon.endsWith('thunderstorm') ? `${firstDay}有雷暴，留意预警`
-    : todayRain === null ? `${firstDay}降水数据不完整`
-    : todayRain > 0 ? `${firstDay}有降水，出门记得带伞` : `${firstDay}暂无明显降水`;
+  // The text describes the headline window. Daily totals and the chart retain their full axes.
+  const from=Number.isInteger(condition?.fromHour)&&condition.fromHour>=0&&condition.fromHour<24?condition.fromHour:0;
+  const period=from?String(from).padStart(2,'0')+'时起':firstDay;
+  const windowRain=total(s.precipitationMm.slice(from,24));
+  const rainNote = condition?.icon === 'freezing-rain' || note.includes('冻') ? `${firstDay}留意路面结冰`
+    : condition?.icon.endsWith('thunderstorm') || note.includes('雷') ? `${firstDay}有雷暴，留意预警`
+    : windowRain === null ? `${period}降水数据不完整`
+    : windowRain > 0 || /雨/.test(note) ? `${period}有降水，出门记得带伞` : `${period}暂无明显降水`;
   const airNote = todayPeak === null ? 'PM2.5 数据暂缺' : `PM2.5 峰值 ${number(todayPeak)} μg/m³`;
   wrap(c, analysis.snowNotice ? airNote + '。' : `${rainNote}；${airNote}。`, 40, 263, 360, 12.5, '#e7f1ee', 18, 2);
   const [breeze,gust] = (weather?.windBrief?.[0] || '').split('·');

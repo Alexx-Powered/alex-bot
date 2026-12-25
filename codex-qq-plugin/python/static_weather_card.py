@@ -148,7 +148,7 @@ def card_inputs(place, start, now, performance):
     provider = ((wx or {}).get("source") or {}).get("provider")
     summary = (wx or {}).get("weatherSummary") or {}
     score = outdoor_index.invoke(dict(date=day,hours=hours,red_hazards=info.get("hazards",[]),
-                                      daily_weather_code=summary.get("code") if summary.get("date") == day else None,
+                                      daily_weather_code=(wx or {}).get("dailyWeatherCode",summary.get("code")) if summary.get("date") == day else None,
                                       snow_source=provider if provider in ("Open-Meteo", "Visual Crossing") else None))
     score.update(city=place["id"])
     if not info.get("ok") or info.get("partial"):

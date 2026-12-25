@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
 from outdoor_places import NoRedirect, search_outdoor_places
-from weather_summary import weather_summary
+from weather_summary import card_summary
 from wind_brief import wind_brief
 
 TZ = timezone(timedelta(hours=8))
@@ -258,7 +258,7 @@ def forecast(place, start, now):
             code = int(value)
     return dict(date=day, city=place, timezone=ZONENAME, hourly=rows, fetchedAt=now.isoformat(),
                 source=dict(model="ecmwf_ifs", provider="Open-Meteo"),
-                weatherSummary=weather_summary.invoke(dict(date=day, code=code if type(code) is int else None)),
+                dailyWeatherCode=code, weatherSummary=card_summary(day, code, rows, place, now),
                 windBrief=wind_brief.invoke({k:[row[field] for row in rows] for k,field in
                                            (("speeds","windSpeedMs"),("gusts","windGustMs"),("directions","windDirectionDeg"))}))
 

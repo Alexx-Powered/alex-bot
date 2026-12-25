@@ -275,9 +275,9 @@ async function fetchWeatherBrief({ partialWindow = false, city, place: resolvedP
   ].join('\n');
   const hourlyText = hourly.map((p) => `${p.time.slice(11, 16)} ${shown(p.temperatureC, '°C')} ${shown(p.humidityPct, '%')} ${shown(p.precipitationMm, 'mm')} ${shown(p.precipitationProbabilityPct, '%')} 云量${shown(p.cloudCoverPct, '%')}`).join('\n');
   let timeoutNotice;
-  const {windBrief,weatherSummary} = await summarizeWeather(hourly,{date,weatherCode,scheduledMorning,
+  const {windBrief,weatherSummary} = await summarizeWeather(hourly,{date,weatherCode,scheduledMorning,...(exerciseFields?{now,place}:{}),
     onTimeout:ms=>{timeoutNotice=`天气与风速摘要计算超时（${ms/1000}秒时限），其余预报正常展示`;}});
-  return { kind: 'weather', city: { ...place }, date, day, days, timezone: FORECAST_TIMEZONE, hourly, summary, text, hourlyText, windBrief,weatherSummary,...(timeoutNotice?{timeoutNotice}:{}),
+  return { kind: 'weather', city: { ...place }, date, day, days, timezone: FORECAST_TIMEZONE, hourly, summary, text, hourlyText, windBrief,weatherSummary,dailyWeatherCode:weatherCode,...(timeoutNotice?{timeoutNotice}:{}),
     source, fetchedAt: new Date(now).toISOString(), modelRunAt: null, freshness, warnings,
     temporalNote: '温湿度与总云量为行首时刻；降水量/概率对应 time 至 periodEnd。降水为雨雪合计。阵风为覆盖该行的3小时窗口最大值。' };
 }
