@@ -5,7 +5,7 @@ import {warningLandscape} from '../src/weather-alert-art.mjs';
 import {warningTexture} from '../src/warning-texture.mjs';
 
 const subjects=['sea','waves','squall','bend','avenue','motorway','bare-wood'];
-test('all warning texture assets render, even after cache eviction',()=>{
+test('all warning texture assets render consistently on repeated passes',()=>{
   const seen=new Set();
   for(const name of [...subjects,...subjects]){
     const c=createCanvas(256,144).getContext('2d');
@@ -22,6 +22,17 @@ function panel(hazard,description,height=158){
   warningLandscape(c,0,392,height,{hazard,description,color:'黄色'},'active',201);
   return Buffer.from(c.getImageData(260,5,140,height-10).data);
 }
+test('reusing a wave surface respects palette changes and preserves earlier cards',()=>{
+  function wave(color){
+    const c=createCanvas(440,144).getContext('2d');
+    warningLandscape(c,0,392,144,{hazard:'海浪',color},'active',164);
+    return ()=>Buffer.from(c.getImageData(260,5,140,134).data);
+  }
+  const readBlue=wave('蓝色'),blue=readBlue();
+  assert(!wave('黄色')().equals(blue));
+  assert(readBlue().equals(blue));
+  assert(wave('蓝色')().equals(blue));
+});
 test('road ice and expressway snow use distinct scenes without parsing safety guidelines as weather',()=>{
   const icy=panel('道路结冰','路面结冰。');
   const snow=panel('道路结冰','将出现小雪。');

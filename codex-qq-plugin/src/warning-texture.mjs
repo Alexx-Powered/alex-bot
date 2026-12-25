@@ -5,16 +5,26 @@ import {gunzipSync} from 'node:zlib';
 // Original illustrations, not observations. Each file contains an 8-bit
 // grayscale plane. Tint with the signal palette only when a card needs it.
 const width=960,height=480;
+// At most seven subjects. Keep only the latest palette for each subject.
 const cache=new Map();
+let scratch;
 const channels=ink=>[1,3,5].map(i=>Number.parseInt(ink.slice(i,i+2),16));
 function renderField(name,colors){
-  const key=[name,...colors].join(':');
-  if(cache.has(key))return cache.get(key);
-  const file=new URL('./warning-textures/'+name+'.gray.gz',import.meta.url);
-  const gray=gunzipSync(readFileSync(file),{maxOutputLength:width*height});
-  if(gray.length!==width*height)throw new Error('Incomplete weather warning illustration');
-  const field=createCanvas(width,height),ctx=field.getContext('2d');
-  const rgba=ctx.createImageData(width,height),q=rgba.data;
+  const key=colors.join(':');
+  let entry=cache.get(name);
+  if(entry?.key===key)return entry.field;
+  if(!entry){
+    const file=new URL('./warning-textures/'+name+'.gray.gz',import.meta.url);
+    const gray=gunzipSync(readFileSync(file),{maxOutputLength:width*height});
+    if(gray.length!==width*height)throw new Error('Incomplete weather warning illustration');
+    entry={gray,field:createCanvas(width,height)};
+    cache.set(name,entry);
+  }
+  // All calls finish synchronously. Every pixel is replaced on a palette change.
+  const {field,gray}=entry;
+  const ctx=field.getContext('2d');
+  scratch??=ctx.createImageData(width,height);
+  const q=scratch.data;
   const tones=colors.map(channels);
   const lut=Array.from({length:256},(_,i)=>{
     const level=marine.has(name)||name==='bare-wood' ? (i-12)/231 : (i-39)/173;
@@ -26,10 +36,8 @@ function renderField(name,colors){
     const tint=lut[gray[j]],k=4*j;
     q[k]=tint[0];q[k+1]=tint[1];q[k+2]=tint[2];q[k+3]=255;
   }
-  ctx.putImageData(rgba,0,0);
-  // Keep a small working set, irrespective of how many alerts arrive.
-  if(cache.size>=3)cache.delete(cache.keys().next().value);
-  cache.set(key,field);
+  ctx.putImageData(scratch,0,0);
+  entry.key=key;
   return field;
 }
 const marine=new Set(['sea','waves','squall']);
