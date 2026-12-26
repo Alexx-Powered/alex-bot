@@ -270,13 +270,12 @@ function exercise(c, analysis, city, y) {
 }
 
 /** Receives verified forecasts and existing Python rule results. */
-export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysis = null, morning = false } = {}) {
+function reportColumn({ inputs, analysis: legacyAnalysis = null, morning = false }) {
   const model = prepareWeatherChart(inputs);
   if (model.cities.length !== 1) throw new Error('WEATHER_REPORT_SINGLE_CITY_REQUIRED');
   if (legacyAnalysis && (legacyAnalysis.date !== model.date || legacyAnalysis.city !== model.cities[0])) throw new Error('WEATHER_REPORT_ANALYSIS_MISMATCH');
   const analysis = inputs.outdoorIndex || unavailableOutdoorIndex(model.date, model.cities[0]);
   if (!validOutdoorIndex(analysis, model.date, model.cities[0])) throw new Error('WEATHER_REPORT_ANALYSIS_MISMATCH');
-  const outdoorGlyph = await loadOutdoorGlyph(analysis);
   const s = model.weatherSeries[0], air = model.airSeries, today = s.temperatureC.slice(0, 24);
   const weather = inputs.weather[0];
   const visualCrossing = weather?.source?.model==='ecmwf_2'&&weather.source.provider==='Visual Crossing';
@@ -304,20 +303,20 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
     text(c,title,36,y+30,15,S.ink,700);
     text(c,source+(unavailable?'数据源暂不可用':'数据源无当日预报'),404,y+29,11,S.muted,400,{align:'right',maxWidth:248});
   }
-  const widthPx=Math.round(S.width*S.scale),heightPx=Math.round(height*S.scale);
-  function drawReport(c) {
-  c.fillStyle = S.background; c.fillRect(0, 0, S.width, height);
-  // Oversized brush lettering is below every report element and clips at the canvas edge.
-  if (outdoorGlyph) c.drawImage(outdoorGlyph, 224, -29, 280, 280);
+  function drawReport(c,headerInset,reservedNotice) {
+  c.save();
+  c.translate(headerInset,0);
+  const headerWidth=headerInset?156:218;
   sunrise(c,20,17,17);
   text(c, morning || legacyAnalysis ? '亚历克斯 · 早安日报' : '亚历克斯 · 天气日报', 42, 30, 10.5, S.muted, 550);
 
-  text(c, `${s.name}天气`, 20, 76, 30, S.ink, 750, { maxWidth: 210 });
+  text(c, `${s.name}天气`, 20, 76, 30, S.ink, 750, { maxWidth: Math.min(210,headerWidth) });
   text(c, `${model.date.slice(5).replace('-', '.')} — ${model.nextDate.slice(5).replace('-', '.')}`, 20, 102, 10.5, S.muted, 500, { mono: true });
   text(c, `${model.dayLabels[0]} 00:00 — ${model.dayLabels[1]} 24:00 · 北京时间`, 20, 118, 10, S.muted);
-  text(c, '天气来源 · ' + weatherSource, 20, 134, 10, S.muted, 500, { maxWidth: 218 });
-  text(c, 'PM2.5 来源 · ' + airSource, 20, 148, 10, S.muted, 500, { maxWidth: 218 });
+  text(c, '天气来源 · ' + weatherSource, 20, 134, 10, S.muted, 500, { maxWidth: headerWidth });
+  text(c, 'PM2.5 来源 · ' + airSource, 20, 148, 10, S.muted, 500, { maxWidth: headerWidth });
 
+  c.restore();
   c.translate(0, 31);
 
   c.save();
@@ -362,8 +361,8 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
     rect(c,20,435,400,noticeHeight-12,'#fff1f1',16,'#ecc0c5');
     text(c,'全天清零原因',36,459,13,'#9e1e32',650);
     reasons.forEach((reason,i)=>text(c,reason,36,481+20*i,12,'#922036',500,{maxWidth:368}));
-    c.translate(0,noticeHeight);
   }
+  c.translate(0,reservedNotice);
 
   if(emptyTemp){
     emptyCard(c,435,'温度趋势','ECMWF IFS',inputs.weatherUnavailable);
@@ -429,16 +428,44 @@ export async function renderWeatherReportImage({ inputs, analysis: legacyAnalysi
   if (analysis) text(c, (analysis.dailyDanger?'户外指数 · 全天清零':'户外指数 · 单时段取该时段分，全天取上下午平均分')+
     (analysis.warningPartial?' · 官方红色预警覆盖不完整':''), 20, footer + 76, 9, '#7b8983');
   }
-  // Draw into bounded pixel tiles; never allocate a full-height canvas or its
-  // second encoding snapshot. Pixel offsets keep the approved layout unchanged.
+  return {analysis,drawReport,height,noticeHeight};
+}
+
+export async function renderWeatherReportImage({ inputs, analysis, morning = false, second } = {}) {
+  const columns=[reportColumn({inputs,analysis,morning})];
+  if(second){
+    if(second.inputs.date!==inputs.date)throw Error('MORNING_DATE_CITY_CHANGED');
+    columns.push(reportColumn({...second,morning}));
+  }
+  // Share the 20-unit gutter. Both ink layers belong to the page, never clipped to a column.
+  const stride=S.width-20, width=second?S.width+stride:S.width;
+  const notice=Math.max(...columns.map(col=>col.noticeHeight));
+  const height=Math.max(...columns.map(col=>col.height-col.noticeHeight))+notice;
+  const scale=second?3:S.scale;
+  const widthPx=Math.round(width*scale),heightPx=Math.round(height*scale);
+  const glyphs=[];
   try {
+    for(const col of columns)glyphs.push(await loadOutdoorGlyph(col.analysis));
     const buffer=await encodePngTiles({width:widthPx,height:heightPx,renderTile:(top,tileHeight)=>{
-      const tile=createCanvas(widthPx,tileHeight),context=tile.getContext('2d');
+      const tile=createCanvas(widthPx,tileHeight),c=tile.getContext('2d');
       try {
-        context.setTransform(S.scale,0,0,S.scale,0,-top);drawReport(context);
-        return context.getImageData(0,0,widthPx,tileHeight).data;
+        c.setTransform(scale,0,0,scale,0,-top);
+        c.fillStyle=S.background;
+        c.fillRect(0,0,width,height);
+        if(glyphs[0]){
+          if(second)c.drawImage(glyphs[0],212,-29,270,270);
+          else c.drawImage(glyphs[0],224,-29,280,280);
+        }
+        if(glyphs[1])c.drawImage(glyphs[1],stride+224,-29,280,280);
+        for(const [i,col] of columns.entries()){
+          c.save();
+          c.translate(i*stride,0);
+          col.drawReport(c,i?54:0,notice);
+          c.restore();
+        }
+        return c.getImageData(0,0,widthPx,tileHeight).data;
       } finally {tile.width=1;tile.height=1;}
     }});
     return {buffer,mimeType:'image/png'};
-  } finally {await releaseOutdoorGlyph(outdoorGlyph);}
+  } finally {for(const glyph of glyphs)await releaseOutdoorGlyph(glyph);}
 }

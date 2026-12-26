@@ -1,4 +1,4 @@
-import {defaultMorningTime,morningScheduleKey} from './morning-settings.mjs';
+import {defaultMorningTime,morningScheduleKey,morningNames} from './morning-settings.mjs';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -121,7 +121,8 @@ export class GroupMorningService {
     check();
     const report=part==='weather'?
       await withHeavyWorkGuard(()=>this.#preparationStop(plan,part),()=>
-        this.morning.create({...(this.schedule?.place?{fixedPlace:this.schedule.place}:{}),scheduledMorning:true,retrySources:false,backupWeather:attempt!==3,
+        this.morning.create({...(this.schedule?.place?{fixedPlace:this.schedule.place}:{}),
+          ...(this.schedule?.secondPlace?{secondPlace:this.schedule.secondPlace}:{}),scheduledMorning:true,retrySources:false,backupWeather:attempt!==3,
           ...(attempt===2?{visualCrossingWeather:true}:{})})):
       await this.campus.run({date:plan.date},'report',{scheduledMorning:true,authorize:()=>!this.#preparationStop(plan,part)});
     await this.core.waitForPendingOperations();
@@ -286,7 +287,7 @@ export class GroupMorningService {
       const previous=lastFailure&&['MORNING_WINDOW_ENDED','MORNING_RETRIES_EXHAUSTED'].includes(code)?'\n上次失败 '+lastFailure:'';
       return reportNames[part]+'（生成 '+attempt+' 次）\n'+reason+previous;
     });
-    const text=['【早报失败】'+plan.date+(this.scope?' '+(this.schedule.place?.name??'按日历选城')+' '+this.schedule.time:''),...summary].join('\n');
+    const text=['【早报失败】'+plan.date+(this.scope?' '+(morningNames(this.schedule)||'按日历选城')+' '+this.schedule.time:''),...summary].join('\n');
     const until=Number(this.now())+60_000;
     for(;;){
       const unavailable=this.ready();

@@ -1,6 +1,6 @@
 import {GroupWeatherScheduler} from './group-weather-scheduler.mjs';
 import {StargazingSubscriptions} from './stargazing-subscriptions.mjs';
-import {validMorningInput} from './morning-settings.mjs';
+import {validMorningInput,resolveMorningLocations} from './morning-settings.mjs';
 import {SocialConfigStore} from './social-config.mjs';
 import {GroupMorningService,createGroupMorningStatus,groupMorningClock} from './group-morning.mjs';
 import {SocialService} from './social-service.mjs';
@@ -338,16 +338,16 @@ export async function createBridgeServer({ home = process.env.QQ_BRIDGE_HOME || 
         if (Object.keys(data).some(k=>!['groupKey','enabled','features','helpNote','morningSchedule'].includes(k))) throw Error('INVALID_INPUT');
         if(data.morningSchedule!==undefined){
           const schedule=data.morningSchedule;
-          if(!validMorningInput(schedule)||(schedule.location&&!isCityQuery(schedule.location))||Object.keys(schedule).some(key=>!['location','time'].includes(key)))throw Error('INVALID_INPUT');
+          if(!validMorningInput(schedule)||(schedule.location&&!isCityQuery(schedule.location))||
+             (schedule.secondLocation&&!isCityQuery(schedule.secondLocation))||Object.keys(schedule).some(key=>!['location','secondLocation','time'].includes(key)))throw Error('INVALID_INPUT');
           const status=core.status(),group=[...status.allowedGroups,...status.grayGroups,...core.discoveredOrdinaryGroups()].find(g=>g.groupKey===data.groupKey);
           if(!group)return json(res,200,{ok:false,code:'GROUP_NOT_FOUND'});
           const previous=group.morningSchedule;
           try {
-            const place=!schedule.location?null:previous?.location===schedule.location?previous.place:
-              await weatherCommands.locations.resolve(schedule.location,{preferBest:true});
-            data.morningSchedule={...schedule,place};
+            const points=await resolveMorningLocations(weatherCommands.locations,schedule,previous);
+            data.morningSchedule={time:schedule.time,...points};
           } catch(error) {
-            return json(res,200,{ok:false,code:locationCodes.has(error?.code)?error.code:'LOCATION_SOURCE_UNAVAILABLE'});
+            return json(res,200,{ok:false,code:locationCodes.has(error?.code)||error?.code==='LOCATION_DUPLICATE'?error.code:'LOCATION_SOURCE_UNAVAILABLE'});
           }
         }
         return json(res,200,await core.setGroupFeatures(data));

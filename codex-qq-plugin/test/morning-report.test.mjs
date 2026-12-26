@@ -31,3 +31,36 @@ test('scheduled complete weather retains readiness detail with its prepared imag
     worker:{run:()=>assert.fail('Existing outdoor index is reused')},chart:async()=>image});
   const result=await service.create({scheduledMorning:true});assert.equal(result.image,image);assert.deepEqual(result.morningQuality,quality);
 });
+
+import {validMorningSchedule,morningScheduleKey,resolveMorningLocations} from '../src/morning-settings.mjs';
+import {CITIES} from '../src/locations.mjs';
+test('pair order and second point are in weather schedule key, coordinates come from resolver',async()=>{
+  const location='北京',secondLocation='天津',time='07:30';
+  const locations={resolve:async(q,opts)=>{
+    assert.equal(opts.preferBest,true);
+    return q==='北京'?CITIES.beijing:CITIES.tianjin;
+  }};
+  const a={time,...await resolveMorningLocations(locations,{location,secondLocation})};
+  assert.ok(validMorningSchedule(a));
+  assert.ok(!validMorningSchedule({...a,secondPlace:a.place}));
+  assert.ok(!validMorningSchedule({...a,secondPlace:undefined}));
+  const b={time,...await resolveMorningLocations(null,{location:secondLocation,secondLocation:location},a)};
+  const c={time,...await resolveMorningLocations(null,{location},a)};
+  assert.equal(c.secondPlace,undefined);
+  assert.equal(new Set([a,b,c].map(morningScheduleKey)).size,3);
+  await assert.rejects(resolveMorningLocations(locations,{location:'天津市',secondLocation}),/LOCATION_DUPLICATE/);
+});
+test('pair has separate data and indices but one renderer, never renders a half-ready pair',async()=>{
+  const date='2026-12-12',rendered=[];
+  let complete=true;
+  const service=new MorningReportService({now:()=>Date.parse(date+'T07:25:00+08:00'),
+    scheduledCommands:{briefing:async({fixedPlace:p,cities})=>({
+      date,cities,morningQuality:{complete:complete||p.id==='beijing'},
+      inputs:{weather:[{}],air:{},outdoorIndex:{status:'complete',city:p.id}}
+    })},chart:async({inputs,second})=>{rendered.push([inputs.outdoorIndex.city,second.inputs.outdoorIndex.city]);return {};}});
+  const options={scheduledMorning:true,fixedPlace:CITIES.beijing,secondPlace:CITIES.tianjin};
+  assert.deepEqual((await service.create(options)).cities,['beijing','tianjin']);
+  complete=false;
+  await assert.rejects(service.create(options),/MORNING_DATA_INCOMPLETE/);
+  assert.deepEqual(rendered,[['beijing','tianjin']]);
+});

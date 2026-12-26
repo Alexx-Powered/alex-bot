@@ -6,8 +6,22 @@ import {measureSpan} from './telemetry.mjs';
 export class MorningReportService{
   constructor({commands,scheduledCommands,home,worker,now=Date.now,chart=renderMorningChart}){Object.assign(this,{commands,worker,now,chart});this.scheduledCommands=scheduledCommands??new ScheduledMorningWeather(commands,{home});}
   plan(){return morningPlan(this.now());}
-  async create({scheduledMorning=false,fixedPlace,retrySources=true,backupWeather=true,visualCrossingWeather=false}={}){
-    const now=this.now(),plan=morningPlan(now);
+  async create({secondPlace,...options}={}){
+    const now=this.now();
+    if(secondPlace&&(!options.scheduledMorning||!options.fixedPlace))throw Error('INVALID_CITY');
+    const first=await this.#prepare(options,now);
+    const second=secondPlace?await this.#prepare({...options,fixedPlace:secondPlace},now):null;
+    const image=await withHeavyWork(()=>measureSpan('weather_render',()=>this.chart({
+      ...first.chart,...(second?{second:second.chart}:{})
+    })),'image');
+    if(!second)return {...first.summary,image};
+    const {plan}=first.chart;
+    return {ok:true,date:plan.date,cities:[plan.city,second.chart.plan.city],image,
+      text:plan.cityName+'、'+second.chart.plan.cityName+'早安日报：今日天气与户外指数。',
+      reports:[first.summary,second.summary]};
+  }
+  async #prepare({scheduledMorning=false,fixedPlace,retrySources=true,backupWeather=true,visualCrossingWeather=false},now){
+    const plan=morningPlan(now);
     if(fixedPlace){plan.city=fixedPlace.id;plan.cityName=fixedPlace.name;}
     const brief=await (scheduledMorning===true?this.scheduledCommands:this.commands).briefing({cities:[plan.city],...(fixedPlace?{fixedPlace}:{}),renderImage:false,includeData:true,
       ...(scheduledMorning===true&&retrySources===false?{retrySources:false}:{}),
@@ -30,9 +44,8 @@ export class MorningReportService{
         return r.report;
       });
     }catch{analysis={date:plan.date,city:plan.city,title:'运动建议暂不可用',summary:'分析服务未完成，暂不推荐户外运动时段。',windows:[],recommendation:null,notes:['运动分析暂不可用']};}
-    const image=await withHeavyWork(()=>measureSpan('weather_render',()=>this.chart({inputs:input,analysis,plan})),'image');
-    return {ok:true,date:plan.date,cities:[plan.city],text:`${plan.cityName}早安日报：今日天气与户外指数。`,image,analysis,plan,
+    return {chart:{inputs:input,analysis,plan},summary:{ok:true,date:plan.date,cities:[plan.city],text:`${plan.cityName}早安日报：今日天气与户外指数。`,analysis,plan,
       ...(brief.morningQuality?{morningQuality:brief.morningQuality,
-        pm25Source:input.air?.source?.model==='gefs_aerosols'?'gefs_aerosols':'cams_global'}:{})};
+        pm25Source:input.air?.source?.model==='gefs_aerosols'?'gefs_aerosols':'cams_global'}:{})}};
   }
 }

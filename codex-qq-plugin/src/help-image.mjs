@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {CHINESE_FONT} from './render-fonts.mjs';
 import {DEFAULT_CHAT_OFF_HELP_NOTE,GROUP_FEATURES} from './group-features.mjs';
 import {WEATHER_TOOLS} from './weather-catalog.mjs';
-import {defaultMorningTime} from './morning-settings.mjs';
+import {defaultMorningTime,morningNames} from './morning-settings.mjs';
 
 // The console mascot keeps its original colors and proportions.
 const logo = await loadImage(fileURLToPath(new URL('../public/logo.png', import.meta.url)));
@@ -27,7 +27,7 @@ const daily = ['morningWeather','morningCampus'];
 function subscriptionRows(enabled,privateChat,schedule,subscriptions) {
   const rows=[];
   if(!privateChat && enabled('morningWeather')) {
-    const site=schedule?.place?.name;
+    const site=schedule&&morningNames(schedule);
     rows.push({command:site ? site+' · 早间天气' : '早间天气',tag:'每天 '+(schedule?.time||defaultMorningTime)});
   }
   if(!privateChat && enabled('morningCampus')) {

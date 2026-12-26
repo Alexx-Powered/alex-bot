@@ -1,12 +1,13 @@
 function createStargazingPanel({ api, refresh }) {
   const el = name => document.getElementById('star' + name);
   const form = el('Form'), target = el('Target'), enabled = el('Enabled');
-  const place = el('Place'), mode = el('Mode'), dialog = el('Dialog');
+  const place = el('Place'), second = el('Second'), mode = el('Mode'), dialog = el('Dialog');
   const save = el('Save'), preview = el('Preview'), feedback = el('Feedback');
   const messages = {
     STAR_CONFLICT: '订阅已在别处修改，请核对最新设置后重试。',
     STAR_DENIED: '请先开启这个群的天气预报功能。',
     STAR_STORAGE: '无法读写订阅设置，请检查服务状态。',
+    LOCATION_DUPLICATE: '两个观测点相同，请修改第二观测点。',
     LOCATION_NOT_FOUND: '未找到该地点，请补充所在省市或地点全称。',
     LOCATION_AMBIGUOUS: '有多个同名地点，请补充省市。',
     LOCATION_INPUT_INVALID: '请输入不超过 60 个字的地点名称。',
@@ -18,6 +19,9 @@ function createStargazingPanel({ api, refresh }) {
   let snapshot, signature, saving = false, loading = false, version = 0;
   const selected = () => snapshot?.targets.find(t => t.key === target.value);
   const location = () => mode.value === 'fixed' ? place.value.trim() : '';
+  const secondLocation = () => mode.value === 'fixed' ? second.value.trim() : '';
+  const points = () => ({location:location(),...(secondLocation()?{secondLocation:secondLocation()}:{})});
+  const names = (a,b) => [a,b].filter(Boolean).map(p=>p.name).join('、');
   const drafts = new Map();
   function clearPreview() {
     version++;
@@ -33,20 +37,21 @@ function createStargazingPanel({ api, refresh }) {
     const valid = !fixed || Boolean(location());
     target.disabled = saving || !t;
     el('Rule').disabled = saving || !t;
-    el('PlaceRow').hidden = !fixed;
+    el('PlaceRow').hidden = el('SecondRow').hidden = !fixed;
     enabled.disabled = !t?.allowed && !t?.enabled;
-    place.disabled = mode.disabled = !t?.allowed;
+    place.disabled = second.disabled = mode.disabled = !t?.allowed;
     preview.disabled = saving || loading || !t?.allowed || !valid;
     el('Reset').disabled = saving || !drafts.has(target.value);
+    const unchanged = t && location()===t.location && secondLocation()===(t.secondLocation??'');
     save.disabled = saving || !t || (enabled.checked ? !valid || !t.allowed ||
-      (t.enabled && location() === t.location) : !t.enabled);
+      (t.enabled && unchanged) : !t.enabled);
     if (!t) return;
     el('Permission').textContent = t.allowed ? '' : '本群的天气功能已关闭，订阅不会推送。';
     el('Time').textContent = t.time;
     el('ClockHint').textContent = t.scope === 'group' ? '北京时间 · 跟随本群早报' : '北京时间 · 每日早报';
-    el('Resolved').textContent = !fixed ? '今天跟随 ' + t.defaultPlace.name +
+    el('Resolved').textContent = !fixed ? '今天跟随 ' + names(t.defaultPlace,t.defaultSecondPlace) +
       (t.followsCalendar ? '。平日北京，法定假期天津。' : '。修改早报地点后同步更新。') :
-      location() && t.location === location() ? '已定位到 ' + t.place.name :
+      location() && unchanged ? '已定位到 ' + names(t.place,t.secondPlace) :
       '请先预览核对观测点。指定地点只影响观星图。';
   }
   function display() {
@@ -54,6 +59,7 @@ function createStargazingPanel({ api, refresh }) {
     const t = selected(), draft = drafts.get(target.value);
     enabled.checked = draft?.enabled ?? t?.enabled ?? false;
     place.value = draft?.location ?? t?.location ?? '';
+    second.value = draft?.secondLocation ?? t?.secondLocation ?? '';
     mode.value = draft?.mode ?? (place.value ? 'fixed' : 'follow');
     feedback.textContent = draft ? '此会话有未保存的修改。' : '';
     sync();
@@ -61,13 +67,13 @@ function createStargazingPanel({ api, refresh }) {
   function edit() {
     if (!selected()) return;
     clearPreview();
-    drafts.set(target.value, { enabled: enabled.checked, location: place.value, mode: mode.value,
+    drafts.set(target.value, { enabled: enabled.checked, location: place.value, secondLocation:second.value, mode: mode.value,
       revision: drafts.get(target.value)?.revision ?? snapshot.revision });
     feedback.textContent = '此会话有未保存的修改。';
     sync();
   }
   enabled.onchange = mode.onchange = edit;
-  place.oninput = edit;
+  place.oninput = second.oninput = edit;
   target.onchange = display;
   el('Reset').onclick = () => { drafts.delete(target.value); display(); };
   document.addEventListener('stars-select', event => {
@@ -86,7 +92,7 @@ function createStargazingPanel({ api, refresh }) {
     sync();
     try {
       const result = await api('stars/configure', { targetKey:key, enabled:enabled.checked,
-        location:location(), revision:draft?.revision ?? snapshot.revision });
+        ...points(), revision:draft?.revision ?? snapshot.revision });
       if (result.ok || result.code === 'STAR_CONFLICT') {
         drafts.delete(key);
         signature = null;
@@ -103,14 +109,16 @@ function createStargazingPanel({ api, refresh }) {
     sync();
     el('Result').textContent = '正在计算整夜天气和周边云量…';
     try {
-      const result = await api('stars/preview', {targetKey:target.value,location:location()});
+      const result = await api('stars/preview', {targetKey:target.value,...points()});
       if (sequence !== version) return;
       if (!result.ok) {
         el('Result').textContent = messages[result.code] || '预览失败，请稍后重试。';
         el('Output').hidden = true;
         return;
       }
-      el('Result').textContent = result.place.name + ' · ' + result.date + ' · ' + result.score + ' 分 · ' + result.grade;
+      el('Result').textContent = result.summaries ?
+        result.date+' · '+result.summaries.map((r,i)=>[result.place,result.secondPlace][i].name+' '+r.score+' 分（'+r.grade+'）').join(' / ') :
+        result.place.name + ' · ' + result.date + ' · ' + result.score + ' 分 · ' + result.grade;
       el('Image').src = result.image;
       el('Output').hidden = false;
     } catch {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createCanvas,loadImage} from '@napi-rs/canvas';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -224,4 +225,74 @@ test('a denial on weather skips only that recipient for the accompanying image',
   await f.edit(2);await f.edit(3);
   f.set('07:30');await f.service.run();
   assert.deepEqual(f.sent.map(x=>[x.groupId,x.image.buffer[0]]),[['g0',1],['g1',1],['g1',2]]);
+});
+
+const west={id:'west',name:'西山',latitude:40,longitude:115};
+const east={id:'east',name:'东山',latitude:41,longitude:117};
+const pair={location:west.name,place:west,secondLocation:east.name,secondPlace:east};
+function starSample(p){
+  const left=p.id===west.id,canvas=createCanvas(520,left?88:62),ctx=canvas.getContext('2d');
+  ctx.fillStyle=left?'red':'blue';ctx.fillRect(10,0,500,canvas.height);
+  return {...report,score:left?80:35,image:{mimeType:'image/png',buffer:canvas.toBuffer('image/png')}};
+}
+test('follow two weather locations in order, send only one per product and skip a replay',async t=>{
+  const f=await fixture(t,{weather:true,generate:starSample});
+  const g=f.core.status().allowedGroups[0];
+  assert.ok((await f.core.setGroupFeatures({...g,morningSchedule:{...pair,time:'08:10'}})).ok);
+  await f.edit(2);
+  const core=await f.makeCore(),stars=new StargazingSubscriptions({...f.opts,core});
+  await stars.init();t.after(()=>stars.close());
+  assert.deepEqual(await stars.help(g.groupKey),{name:'西山、东山',time:'08:10'});
+  const generated=[];
+  const scheduler=new GroupWeatherScheduler({...f.opts,core,stars,morning:{create:async options=>{
+    generated.push([options.fixedPlace,options.secondPlace]);
+    return {date:day,image:image(1)};
+  }}});
+  t.after(()=>scheduler.close());
+  f.set('08:05');await scheduler.tick();
+  assert.equal(f.sent.length,0);
+  f.set('08:10');await scheduler.tick();
+  assert.deepEqual(generated,[[west,east]]);
+  assert.deepEqual(f.places,[west,east]);
+  assert.equal(f.sent.length,2);
+  assert.equal(f.sent[0].image.buffer[0],1);
+  const im=await loadImage(f.sent[1].image.buffer);
+  assert.deepEqual([im.width,im.height],[1026,88]);
+  const c=createCanvas(im.width,im.height).getContext('2d');
+  c.drawImage(im,0,0);
+  const pixel=(x,y)=>[...c.getImageData(x,y,1,1).data];
+  assert.deepEqual(pixel(509,20),[255,0,0,255]);
+  assert.deepEqual(pixel(516,20),[0,0,255,255]);
+  assert.deepEqual(pixel(550,82),[10,27,43,255]);
+  const replay=new GroupWeatherScheduler({...f.opts,core,stars});
+  t.after(()=>replay.close());
+  await replay.tick();assert.equal(f.sent.length,2);
+});
+test('independent pair preview, atomic save, restart and return to one point',async t=>{
+  const f=await fixture(t,{generate:starSample});
+  const targetKey=f.targets[2].key;
+  f.opts.locations.resolve=async name=>name===west.name?west:east;
+  const params={targetKey,location:west.name,secondLocation:east.name};
+  const result=await f.stars.preview(params);
+  assert.deepEqual(result.summaries.map(x=>x.score),[80,35]);
+  assert.equal(f.sent.length,0);
+  assert.equal((await f.stars.configure({...params,revision:0,enabled:true,secondLocation:'西山'})).code,'LOCATION_DUPLICATE');
+  assert.ok((await f.stars.configure({...params,revision:0,enabled:true})).ok);
+  const fresh=new StargazingSubscriptions(f.opts);t.after(()=>fresh.close());
+  await fresh.init();
+  assert.deepEqual((await fresh.status()).targets[2].secondPlace,east);
+  assert.ok((await fresh.configure({targetKey,revision:1,enabled:true,location:'西山'})).ok);
+  assert.equal((await fresh.status()).targets[2].secondPlace,undefined);
+  await assert.rejects(fresh.preview({...params,location:''}),/INVALID_INPUT/);
+});
+test('two pairs with a shared first point keep separate observation forecasts',async t=>{
+  const f=await fixture(t,{weather:true,groups:2,generate:starSample});
+  f.opts.locations.resolve=async name=>name===west.name?west:east;
+  await f.edit(2,true,west.name);
+  assert.ok((await f.stars.configure({targetKey:f.targets[3].key,revision:1,enabled:true,location:west.name,secondLocation:east.name})).ok);
+  await f.service.prepare();
+  f.set('07:30');await f.service.run();
+  assert.equal(f.sent.length,4);
+  const widths=f.sent.filter(r=>r.image.buffer.length>16).map(r=>r.image.buffer.readUInt32BE(16)).sort((a,b)=>a-b);
+  assert.deepEqual(widths,[520,1026]);
 });

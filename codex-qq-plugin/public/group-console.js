@@ -303,13 +303,28 @@ window.createGroupConsole = ({api,action}) => {
     const location=document.createElement('input'),time=document.createElement('input');
     location.id='groupMorningLocation';location.maxLength=60;location.value=schedule.location;
     location.placeholder='按日历选城';
+    const secondLabel=element('label','第二地点（可选）');
+    const second=document.createElement('input');
+    second.id='groupMorningSecondLocation';second.maxLength=60;
+    second.value=schedule.secondLocation??'';second.placeholder='并排显示在右侧';
+    secondLabel.htmlFor=second.id;secondLabel.append(second);
     time.id='groupMorningTime';time.type='time';time.required=true;time.value=schedule.time;
     locationLabel.htmlFor=location.id;timeLabel.htmlFor=time.id;
     locationLabel.append(location);timeLabel.append(time);
-    const locationHint=element('p',schedule.place?'已定位：'+schedule.place.name+'（'+schedule.place.latitude+'，'+schedule.place.longitude+'）':'地点留空沿用日历：节假日天津，其他日期北京。','help');
-    locationHint.id='groupMorningLocationHint';locationHint.setAttribute('aria-live','polite');location.setAttribute('aria-describedby',locationHint.id);
-    location.oninput=()=>{location.removeAttribute('aria-invalid');locationHint.textContent=location.value.trim()?'保存时核对地点。':'节假日天津，其他日期北京。';};
-    morningEditor.append(locationLabel,timeLabel,locationHint);
+    const located=p=>p.name+'（'+p.latitude+'，'+p.longitude+'）';
+    const calendar='地点留空沿用日历：节假日天津，其他日期北京。';
+    const locationHint=element('p',schedule.place?'已定位：'+[schedule.place,schedule.secondPlace].filter(Boolean).map(located).join('、'):calendar,'help');
+    locationHint.id='groupMorningLocationHint';locationHint.setAttribute('aria-live','polite');
+    for(const field of [location,second]){
+      field.setAttribute('aria-describedby',locationHint.id);
+      field.oninput=()=>{
+        location.removeAttribute('aria-invalid');second.removeAttribute('aria-invalid');
+        location.required=!!second.value.trim();
+        locationHint.textContent=second.value.trim()?'请填写两个不同地点，按顺序左右并排发送一张图。':
+          location.value.trim()?'保存时核对地点。':calendar;
+      };
+    }
+    morningEditor.append(locationLabel,secondLabel,timeLabel,locationHint);
     const features=document.createElement('div');features.className='feature-sections';grid(features,group.features||defaults,morningEditor);
     const {maxLength=240,maxLines=6,defaultWhenChatOff=''}=lastCore.groupHelpNote||{};
     const initialHelpNote=group.helpNote??(group.features?.chat===false?defaultWhenChatOff:'');
@@ -345,13 +360,16 @@ window.createGroupConsole = ({api,action}) => {
     form.onsubmit=async event=>{
       event.preventDefault();save.disabled=true;
       const result=await action('group/features',{groupKey:group.groupKey,enabled:enabled.checked,features:read(features),
-        ...(location.value.trim()!==schedule.location||time.value!==schedule.time?{morningSchedule:{location:location.value.trim(),time:time.value}}:{}),
+        ...(location.value.trim()!==schedule.location||second.value.trim()!==(schedule.secondLocation??'')||time.value!==schedule.time?
+          {morningSchedule:{location:location.value.trim(),...(second.value.trim()?{secondLocation:second.value.trim()}:{}),time:time.value}}:{}),
         ...(helpNote.value!==initialHelpNote?{helpNote:helpNote.value}:{})});
       save.disabled=false;
       if(result?.code?.startsWith('LOCATION_')){
-        location.setAttribute('aria-invalid','true');
-        locationHint.textContent=result.code==='LOCATION_SOURCE_UNAVAILABLE'?'地点查询暂时不可用，请稍后保存。':'未能定位，请补充省市或区县后保存。';
-        location.focus();
+        const field=result.code==='LOCATION_DUPLICATE'?second:location;
+        field.setAttribute('aria-invalid','true');
+        locationHint.textContent=result.code==='LOCATION_DUPLICATE'?'两个地点相同，请修改第二地点。':
+          result.code==='LOCATION_SOURCE_UNAVAILABLE'?'地点查询暂时不可用，请稍后保存。':'未能定位，请补充省市或区县后保存。';
+        field.focus();
       }
       if(result?.code==='GROUP_HELP_NOTE_INVALID') {
         helpNote.setAttribute('aria-invalid','true');

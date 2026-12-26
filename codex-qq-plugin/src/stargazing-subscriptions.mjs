@@ -3,9 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {atomicJson} from './storage.mjs';
-import {CITIES,validatePlace} from './locations.mjs';
+import {CITIES} from './locations.mjs';
 import {morningPlan} from './morning-calendar.mjs';
-import {defaultMorningTime,morningScheduleKey} from './morning-settings.mjs';
+import {starReport} from './stargazing-pair.mjs';
+import {defaultMorningTime,morningScheduleKey,morningNames,resolveMorningLocations,
+  validMorningLocations,validSavedLocations} from './morning-settings.mjs';
 import {MORNING_MAX_RETRIES} from './group-features.mjs';
 import {measureSpan} from './telemetry.mjs';
 import {StargazingWorker} from './stargazing-worker.mjs';
@@ -15,8 +17,9 @@ const keyOK=k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k);
 const failed=code=>({ok:false,code,attempted:0,sent:0});
 const exact=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).length===fields.length&&fields.every(k=>Object.hasOwn(value,k));
-const queryOK=q=>typeof q==='string'&&q.length<=60&&q.trim()===q&&!/[\p{Cc}\p{Cs}]/u.test(q);
-const known=new Set(['LOCATION_NOT_FOUND','LOCATION_SOURCE_UNAVAILABLE','LOCATION_AMBIGUOUS',
+const validInput=(input,fields)=>exact(input,[...fields,'location',
+  ...(Object.hasOwn(input??{},'secondLocation')?['secondLocation']:[])])&&validMorningLocations(input);
+const known=new Set(['LOCATION_DUPLICATE','LOCATION_NOT_FOUND','LOCATION_SOURCE_UNAVAILABLE','LOCATION_AMBIGUOUS',
   'LOCATION_INPUT_INVALID','STAR_NO_NIGHT','STAR_TIMEOUT','STAR_UNAVAILABLE','MORNING_CANCELLED','HEAVY_WORK_BUSY']);
 const errorCode=e=>known.has(e?.code)?e.code:'STAR_UNAVAILABLE';
 const empty=()=>({version:1,revision:0,rules:{},attempts:{},history:{}});
@@ -26,9 +29,9 @@ function validate(state){
      !Number.isSafeInteger(state.revision)||state.revision<0||
      ![state.rules,state.attempts,state.history].every(dict))throw Error('STAR_STORAGE');
   for(const [k,r] of Object.entries(state.rules)){
-    if(!keyOK(k)||!exact(r,['revision','enabled','location','place'])||typeof r.enabled!=='boolean'||
-      !Number.isSafeInteger(r.revision)||r.revision<1||r.revision>state.revision||!queryOK(r.location)||
-      (r.location?!validatePlace(r.place):r.place!==null))throw Error('STAR_STORAGE');
+    if(!keyOK(k)||!exact(r,['revision','enabled','location','place',
+        ...(r?.secondLocation?['secondLocation','secondPlace']:[])])||typeof r.enabled!=='boolean'||
+      !Number.isSafeInteger(r.revision)||r.revision<1||r.revision>state.revision||!validSavedLocations(r))throw Error('STAR_STORAGE');
   }
   for(const [k,r] of Object.entries(state.attempts)){
     if(!keyOK(k)||!Number.isSafeInteger(r?.at)||!Number.isInteger(r.count)||r.count<1||r.count>1+MORNING_MAX_RETRIES)
@@ -81,8 +84,12 @@ export class StargazingSubscriptions {
       const schedule=t.groupKey?schedules.get(t.groupKey):undefined;
       const rule=this.#state.rules[t.key];
       const defaultPlace=schedule?.place??fallback;
+      const defaultSecondPlace=schedule?.secondPlace;
+      const secondPlace=rule?.place?rule.secondPlace:defaultSecondPlace;
       return {...t,schedule,time:schedule?.time??defaultMorningTime,
         enabled:rule?.enabled===true,location:rule?.location??'',place:rule?.place??defaultPlace,
+        ...(rule?.secondLocation?{secondLocation:rule.secondLocation}:{}),
+        ...(secondPlace?{secondPlace}:{}),...(defaultSecondPlace?{defaultSecondPlace}:{}),
         followsCalendar:!schedule?.place,defaultPlace};
     });
   }
@@ -100,36 +107,29 @@ export class StargazingSubscriptions {
     try{
       await this.init();
       const row=this.#targets().find(t=>groupKey?t.groupKey===groupKey:t.scope==='c2c'&&(!ownerKey||t.key===ownerKey));
-      if(row?.enabled&&row.allowed)return {name:row.place.name,time:row.time};
+      if(row?.enabled&&row.allowed)return {name:morningNames(row),time:row.time};
     }catch{}
     return null;
   }
-  async #place(target,location){
-    if(!location)return null;
-    const saved=this.#state.rules[target.key];
-    if(saved?.location===location)return saved.place;
-    return validatePlace(await this.locations.resolve(location,{preferBest:true}));
-  }
   async configure(input){
-    if(!exact(input,['targetKey','revision','enabled','location'])||!keyOK(input.targetKey)||
-       !Number.isSafeInteger(input.revision)||typeof input.enabled!=='boolean'||!queryOK(input.location))
+    if(!validInput(input,['targetKey','revision','enabled'])||!keyOK(input.targetKey)||
+       !Number.isSafeInteger(input.revision)||typeof input.enabled!=='boolean')
       throw Error('INVALID_INPUT');
-    const {targetKey:key,revision,enabled,location}=input;
+    const {targetKey:key,revision,enabled}=input;
     try{await this.init();}catch{return failed('STAR_STORAGE');}
     if(this.#state.revision!==revision)return failed('STAR_CONFLICT');
     const target=this.#targets().find(t=>t.key===key);
     if(!target||(enabled&&!target.allowed))return failed('STAR_DENIED');
-    let place;
-    try{place=enabled?await this.#place(target,location):null;}
+    let points;
+    try{if(enabled)points=await resolveMorningLocations(this.locations,input,this.#state.rules[key]);}
     catch(e){return failed(errorCode(e));}
     return this.#edit(s=>{
       if(s.revision!==revision)return failed('STAR_CONFLICT');
       const current=this.#targets().find(t=>t.key===key);
       if(!current||(enabled&&!current.allowed))return failed('STAR_DENIED');
       // Turning off must not depend on geocoding. Retain the last saved point.
-      const old=s.rules[key];
-      s.rules[key]={revision:++s.revision,enabled,location:enabled?location:old?.location??'',
-        place:enabled?place:old?.place??null};
+      const saved=points??s.rules[key]??{location:'',place:null};
+      s.rules[key]={...saved,revision:++s.revision,enabled};
       return {ok:true,revision:s.revision};
     }).catch(()=>failed('STAR_STORAGE'));
   }
@@ -140,17 +140,19 @@ export class StargazingSubscriptions {
     if(this.#state.rules[key])await this.#edit(s=>{delete s.rules[key];s.revision++;return {ok:true};});
   }
   async preview(input){
-    if(!exact(input,['targetKey','location'])||!keyOK(input.targetKey)||!queryOK(input.location))
+    if(!validInput(input,['targetKey'])||!keyOK(input.targetKey))
       throw Error('INVALID_INPUT');
     try{
       await this.init();
       const target=this.#targets().find(t=>t.key===input.targetKey);
       if(!target?.allowed)return failed('STAR_DENIED');
-      const place=await this.#place(target,input.location)??target.defaultPlace;
-      const report=await this.worker.generate(place,this.now());
+      const {place,secondPlace}=input.location
+        ?await resolveMorningLocations(this.locations,input,this.#state.rules[target.key])
+        :{place:target.defaultPlace,secondPlace:target.defaultSecondPlace};
+      const report=await starReport(this.worker,{place,secondPlace},this.now(),()=>!this.#closed);
       if(report.date!==morningPlan(this.now()).date||this.#closed)return failed('STAR_UNAVAILABLE');
       const {image,...summary}=report;
-      return {ok:true,...summary,place,image:'data:image/png;base64,'+image.buffer.toString('base64')};
+      return {ok:true,...summary,place,...(secondPlace?{secondPlace}:{}),image:'data:image/png;base64,'+image.buffer.toString('base64')};
     }catch(e){return failed(errorCode(e));}
   }
 
@@ -178,12 +180,13 @@ export class StargazingSubscriptions {
       const revision=this.#state.rules[t.key].revision;
       const guard=this.core.weatherTargetGuard(t.key);
       const active=()=>this.#ready(clock)&&this.#state.rules[t.key]?.revision===revision&&guard();
-      const forecast=hash(JSON.stringify([clock.date,clock.due,t.place.name,t.place.latitude,t.place.longitude]));
+      const forecast=hash(JSON.stringify([clock.date,clock.due,t.place.name,t.place.latitude,t.place.longitude,
+        ...(t.secondPlace?[t.secondPlace.name,t.secondPlace.latitude,t.secondPlace.longitude]:[])]));
       let item=this.#images.get(forecast);
       if(!item){
         item={cutoff:clock.cutoff,guards:[]};
         this.#images.set(forecast,item);
-        item.promise=Promise.resolve().then(()=>this.#generate(clock,t.place,forecast,()=>item.guards.some(test=>test())))
+        item.promise=Promise.resolve().then(()=>this.#generate(clock,t,forecast,()=>item.guards.some(test=>test())))
           .catch(()=>failed('STAR_STORAGE'));
       }
       item.guards.push(active);
@@ -197,7 +200,7 @@ export class StargazingSubscriptions {
     plan.timer=timer;
     return plan;
   }
-  async #generate(clock,place,key,active){
+  async #generate(clock,target,key,active){
     for(;;){
       if(!active())return failed('MORNING_CANCELLED');
       const claim=await this.#edit(s=>{
@@ -214,7 +217,7 @@ export class StargazingSubscriptions {
       if(!claim.ok)return claim;
       const work=async()=>{
         try{
-          const report=await measureSpan('morning_stars_prepare',()=>this.worker.generate(place,this.now(),active));
+          const report=await measureSpan('morning_stars_prepare',()=>starReport(this.worker,target,this.now(),active));
           if(!active())return failed('MORNING_CANCELLED');
           if(report.date!==clock.date||!report.image)return failed('STAR_UNAVAILABLE');
           return {ok:true,code:'MORNING_PREPARED',image:report.image};

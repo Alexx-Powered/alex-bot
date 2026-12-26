@@ -14,8 +14,9 @@ const shown=(value,unit='')=>typeof value==='number'&&Number.isFinite(value)?`${
 const range=(value,unit)=>value&&typeof value==='object'?`${shown(value.min)}–${shown(value.max,unit)}`:'缺数据';
 
 /** Morning report stays one image; no model-generated weather numbers. */
-export async function renderMorningChart({inputs,analysis,plan}){
+export async function renderMorningChart({inputs,analysis,plan,second}){
   if(!Array.isArray(analysis.windows)||analysis.windows.length>3)throw new Error('MORNING_CHART_INVALID');
+  if(second)return renderWeatherReportImage({inputs,analysis,morning:true,second});
   if(inputs.cities.length===1&&!inputs.weather.some(item=>item?.simulated===true))return renderWeatherReportImage({inputs,analysis,morning:true});
   const base=await loadImage(renderWeatherChart(inputs,{
     morning:true, summary:!analysis.windows.length&&!analysis.recommendation?analysis.summary:undefined
